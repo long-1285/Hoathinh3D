@@ -1,11 +1,11 @@
 {
-    "versionCode":  64,
-    "versionName":  "3.7.4-v64",
-    "tag":  "v64",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v64/HoatHinh3d.apk",
+    "versionCode":  65,
+    "versionName":  "3.7.5-v65",
+    "tag":  "v65",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v65/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "4bc02ddbfc01521b803cc37e88b3fda8715796fec9fb9adf36b0962401543483",
-    "apkSizeBytes":  12388118,
-    "changelog":  "Phien 64 (v3.7.4-v64): Mo rong Trang chu \u0026 Top 10 BXH NguonC/KKPhim/VSMov/500Phim du the loai khop web; bo hoi thoat app tren dien thoai va dat nut Thoat ben phai mac dinh focus tren MiTV4; tai thiet ke trinh phat (dua Quay lai - Play - Next - Toc do phat - Danh sach tap xuong duoi, Nguon len tren, bo hien thi toc do nguon phat, dong bo mau chu dao theo chu de app).",
-    "releasedAt":  "2026-11-29T04:44:58Z"
+    "sha256":  "cdf75ccdb672fe2c17b42eeb324c903f4153cf4e9900da3a6071afc033dc87d2",
+    "apkSizeBytes":  12387588,
+    "changelog":  "Phien 65 (v3.7.5-v65): Tinh gon goc tren phai trinh phat (bo pill chat luong Tot \u0026 nut Back tap truoc, chi giu Nguon), doi nut Next tap xuong thanh duoi ben canh 1x, toi uu dieu huong D-Pad MiTV4 va man hinh doc hep.",
+    "releasedAt":  "2026-11-29T05:11:16Z"
 }
