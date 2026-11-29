@@ -324,7 +324,7 @@
                 android:contentDescription="Quay lại"
                 android:focusable="true"
                 android:nextFocusDown="@+id/seekBar"
-                android:nextFocusRight="@+id/btnQuickQuality"
+                android:nextFocusRight="@+id/btnActionSources"
                 android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cs_back" />
@@ -380,55 +380,18 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/btnQuickQuality"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="4dp"
-                    android:background="@drawable/bg_cs_focus_pill"
-                    android:clickable="true"
-                    android:contentDescription="Chọn chất lượng"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusDown="@+id/seekBar"
-                    android:nextFocusLeft="@+id/btnBack"
-                    android:nextFocusRight="@+id/btnPrevEp"
-                    android:paddingHorizontal="9dp"
-                    android:text="Auto"
-                    android:textColor="#E2E8F0"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <ImageButton
-                    android:id="@+id/btnPrevEp"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:layout_marginEnd="4dp"
-                    android:background="@drawable/bg_cs_focus_circle"
-                    android:contentDescription="Tập trước"
-                    android:focusable="true"
-                    android:nextFocusDown="@+id/seekBar"
-                    android:nextFocusLeft="@+id/btnQuickQuality"
-                    android:nextFocusRight="@+id/btnActionSources"
-                    android:padding="8dp"
-                    android:src="@android:drawable/ic_media_previous"
-                    android:visibility="gone"
-                    app:tint="#FFFFFF" />
-
-                <!-- Nguồn chuyển lên top-right (đảo vị trí với Danh sách tập) -->
+                <!-- Chỉ giữ Nguồn ở góc trên bên phải (đã bỏ Chất lượng/Back & dời Next tập xuống dưới cạnh 1x) -->
                 <LinearLayout
                     android:id="@+id/btnActionSources"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
                     android:contentDescription="Nguồn phát"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusDown="@+id/seekBar"
-                    android:nextFocusLeft="@+id/btnPrevEp"
-                    android:nextFocusRight="@+id/btnActionNextEp"
+                    android:nextFocusLeft="@+id/btnBack"
                     android:orientation="horizontal"
                     android:paddingHorizontal="10dp">
 
@@ -448,18 +411,6 @@
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
-
-                <ImageButton
-                    android:id="@+id/btnActionNextEp"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_cs_focus_circle"
-                    android:contentDescription="Tập sau"
-                    android:focusable="true"
-                    android:nextFocusDown="@+id/seekBar"
-                    android:nextFocusLeft="@+id/btnActionSources"
-                    android:padding="9dp"
-                    android:src="@drawable/ic_cs_skip_next" />
 
                 <ImageButton
                     android:id="@+id/btnFullscreen"
@@ -741,18 +692,18 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_cs_pause" />
 
-                <!-- 5. Next (+10s) -->
+                <!-- 5. Tua tới (+10s) -->
                 <FrameLayout
                     android:id="@+id/btnForward"
                     android:layout_width="0dp"
                     android:layout_height="42dp"
-                    android:layout_weight="0.8"
+                    android:layout_weight="0.75"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
                     android:contentDescription="Tua tới"
                     android:focusable="true"
                     android:nextFocusLeft="@+id/btnPlayPause"
-                    android:nextFocusRight="@+id/btnQuickSpeed"
+                    android:nextFocusRight="@+id/btnActionNextEp"
                     android:nextFocusUp="@+id/seekBar">
 
                     <ImageView
@@ -773,19 +724,35 @@
                         android:textStyle="bold" />
                 </FrameLayout>
 
-                <!-- 6. Tốc độ phát (dời xuống bên cạnh nút Next) -->
+                <!-- 6. Chuyển tập tiếp theo (Next tập, dời từ trên xuống cạnh nút 1x) -->
+                <ImageButton
+                    android:id="@+id/btnActionNextEp"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="0.65"
+                    android:background="@drawable/bg_cs_focus_pill"
+                    android:contentDescription="Tập sau"
+                    android:focusable="true"
+                    android:nextFocusLeft="@+id/btnForward"
+                    android:nextFocusRight="@+id/btnQuickSpeed"
+                    android:nextFocusUp="@+id/seekBar"
+                    android:padding="9dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_cs_skip_next" />
+
+                <!-- 7. Tốc độ phát -->
                 <TextView
                     android:id="@+id/btnQuickSpeed"
                     android:layout_width="0dp"
                     android:layout_height="40dp"
-                    android:layout_weight="0.7"
+                    android:layout_weight="0.65"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
                     android:contentDescription="Tốc độ phát"
                     android:focusable="true"
                     android:gravity="center"
                     android:maxLines="1"
-                    android:nextFocusLeft="@+id/btnForward"
+                    android:nextFocusLeft="@+id/btnActionNextEp"
                     android:nextFocusRight="@+id/btnActionEpisodes"
                     android:nextFocusUp="@+id/seekBar"
                     android:paddingHorizontal="4dp"

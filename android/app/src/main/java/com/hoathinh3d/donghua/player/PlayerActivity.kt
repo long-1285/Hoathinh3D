@@ -351,7 +351,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.txtForwardSec.text = seekStep.toString()
         binding.btnQuickSpeed.text = PlayerUtils.formatSpeedChip(playbackSpeed)
         activeQualityIdx = if (PlayerUtils.isBestQualityPreset(settings.defaultQuality)) -2 else -1
-        binding.btnQuickQuality.text = PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
 
         if (isTvProfile) {
             val dp = resources.displayMetrics.density
@@ -500,20 +499,18 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         listOf(
-            binding.btnQuickQuality,
             binding.btnActionSources,
             binding.btnLockScreen,
             binding.btnActionAspect,
             binding.btnRewind,
             binding.btnForward,
+            binding.btnActionNextEp,
             binding.btnQuickSpeed,
             binding.btnActionEpisodes
         ).forEach { it.background = hudPillBg() }
 
         listOf(
             binding.btnBack,
-            binding.btnPrevEp,
-            binding.btnActionNextEp,
             binding.btnFullscreen,
             binding.btnPipOrSpeed
         ).forEach { it.background = hudCircleBg() }
@@ -577,15 +574,18 @@ class PlayerActivity : AppCompatActivity() {
         binding.playerDrawer.setPadding(drawerPad, drawerPad + topPad, drawerPad + cutoutRightPx, drawerPad + botPad)
     }
 
+    private fun isCompactPortraitActions(): Boolean =
+        !isTvProfile && resources.configuration.screenWidthDp < 440
+
     private fun applyResponsivePlayerBars() {
         val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val compactVertical = !isTvProfile && (isPortrait || resources.configuration.screenWidthDp < 520)
-        val veryNarrow = !isTvProfile && resources.configuration.screenWidthDp < 400
+        val compactVertical = !isTvProfile && (isPortrait || resources.configuration.screenWidthDp < 540)
+        val veryNarrow = isCompactPortraitActions()
         val isTabletPc = deviceProfile == ResolvedDeviceProfile.TABLET
         val dp = resources.displayMetrics.density
 
         binding.txtPlayerTitle.textSize = if (compactVertical) 13.5f else if (isTvProfile) 16.5f else if (isTabletPc) 15.5f else 14.5f
-        binding.txtActionSources.visibility = if (veryNarrow) View.GONE else View.VISIBLE
+        binding.txtActionSources.visibility = View.VISIBLE
 
         val barH = ((if (compactVertical) 46 else if (isTvProfile) 46 else if (isTabletPc) 42 else 40) * dp).toInt()
         val row = binding.bottomActionsRow
@@ -596,23 +596,24 @@ class PlayerActivity : AppCompatActivity() {
             }
             val btn = child as? LinearLayout ?: continue
             btn.orientation = if (compactVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            val padH = ((if (compactVertical) 2 else if (isTabletPc) 7 else 5) * dp).toInt()
+            val padH = ((if (veryNarrow) 1 else if (compactVertical) 2 else if (isTabletPc) 7 else 5) * dp).toInt()
             btn.setPadding(padH, 0, padH, 0)
             val icon = btn.getChildAt(0) as? ImageView
             val label = btn.getChildAt(1) as? TextView
             icon?.layoutParams = icon?.layoutParams?.apply {
-                val sz = ((if (compactVertical) 16 else if (isTvProfile) 19 else 18) * dp).toInt()
+                val sz = ((if (veryNarrow) 15 else if (compactVertical) 16 else if (isTvProfile) 19 else 18) * dp).toInt()
                 width = sz
                 height = sz
             }
             label?.let { tv ->
-                tv.textSize = if (compactVertical) 8.5f else if (isTvProfile) 12f else if (isTabletPc) 11.5f else 11f
+                tv.textSize = if (veryNarrow) 8f else if (compactVertical) 8.5f else if (isTvProfile) 12f else if (isTabletPc) 11.5f else 11f
                 tv.layoutParams = (tv.layoutParams as LinearLayout.LayoutParams).apply {
                     marginStart = if (compactVertical) 0 else (5 * dp).toInt()
                     topMargin = if (compactVertical) (2 * dp).toInt() else 0
                 }
             }
         }
+        binding.txtActionAspect.text = if (veryNarrow) "Tỷ lệ" else aspectMode.label
         binding.txtActionEpisodes.text = if (veryNarrow) "Tập" else "Danh sách tập"
         val seekIconSize = ((if (isTvProfile) 34 else if (compactVertical) 28 else 32) * dp).toInt()
         (binding.btnRewind.getChildAt(0) as? ImageView)?.layoutParams =
@@ -625,6 +626,8 @@ class PlayerActivity : AppCompatActivity() {
                 width = seekIconSize
                 height = seekIconSize
             }
+        val nextPad = ((if (isTvProfile) 10 else if (compactVertical) 7 else 9) * dp).toInt()
+        binding.btnActionNextEp.setPadding(nextPad, nextPad, nextPad, nextPad)
         binding.txtRewindSec.textSize = if (compactVertical) 9.5f else 10.5f
         binding.txtForwardSec.textSize = if (compactVertical) 9.5f else 10.5f
         val playPad = ((if (isTvProfile) 9 else if (compactVertical) 7 else 8) * dp).toInt()
@@ -858,16 +861,6 @@ class PlayerActivity : AppCompatActivity() {
             wakeHud()
             seekByStep(seekStep)
         }
-        binding.btnPrevEp.setOnClickListener {
-            wakeHud()
-            if (safeEpIdx() > 0) {
-                switchToEpisode(safeEpIdx() - 1)
-            }
-        }
-        binding.btnQuickQuality.setOnClickListener {
-            wakeHud()
-            toggleDrawer(PlayerDrawerType.QUALITY)
-        }
         binding.btnQuickSpeed.setOnClickListener {
             wakeHud()
             toggleDrawer(PlayerDrawerType.SPEED)
@@ -944,8 +937,11 @@ class PlayerActivity : AppCompatActivity() {
         }
         binding.btnActionNextEp.setOnClickListener {
             wakeHud()
-            if (currentEpIdx < totalEpisodesCount() - 1) {
-                switchToEpisode(currentEpIdx + 1)
+            val curIdx = safeEpIdx()
+            if (curIdx < totalEpisodesCount() - 1) {
+                switchToEpisode(curIdx + 1)
+            } else {
+                showToast("Đây là tập mới nhất rồi")
             }
         }
         binding.btnActionEpisodes.setOnClickListener {
@@ -1195,11 +1191,10 @@ class PlayerActivity : AppCompatActivity() {
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
         binding.bilingualSubTitleZh.text = "${movie.title} • $epTitle • ${srv?.serverName ?: "ExoPlayer"}"
-        binding.btnPrevEp.visibility = if (totalEpisodesCount() > 1) View.VISIBLE else View.GONE
-        binding.btnPrevEp.isEnabled = safeEpIdx() > 0
-        binding.btnPrevEp.alpha = if (safeEpIdx() > 0) 1f else 0.35f
-        binding.btnActionNextEp.isEnabled = currentEpIdx < totalEpisodesCount() - 1
-        binding.btnActionNextEp.alpha = if (currentEpIdx < totalEpisodesCount() - 1) 1f else 0.4f
+        val hasNextEp = safeEpIdx() < totalEpisodesCount() - 1
+        binding.btnActionNextEp.isEnabled = true
+        binding.btnActionNextEp.isFocusable = true
+        binding.btnActionNextEp.alpha = if (hasNextEp) 1f else 0.35f
 
         hasSkippedIntro = false
         skipIntroShownEpKey = null
@@ -1868,7 +1863,6 @@ class PlayerActivity : AppCompatActivity() {
             ?.replace("Nguồn tốt nhất", "Tốt nhất")
             ?.replace("Tự động (ABR)", "Auto")
             ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
-        binding.btnQuickQuality.text = activeLabel.substringBefore(" ")
         binding.txtPlayerBadge.text = "Trình phát Tích hợp • $activeLabel"
     }
 
@@ -1900,7 +1894,6 @@ class PlayerActivity : AppCompatActivity() {
         val cleanLabel = opt.label
             .replace("Nguồn tốt nhất", "Tốt nhất")
             .replace("Tự động (ABR)", "Auto")
-        binding.btnQuickQuality.text = cleanLabel.substringBefore(" ")
         binding.txtPlayerBadge.text = "Trình phát Tích hợp • $cleanLabel"
         closeDrawer()
         showToast("Chất lượng: ${opt.label}")
@@ -1913,15 +1906,14 @@ class PlayerActivity : AppCompatActivity() {
             AspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             AspectMode.RATIO_4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
         }
-        binding.txtActionAspect.text = aspectMode.label
+        binding.txtActionAspect.text = if (isCompactPortraitActions()) "Tỷ lệ" else aspectMode.label
     }
 
     private fun updateHudFocusRouting() {
         binding.btnBack.nextFocusDownId = R.id.seekBar
-        binding.btnQuickQuality.nextFocusDownId = R.id.seekBar
-        binding.btnPrevEp.nextFocusDownId = R.id.seekBar
+        binding.btnBack.nextFocusRightId = R.id.btnActionSources
+        binding.btnActionSources.nextFocusLeftId = R.id.btnBack
         binding.btnActionSources.nextFocusDownId = R.id.seekBar
-        binding.btnActionNextEp.nextFocusDownId = R.id.seekBar
         binding.seekBar.nextFocusUpId = R.id.btnBack
         binding.seekBar.nextFocusDownId = R.id.btnPlayPause
 
@@ -2133,7 +2125,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.drawerContentContainer.addView(epTabBtn, epLp)
 
         val settingsTabBtn = Button(this).apply {
-            text = "⚙ Phụ đề, Bỏ qua Mở đầu & Hẹn giờ tắt ›"
+            text = "⚙ Chất lượng, Phụ đề, Bỏ qua Mở đầu & Hẹn giờ tắt ›"
             isAllCaps = false
             textSize = 12f
             setTextColor(Color.WHITE)
