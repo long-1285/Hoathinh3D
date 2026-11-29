@@ -715,7 +715,9 @@ object KKPhimSourceProvider : MovieSourceProvider {
 
     suspend fun fetchHomeCatalogForApp(page: Int = 1): CatalogPageResult {
         val safePage = page.coerceAtLeast(1)
-        val paged = getByCategoryPaged("danh-sach/hoat-hinh", safePage)
+        val paged = getByCategoryPaged("danh-sach/phim-moi-cap-nhat", safePage).let {
+            if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("danh-sach/phim-bo", safePage)
+        }
         val movies = paged.items.mapIndexed { idx, item ->
             item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
         }
@@ -732,18 +734,20 @@ object KKPhimSourceProvider : MovieSourceProvider {
             memoryCache.remove("kk_countries")
         }
         val list = LinkedHashMap<String, GenreItem>()
-        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "danh-sach/hoat-hinh")
+        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "danh-sach/phim-moi-cap-nhat")
 
         val featured = listOf(
-            GenreItem("Hoạt Hình", "Hoạt Hình (KKPhim)", "dragon", sourceSlug = "danh-sach/hoat-hinh"),
-            GenreItem("Thuyết Minh", "Hoạt Hình Thuyết Minh", "mic", sourceSlug = "hoat-hinh:lang=thuyet-minh"),
-            GenreItem("Lồng Tiếng", "Hoạt Hình Lồng Tiếng", "volume", sourceSlug = "hoat-hinh:lang=long-tieng"),
-            GenreItem("Vietsub", "Hoạt Hình Vietsub", "captions", sourceSlug = "hoat-hinh:lang=vietsub"),
-            GenreItem("Trung Quốc", "Donghua Trung Quốc", "dragon", sourceSlug = "hoat-hinh:country=trung-quoc"),
-            GenreItem("Nhật Bản", "Anime Nhật Bản", "sparkles", sourceSlug = "hoat-hinh:country=nhat-ban"),
             GenreItem("Mới Cập Nhật", "Phim Mới Cập Nhật", "sparkles", sourceSlug = "danh-sach/phim-moi-cap-nhat"),
             GenreItem("Phim Bộ", "Phim Bộ", "grid", sourceSlug = "danh-sach/phim-bo"),
-            GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le")
+            GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
+            GenreItem("Hoạt Hình", "Hoạt Hình (KKPhim)", "dragon", sourceSlug = "danh-sach/hoat-hinh"),
+            GenreItem("TV Shows", "TV Shows", "sparkles", sourceSlug = "danh-sach/tv-shows"),
+            GenreItem("Thuyết Minh", "Phim Thuyết Minh", "mic", sourceSlug = "danh-sach/phim-thuyet-minh"),
+            GenreItem("Lồng Tiếng", "Phim Lồng Tiếng", "volume", sourceSlug = "danh-sach/phim-long-tieng"),
+            GenreItem("Trung Quốc", "Phim Trung Quốc", "dragon", sourceSlug = "quoc-gia/trung-quoc"),
+            GenreItem("Hàn Quốc", "Phim Hàn Quốc", "tag", sourceSlug = "quoc-gia/han-quoc"),
+            GenreItem("Nhật Bản", "Phim Nhật Bản", "sparkles", sourceSlug = "quoc-gia/nhat-ban"),
+            GenreItem("Âu Mỹ", "Phim Âu Mỹ", "tag", sourceSlug = "quoc-gia/au-my")
         )
         featured.forEach { list[it.id.lowercase()] = it }
 
@@ -754,7 +758,7 @@ object KKPhimSourceProvider : MovieSourceProvider {
                     id = g.name,
                     label = g.name,
                     icon = "tag",
-                    sourceSlug = "hoat-hinh:cat=${g.slug}"
+                    sourceSlug = "the-loai/${g.slug}"
                 )
             }
         }
@@ -765,7 +769,7 @@ object KKPhimSourceProvider : MovieSourceProvider {
         val safePage = page.coerceAtLeast(1)
         val rawSpec = genre.sourceSlug?.trim()?.trim('/').orEmpty()
         val paged = if (rawSpec.isBlank() || genre.id == "Tất cả") {
-            getByCategoryPaged("danh-sach/hoat-hinh", safePage)
+            getByCategoryPaged("danh-sach/phim-moi-cap-nhat", safePage)
         } else {
             getByCategoryPaged(rawSpec, safePage)
         }
@@ -783,10 +787,25 @@ object KKPhimSourceProvider : MovieSourceProvider {
         )
     }
 
-    suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> {
-        val hot = filter(MovieFilter(typeSlug = "hoat-hinh", sortField = "view", page = 1))
-            .ifEmpty { getByCategory("danh-sach/hoat-hinh", 1) }
-        return hot.take(10).mapIndexed { idx, item -> item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx) }
+    suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> = coroutineScope {
+        val seriesDef = async {
+            runCatching { filter(MovieFilter(typeSlug = "phim-bo", sortField = "view", page = 1)).take(5) }
+                .getOrDefault(emptyList())
+        }
+        val singleDef = async {
+            runCatching { filter(MovieFilter(typeSlug = "phim-le", sortField = "view", page = 1)).take(3) }
+                .getOrDefault(emptyList())
+        }
+        val animeDef = async {
+            runCatching { filter(MovieFilter(typeSlug = "hoat-hinh", sortField = "view", page = 1)).take(3) }
+                .getOrDefault(emptyList())
+        }
+        val combined = LinkedHashMap<String, MovieItem>()
+        (seriesDef.await() + singleDef.await() + animeDef.await()).forEach {
+            if (!combined.containsKey(it.slug)) combined[it.slug] = it
+        }
+        val hot = combined.values.toList().ifEmpty { getByCategory("danh-sach/phim-moi-cap-nhat", 1) }
+        hot.take(10).mapIndexed { idx, item -> item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx) }
     }
 
     suspend fun searchAsDonghuaMovies(keyword: String, limit: Int = 20): List<DonghuaMovie> {

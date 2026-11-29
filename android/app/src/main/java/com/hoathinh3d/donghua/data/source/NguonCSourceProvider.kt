@@ -700,9 +700,13 @@ object NguonCSourceProvider : MovieSourceProvider {
 
     suspend fun fetchHomeCatalogForApp(page: Int = 1): CatalogPageResult {
         val safePage = page.coerceAtLeast(1)
-        val p1 = getByCategoryPaged("the-loai/hoat-hinh", safePage)
-        val p2 = if (safePage == 1 && p1.totalPages > 1) {
-            getByCategoryPaged("the-loai/hoat-hinh", 2)
+        val firstApiPage = (safePage - 1) * 2 + 1
+        val secondApiPage = firstApiPage + 1
+        val p1 = fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
+            if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
+        }
+        val p2 = if (p1.totalPages >= secondApiPage) {
+            fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$secondApiPage")
         } else {
             PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         }
@@ -714,7 +718,7 @@ object NguonCSourceProvider : MovieSourceProvider {
         return CatalogPageResult(
             movies = movies,
             page = safePage,
-            totalPages = maxOf(p1.totalPages, 1)
+            totalPages = maxOf((p1.totalPages + 1) / 2, 1)
         )
     }
 
@@ -724,16 +728,17 @@ object NguonCSourceProvider : MovieSourceProvider {
             memoryCache.remove("nc_countries")
         }
         val list = LinkedHashMap<String, GenreItem>()
-        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "the-loai/hoat-hinh")
+        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "danh-sach/phim-moi-cap-nhat")
 
         val featured = listOf(
-            GenreItem("Hoạt Hình", "Hoạt Hình (7.100+)", "dragon", sourceSlug = "the-loai/hoat-hinh"),
             GenreItem("Mới Cập Nhật", "Phim Mới Cập Nhật", "sparkles", sourceSlug = "danh-sach/phim-moi-cap-nhat"),
             GenreItem("Phim Bộ", "Phim Bộ", "grid", sourceSlug = "danh-sach/phim-bo"),
             GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
+            GenreItem("Hoạt Hình", "Hoạt Hình (7.100+)", "dragon", sourceSlug = "the-loai/hoat-hinh"),
             GenreItem("Trung Quốc", "Trung Quốc", "dragon", sourceSlug = "quoc-gia/trung-quoc"),
             GenreItem("Nhật Bản", "Nhật Bản", "sparkles", sourceSlug = "quoc-gia/nhat-ban"),
-            GenreItem("Hàn Quốc", "Hàn Quốc", "tag", sourceSlug = "quoc-gia/han-quoc")
+            GenreItem("Hàn Quốc", "Hàn Quốc", "tag", sourceSlug = "quoc-gia/han-quoc"),
+            GenreItem("Âu Mỹ", "Âu Mỹ", "tag", sourceSlug = "quoc-gia/my")
         )
         featured.forEach { list[it.id.lowercase()] = it }
 
@@ -754,9 +759,7 @@ object NguonCSourceProvider : MovieSourceProvider {
     suspend fun fetchGenreCatalogForApp(genre: GenreItem, page: Int = 1): CatalogPageResult {
         val safePage = page.coerceAtLeast(1)
         val rawSpec = genre.sourceSlug?.trim()?.trim('/').orEmpty()
-        val paged = if (rawSpec.isBlank() || genre.id == "Tất cả") {
-            getByCategoryPaged("the-loai/hoat-hinh", safePage)
-        } else if (rawSpec == "danh-sach/phim-moi-cap-nhat") {
+        val paged = if (rawSpec.isBlank() || genre.id == "Tất cả" || rawSpec == "danh-sach/phim-moi-cap-nhat") {
             fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$safePage")
         } else {
             getByCategoryPaged(rawSpec, safePage)
@@ -776,7 +779,13 @@ object NguonCSourceProvider : MovieSourceProvider {
     }
 
     suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> {
-        val list = getByCategory("the-loai/hoat-hinh", 1).take(10)
+        val homeCards = runCatching {
+            val html = executeGetWithRetry(BASE_URL, accept = "text/html")
+            parseHtmlMovieCards(html, BASE_URL)
+        }.getOrDefault(emptyList())
+        val list = homeCards.ifEmpty {
+            fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=1").items
+        }.take(10)
         return list.mapIndexed { idx, item -> item.toDonghuaMovie(BASE_URL, SOURCE_NAME, idx) }
     }
 

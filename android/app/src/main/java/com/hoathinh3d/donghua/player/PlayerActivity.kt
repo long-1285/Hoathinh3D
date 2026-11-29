@@ -4,22 +4,25 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.media.AudioManager
-import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -61,6 +64,7 @@ import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
+import com.hoathinh3d.donghua.core.ThemePalette
 import com.hoathinh3d.donghua.data.model.AppSettings
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.EpisodeItem
@@ -161,9 +165,15 @@ class PlayerActivity : AppCompatActivity() {
     private var externalSubtitleUri: Uri? = null
     private var externalSubtitleMime: String? = null
     private var isCurrentStreamOffline = false
-    private var lastRxBytes = -1L
-    private var lastRxSampleMs = 0L
-    private var cachedSpeedLabel = ""
+    private lateinit var palette: ThemePalette
+    private val themeAccent: Int get() = palette.accentFrom
+    private val themeAccentAlt: Int get() = palette.accentTo
+    private val themeAccentFill24: Int
+        get() = Color.argb(38, Color.red(themeAccent), Color.green(themeAccent), Color.blue(themeAccent))
+    private val themeAccentStroke: Int
+        get() = Color.argb(145, Color.red(themeAccent), Color.green(themeAccent), Color.blue(themeAccent))
+    private val themeAccentTextOnFill: Int
+        get() = if (PlayerUtils.isLightColor(themeAccent)) Color.parseColor("#090D16") else Color.WHITE
     private var baseExternalSubtitleUri: Uri? = null
     private var subtitleOffsetMs = 0L
     private var externalSubtitleRawText: String? = null
@@ -244,6 +254,14 @@ class PlayerActivity : AppCompatActivity() {
         settings = PrefsStore.getSettings()
         deviceProfile = DeviceProfileResolver.resolve(this, settings.deviceMode)
         isTvProfile = deviceProfile == ResolvedDeviceProfile.TV
+        palette = ThemeManager.palette(
+            themeWire = settings.theme,
+            glassBlurPx = settings.glassBlur,
+            glassOpacityPct = settings.glassOpacity,
+            darkModeWire = settings.darkMode,
+            isSystemDark = ThemeManager.isSystemDarkMode(this),
+            liteRender = DeviceProfileResolver.shouldUseReducedMotion(this, deviceProfile, settings.reducedMotion)
+        )
         seekStep = settings.seekStep.coerceAtLeast(5)
         playbackSpeed = settings.playbackSpeed.coerceIn(0.25f, 2.0f)
         aspectMode = AspectMode.fromWire(settings.aspectRatio)
@@ -334,34 +352,206 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnQuickSpeed.text = PlayerUtils.formatSpeedChip(playbackSpeed)
         activeQualityIdx = if (PlayerUtils.isBestQualityPreset(settings.defaultQuality)) -2 else -1
         binding.btnQuickQuality.text = PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
-        binding.txtActionSubtitles.text = if (settings.extensions.bilingualSub || settings.bilingualSub) {
-            "Phụ đề: Bật"
-        } else {
-            "Phụ đề"
-        }
 
         if (isTvProfile) {
             val dp = resources.displayMetrics.density
-            binding.btnPlayPause.layoutParams = binding.btnPlayPause.layoutParams.apply {
-                width = (92 * dp).toInt()
-                height = (92 * dp).toInt()
-            }
-            binding.btnRewind.layoutParams = binding.btnRewind.layoutParams.apply {
-                width = (82 * dp).toInt()
-                height = (82 * dp).toInt()
-            }
-            binding.btnForward.layoutParams = binding.btnForward.layoutParams.apply {
-                width = (82 * dp).toInt()
-                height = (82 * dp).toInt()
-            }
             binding.playerDrawer.layoutParams = binding.playerDrawer.layoutParams.apply {
                 width = (390 * dp).toInt()
             }
         }
 
+        applyAppThemeToPlayer()
         applyAspectRatioToPlayerView()
         applyResponsivePlayerBars()
         applyPlayerCutoutPadding()
+    }
+
+    private fun applyAppThemeToPlayer() {
+        val accent = themeAccent
+        val accentAlt = themeAccentAlt
+        val textOnFill = themeAccentTextOnFill
+        val dp = resources.displayMetrics.density
+
+        // 1. SeekBar progress & thumb theo màu chủ đề của app
+        val curProgress = binding.seekBar.progress
+        val curSecondary = binding.seekBar.secondaryProgress
+        val bgTrack = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 2f * dp
+            setColor(Color.parseColor("#4DFFFFFF"))
+        }
+        val secTrack = ClipDrawable(
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 2f * dp
+                setColor(Color.parseColor("#80FFFFFF"))
+            },
+            Gravity.START,
+            ClipDrawable.HORIZONTAL
+        )
+        val progTrack = ClipDrawable(
+            GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(accent, accentAlt)
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 2f * dp
+            },
+            Gravity.START,
+            ClipDrawable.HORIZONTAL
+        )
+        val seekLayers = LayerDrawable(arrayOf(bgTrack, secTrack, progTrack)).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.secondaryProgress)
+            setId(2, android.R.id.progress)
+        }
+        binding.seekBar.progressDrawable = seekLayers
+        binding.seekBar.progress = curProgress
+        binding.seekBar.secondaryProgress = curSecondary
+
+        val thumbFocused = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setSize((20 * dp).toInt(), (20 * dp).toInt())
+            setColor(accent)
+            setStroke((2 * dp).toInt().coerceAtLeast(2), Color.WHITE)
+        }
+        val thumbPressed = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setSize((20 * dp).toInt(), (20 * dp).toInt())
+            setColor(accentAlt)
+            setStroke((2 * dp).toInt().coerceAtLeast(2), Color.WHITE)
+        }
+        val thumbNormal = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setSize((16 * dp).toInt(), (16 * dp).toInt())
+            setColor(accent)
+        }
+        binding.seekBar.thumb = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), thumbFocused)
+            addState(intArrayOf(android.R.attr.state_pressed), thumbPressed)
+            addState(intArrayOf(), thumbNormal)
+        }
+
+        // 2. Focus pills / circles & nút Play nổi bật theo chủ đề
+        fun hudPillBg(): StateListDrawable {
+            val r = 10f * dp
+            val focused = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = r
+                setColor(themeAccentFill24)
+                setStroke((1.5f * dp).toInt().coerceAtLeast(2), accent)
+            }
+            val pressed = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = r
+                setColor(Color.parseColor("#26FFFFFF"))
+            }
+            val normal = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = r
+                setColor(Color.TRANSPARENT)
+            }
+            return StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), focused)
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
+            }
+        }
+
+        fun hudCircleBg(): StateListDrawable {
+            val focused = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(56, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke((2f * dp).toInt().coerceAtLeast(2), accent)
+            }
+            val pressed = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#26FFFFFF"))
+            }
+            val normal = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+            }
+            return StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), focused)
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
+            }
+        }
+
+        val playFocused = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(accent, accentAlt)
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * dp
+            setStroke((2f * dp).toInt().coerceAtLeast(2), Color.WHITE)
+        }
+        val playNormal = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * dp
+            setColor(Color.argb(54, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setStroke((1.2f * dp).toInt().coerceAtLeast(1), themeAccentStroke)
+        }
+        binding.btnPlayPause.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), playFocused)
+            addState(intArrayOf(android.R.attr.state_pressed), playFocused)
+            addState(intArrayOf(), playNormal)
+        }
+
+        listOf(
+            binding.btnQuickQuality,
+            binding.btnActionSources,
+            binding.btnLockScreen,
+            binding.btnActionAspect,
+            binding.btnRewind,
+            binding.btnForward,
+            binding.btnQuickSpeed,
+            binding.btnActionEpisodes
+        ).forEach { it.background = hudPillBg() }
+
+        listOf(
+            binding.btnBack,
+            binding.btnPrevEp,
+            binding.btnActionNextEp,
+            binding.btnFullscreen,
+            binding.btnPipOrSpeed
+        ).forEach { it.background = hudCircleBg() }
+
+        // 3. Skip Intro, Loading, Gesture HUD, Seek Preview, Auto-Next & Drawer glass
+        binding.btnQuickSpeed.setTextColor(accent)
+        binding.txtBufferedAhead.setTextColor(accent)
+        binding.txtSkipIntroSec.setTextColor(accent)
+        binding.imgSkipIntro.setColorFilter(accent)
+        binding.btnSkipIntro.background = StateListDrawable().apply {
+            val focused = GradientDrawable().apply {
+                cornerRadius = 20f * dp
+                setColor(Color.parseColor("#E6122436"))
+                setStroke((2f * dp).toInt().coerceAtLeast(2), accent)
+            }
+            val normal = GradientDrawable().apply {
+                cornerRadius = 20f * dp
+                setColor(Color.parseColor("#CC0B111E"))
+                setStroke((1.2f * dp).toInt().coerceAtLeast(2), themeAccentStroke)
+            }
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_pressed), focused)
+            addState(intArrayOf(), normal)
+        }
+        binding.loadingProgressBar.indeterminateTintList = ColorStateList.valueOf(accent)
+        binding.verticalGestureIcon.setTextColor(accent)
+        binding.verticalGestureFill.setBackgroundColor(accent)
+        binding.seekPreviewTime.setTextColor(accent)
+        binding.txtSeekThumbTime.setTextColor(accent)
+        binding.txtBilingualSubHeading.setTextColor(accent)
+        binding.txtAutoNextLabel.setTextColor(accent)
+        binding.btnPlayNextNow.background = drawerItemBackground(accent)
+        binding.btnPlayNextNow.setTextColor(textOnFill)
+
+        binding.playerDrawer.background = GradientDrawable().apply {
+            setColor(Color.argb(232, 11, 15, 24))
+            setStroke((1.25f * dp).toInt().coerceAtLeast(1), themeAccentStroke)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -390,37 +580,23 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyResponsivePlayerBars() {
         val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         val compactVertical = !isTvProfile && (isPortrait || resources.configuration.screenWidthDp < 520)
+        val veryNarrow = !isTvProfile && resources.configuration.screenWidthDp < 400
         val isTabletPc = deviceProfile == ResolvedDeviceProfile.TABLET
         val dp = resources.displayMetrics.density
 
-        // Cân chỉnh cụm nút Play / Tua ở giữa cho từng thiết bị (Điện thoại dọc, Ngang/PC, TV)
-        val playSize = ((if (isTvProfile) 88 else if (compactVertical) 64 else if (isTabletPc) 78 else 72) * dp).toInt()
-        val seekSize = ((if (isTvProfile) 78 else if (compactVertical) 56 else if (isTabletPc) 68 else 62) * dp).toInt()
-        val playMarginH = ((if (isTvProfile) 56 else if (compactVertical) 24 else if (isTabletPc) 48 else 38) * dp).toInt()
-        binding.btnPlayPause.layoutParams = (binding.btnPlayPause.layoutParams as ViewGroup.MarginLayoutParams).apply {
-            width = playSize
-            height = playSize
-            marginStart = playMarginH
-            marginEnd = playMarginH
-        }
-        binding.btnRewind.layoutParams = binding.btnRewind.layoutParams.apply {
-            width = seekSize
-            height = seekSize
-        }
-        binding.btnForward.layoutParams = binding.btnForward.layoutParams.apply {
-            width = seekSize
-            height = seekSize
-        }
         binding.txtPlayerTitle.textSize = if (compactVertical) 13.5f else if (isTvProfile) 16.5f else if (isTabletPc) 15.5f else 14.5f
+        binding.txtActionSources.visibility = if (veryNarrow) View.GONE else View.VISIBLE
 
+        val barH = ((if (compactVertical) 46 else if (isTvProfile) 46 else if (isTabletPc) 42 else 40) * dp).toInt()
         val row = binding.bottomActionsRow
         for (i in 0 until row.childCount) {
-            val btn = row.getChildAt(i) as? LinearLayout ?: continue
-            btn.orientation = if (compactVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            btn.layoutParams = btn.layoutParams.apply {
-                height = ((if (compactVertical) 48 else if (isTvProfile) 42 else if (isTabletPc) 40 else 38) * dp).toInt()
+            val child = row.getChildAt(i) ?: continue
+            child.layoutParams = child.layoutParams.apply {
+                height = if (child.id == R.id.btnPlayPause) barH + (4 * dp).toInt() else barH
             }
-            val padH = ((if (compactVertical) 2 else if (isTabletPc) 8 else 6) * dp).toInt()
+            val btn = child as? LinearLayout ?: continue
+            btn.orientation = if (compactVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            val padH = ((if (compactVertical) 2 else if (isTabletPc) 7 else 5) * dp).toInt()
             btn.setPadding(padH, 0, padH, 0)
             val icon = btn.getChildAt(0) as? ImageView
             val label = btn.getChildAt(1) as? TextView
@@ -430,13 +606,30 @@ class PlayerActivity : AppCompatActivity() {
                 height = sz
             }
             label?.let { tv ->
-                tv.textSize = if (compactVertical) 9f else if (isTvProfile) 12.5f else if (isTabletPc) 12f else 11.5f
+                tv.textSize = if (compactVertical) 8.5f else if (isTvProfile) 12f else if (isTabletPc) 11.5f else 11f
                 tv.layoutParams = (tv.layoutParams as LinearLayout.LayoutParams).apply {
-                    marginStart = if (compactVertical) 0 else (6 * dp).toInt()
+                    marginStart = if (compactVertical) 0 else (5 * dp).toInt()
                     topMargin = if (compactVertical) (2 * dp).toInt() else 0
                 }
             }
         }
+        binding.txtActionEpisodes.text = if (veryNarrow) "Tập" else "Danh sách tập"
+        val seekIconSize = ((if (isTvProfile) 34 else if (compactVertical) 28 else 32) * dp).toInt()
+        (binding.btnRewind.getChildAt(0) as? ImageView)?.layoutParams =
+            binding.btnRewind.getChildAt(0)?.layoutParams?.apply {
+                width = seekIconSize
+                height = seekIconSize
+            }
+        (binding.btnForward.getChildAt(0) as? ImageView)?.layoutParams =
+            binding.btnForward.getChildAt(0)?.layoutParams?.apply {
+                width = seekIconSize
+                height = seekIconSize
+            }
+        binding.txtRewindSec.textSize = if (compactVertical) 9.5f else 10.5f
+        binding.txtForwardSec.textSize = if (compactVertical) 9.5f else 10.5f
+        val playPad = ((if (isTvProfile) 9 else if (compactVertical) 7 else 8) * dp).toInt()
+        binding.btnPlayPause.setPadding(playPad, playPad, playPad, playPad)
+        binding.btnQuickSpeed.textSize = if (isTvProfile) 13f else if (compactVertical) 11f else 12f
     }
 
     private fun initSeekCoalescer() {
@@ -737,7 +930,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnCloseError.setOnClickListener { finish() }
         binding.btnCloseDrawer.setOnClickListener { closeDrawer() }
 
-        // Bottom CloudStream 6 actions
+        // Bottom & Top actions (Khóa, Thu phóng, Quay lại, Play, Next, Tốc độ phát, Nguồn / Danh sách tập)
         binding.btnActionAspect.setOnClickListener {
             wakeHud()
             aspectMode = aspectMode.next()
@@ -745,40 +938,9 @@ class PlayerActivity : AppCompatActivity() {
             settings = PrefsStore.saveSettings(settings.copy(aspectRatio = aspectMode.wireValue))
             showToast(aspectMode.label)
         }
-        binding.btnActionSubtitles.setOnClickListener {
-            wakeHud()
-            val curDisabled = trackSelector?.parameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
-            val nextEnable = curDisabled || !(settings.extensions.bilingualSub || settings.bilingualSub)
-            binding.bilingualSubBanner.visibility = View.GONE
-            binding.txtActionSubtitles.text = if (nextEnable) "Phụ đề: Bật" else "Phụ đề"
-            settings = PrefsStore.saveSettings(
-                settings.copy(
-                    bilingualSub = nextEnable,
-                    extensions = settings.extensions.copy(bilingualSub = nextEnable)
-                )
-            )
-            trackSelector?.let { ts ->
-                val b = ts.buildUponParameters()
-                b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !nextEnable)
-                ts.setParameters(b)
-            }
-            if (nextEnable && externalSubtitleUri == null) {
-                showToast("Đã bật track phụ đề (có thể nạp file .srt/.vtt trong Chỉnh phụ đề)")
-            } else {
-                showToast(if (nextEnable) "Đã bật Phụ đề" else "Đã tắt Phụ đề")
-            }
-        }
-        binding.btnActionSubTune.setOnClickListener {
-            wakeHud()
-            toggleDrawer(PlayerDrawerType.PLAYBACK_SETTINGS)
-        }
         binding.btnActionSources.setOnClickListener {
             wakeHud()
             toggleDrawer(PlayerDrawerType.SOURCES)
-        }
-        binding.btnActionAudio.setOnClickListener {
-            wakeHud()
-            toggleAudioQuick()
         }
         binding.btnActionNextEp.setOnClickListener {
             wakeHud()
@@ -1033,8 +1195,6 @@ class PlayerActivity : AppCompatActivity() {
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
         binding.bilingualSubTitleZh.text = "${movie.title} • $epTitle • ${srv?.serverName ?: "ExoPlayer"}"
-        binding.txtActionAudio.text =
-            if (MovieRepository.isDubbedServerName(srv?.serverName)) "Thuyết minh" else "Vietsub"
         binding.btnPrevEp.visibility = if (totalEpisodesCount() > 1) View.VISIBLE else View.GONE
         binding.btnPrevEp.isEnabled = safeEpIdx() > 0
         binding.btnPrevEp.alpha = if (safeEpIdx() > 0) 1f else 0.35f
@@ -1179,12 +1339,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun playHlsWithExoPlayer(streamUrl: String, isOffline: Boolean, seekRestoreMs: Long = -1L) {
         isCurrentStreamOffline = isOffline
-        lastRxBytes = -1L
-        lastRxSampleMs = 0L
-        cachedSpeedLabel = ""
         binding.playerView.visibility = View.VISIBLE
         binding.gestureStage.visibility = View.VISIBLE
-        binding.centerControls.visibility = View.VISIBLE
         binding.timelineRow.visibility = View.VISIBLE
         updateHudFocusRouting()
         wakeHud()
@@ -1260,7 +1416,6 @@ class PlayerActivity : AppCompatActivity() {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             ts.setParameters(b)
         }
-        binding.txtActionSubtitles.text = "Phụ đề: Rời"
         settings = PrefsStore.saveSettings(
             settings.copy(
                 bilingualSub = true,
@@ -1661,37 +1816,18 @@ class PlayerActivity : AppCompatActivity() {
         val posSec = posMs / 1000L
         maybeShowSkipIntroForFiveSeconds(posSec)
 
-        // Update live resolution + network speed badge when HUD is visible
+        // Update live resolution badge when HUD is visible (tốc độ nguồn phát đã được bỏ theo yêu cầu)
         if (showHud) {
-            val nowMs = System.currentTimeMillis()
-            val curRx = TrafficStats.getUidRxBytes(Process.myUid())
-            if (!isCurrentStreamOffline && curRx > 0L) {
-                if (lastRxBytes > 0L && nowMs - lastRxSampleMs >= 900L) {
-                    val deltaBytes = (curRx - lastRxBytes).coerceAtLeast(0L)
-                    val dtSec = (nowMs - lastRxSampleMs) / 1000.0
-                    val bps = if (dtSec > 0) deltaBytes / dtSec else 0.0
-                    cachedSpeedLabel = when {
-                        bps >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB/s", bps / (1024.0 * 1024.0))
-                        bps >= 1024 -> "${(bps / 1024.0).toInt()} KB/s"
-                        else -> ""
-                    }
-                    lastRxBytes = curRx
-                    lastRxSampleMs = nowMs
-                } else if (lastRxBytes < 0L) {
-                    lastRxBytes = curRx
-                    lastRxSampleMs = nowMs
-                }
-            }
             val fmtH = player.videoFormat?.height ?: 0
             val resLabel = when {
                 fmtH >= 2000 -> "${fmtH}p 4K"
                 fmtH > 0 -> "${fmtH}p"
                 else -> movie.quality.ifBlank { "Auto" }
             }
-            binding.txtPlayerBadge.text = when {
-                isCurrentStreamOffline -> "$resLabel • Offline HLS"
-                cachedSpeedLabel.isNotEmpty() -> "$resLabel • $cachedSpeedLabel"
-                else -> "Trình phát Tích hợp • $resLabel"
+            binding.txtPlayerBadge.text = if (isCurrentStreamOffline) {
+                "$resLabel • Offline HLS"
+            } else {
+                "Trình phát Tích hợp • $resLabel"
             }
         }
 
@@ -1770,27 +1906,6 @@ class PlayerActivity : AppCompatActivity() {
         showToast("Chất lượng: ${opt.label}")
     }
 
-    private fun toggleAudioQuick() {
-        val visibleIndices = MovieRepository.visibleServerIndices(serverGroups)
-        if (visibleIndices.size <= 1) {
-            val isDub = MovieRepository.isDubbedServerName(currentServer()?.serverName)
-            showToast(if (isDub) "Đang phát: Thuyết Minh" else "Đang phát: Vietsub")
-            return
-        }
-        val isDub = MovieRepository.isDubbedServerName(currentServer()?.serverName)
-        val target = visibleIndices.firstOrNull { idx ->
-            val name = serverGroups[idx].serverName
-            if (isDub) !MovieRepository.isDubbedServerName(name)
-            else MovieRepository.isDubbedServerName(name)
-        }
-        val nextIdx = target ?: run {
-            val pos = visibleIndices.indexOf(activeServerIdx)
-            if (pos >= 0) visibleIndices[(pos + 1) % visibleIndices.size] else visibleIndices.first()
-        }
-        switchToServer(nextIdx)
-        showToast("Đã chuyển sang: ${serverGroups[nextIdx].serverName}")
-    }
-
     private fun applyAspectRatioToPlayerView() {
         binding.playerView.resizeMode = when (aspectMode) {
             AspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1802,12 +1917,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateHudFocusRouting() {
-        binding.btnBack.nextFocusDownId = R.id.btnPlayPause
-        binding.btnQuickQuality.nextFocusDownId = R.id.btnForward
-        binding.btnQuickSpeed.nextFocusDownId = R.id.btnForward
-        binding.btnPrevEp.nextFocusDownId = R.id.btnForward
-        binding.btnActionEpisodes.nextFocusDownId = R.id.btnForward
-        binding.btnActionNextEp.nextFocusDownId = R.id.btnForward
+        binding.btnBack.nextFocusDownId = R.id.seekBar
+        binding.btnQuickQuality.nextFocusDownId = R.id.seekBar
+        binding.btnPrevEp.nextFocusDownId = R.id.seekBar
+        binding.btnActionSources.nextFocusDownId = R.id.seekBar
+        binding.btnActionNextEp.nextFocusDownId = R.id.seekBar
+        binding.seekBar.nextFocusUpId = R.id.btnBack
+        binding.seekBar.nextFocusDownId = R.id.btnPlayPause
 
         val row = binding.bottomActionsRow
         for (i in 0 until row.childCount) {
@@ -1829,7 +1945,7 @@ class PlayerActivity : AppCompatActivity() {
         val focused = GradientDrawable().apply {
             cornerRadius = rPx
             setColor(bgColor)
-            setStroke(ThemeManager.dp(this@PlayerActivity, 2.5f).coerceAtLeast(3), Color.parseColor("#2CE59B"))
+            setStroke(ThemeManager.dp(this@PlayerActivity, 2.5f).coerceAtLeast(3), themeAccent)
         }
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
@@ -1916,9 +2032,9 @@ class PlayerActivity : AppCompatActivity() {
                     textSize = 11f
                     minHeight = 0
                     minimumHeight = 0
-                    setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
+                    setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
                     background = drawerItemBackground(
-                        if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"),
+                        if (active) themeAccent else Color.parseColor("#151B26"),
                         radiusDp = 10f
                     )
                     isFocusable = true
@@ -1959,19 +2075,19 @@ class PlayerActivity : AppCompatActivity() {
                 textSize = if (isTvProfile) 12f else 11f
                 setTextColor(
                     when {
-                        isCurrent -> Color.parseColor("#090D16")
-                        isOffline -> Color.parseColor("#6EE7B7")
+                        isCurrent -> themeAccentTextOnFill
+                        isOffline -> themeAccent
                         isWatched -> Color.parseColor("#94A3B8")
                         else -> Color.WHITE
                     }
                 )
                 background = drawerItemBackground(
                     bgColor = when {
-                        isCurrent -> Color.parseColor("#2CE59B")
-                        isOffline -> Color.parseColor("#14532D")
+                        isCurrent -> themeAccent
+                        isOffline -> themeAccentFill24
                         else -> Color.parseColor("#151B26")
                     },
-                    normalStrokeColor = if (isOffline) Color.parseColor("#2CE59B") else null,
+                    normalStrokeColor = if (isOffline) themeAccent else null,
                     radiusDp = 12f
                 )
                 isFocusable = true
@@ -1997,12 +2113,13 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun renderSourcesDrawer(): View? {
         binding.txtDrawerTitle.text = "Nguồn & Máy Chủ Phát"
+        val dp = resources.displayMetrics.density
         val epTabBtn = Button(this).apply {
             text = "☰ Mở Danh Sách Tập (${totalEpisodesCount()} tập)"
             isAllCaps = false
             textSize = 12.5f
-            setTextColor(Color.parseColor("#090D16"))
-            background = drawerItemBackground(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccentTextOnFill)
+            background = drawerItemBackground(themeAccent)
             isFocusable = true
             setOnClickListener {
                 activeDrawer = PlayerDrawerType.EPISODES
@@ -2012,8 +2129,26 @@ class PlayerActivity : AppCompatActivity() {
         val epLp = android.widget.LinearLayout.LayoutParams(
             android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
             android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() }
+        ).apply { bottomMargin = (6 * dp).toInt() }
         binding.drawerContentContainer.addView(epTabBtn, epLp)
+
+        val settingsTabBtn = Button(this).apply {
+            text = "⚙ Phụ đề, Bỏ qua Mở đầu & Hẹn giờ tắt ›"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            background = drawerItemBackground(Color.parseColor("#151B26"), normalStrokeColor = themeAccentStroke)
+            isFocusable = true
+            setOnClickListener {
+                activeDrawer = PlayerDrawerType.PLAYBACK_SETTINGS
+                renderDrawer()
+            }
+        }
+        val settingsLp = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (8 * dp).toInt() }
+        binding.drawerContentContainer.addView(settingsTabBtn, settingsLp)
 
         var focusTarget: View? = null
         val visibleIndices = MovieRepository.visibleServerIndices(serverGroups)
@@ -2040,10 +2175,10 @@ class PlayerActivity : AppCompatActivity() {
                     ThemeManager.dp(context, 12f),
                     ThemeManager.dp(context, 10f)
                 )
-                setTextColor(if (isActive) Color.parseColor("#2CE59B") else Color.WHITE)
+                setTextColor(if (isActive) themeAccent else Color.WHITE)
                 background = drawerItemBackground(
-                    bgColor = if (isActive) Color.parseColor("#262CE59B") else Color.parseColor("#151B26"),
-                    normalStrokeColor = if (isActive) Color.parseColor("#802CE59B") else null
+                    bgColor = if (isActive) themeAccentFill24 else Color.parseColor("#151B26"),
+                    normalStrokeColor = if (isActive) themeAccentStroke else null
                 )
                 isFocusable = true
                 setOnClickListener {
@@ -2059,7 +2194,7 @@ class PlayerActivity : AppCompatActivity() {
             val lp = android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * resources.displayMetrics.density).toInt() }
+            ).apply { topMargin = (8 * dp).toInt() }
             binding.drawerContentContainer.addView(btn, lp)
         }
         return focusTarget ?: epTabBtn
@@ -2071,11 +2206,43 @@ class PlayerActivity : AppCompatActivity() {
 
         val subHeading = TextView(this).apply {
             text = "Phụ đề rời & Hiển thị"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         binding.drawerContentContainer.addView(subHeading)
+
+        val curSubDisabled = trackSelector?.parameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        val toggleTrackBtn = Button(this).apply {
+            text = if (curSubDisabled) "💬 Phụ đề tích hợp: Đang tắt (Chạm để bật)" else "💬 Phụ đề tích hợp: Đang bật"
+            isAllCaps = false
+            setTextColor(if (!curSubDisabled) themeAccentTextOnFill else Color.WHITE)
+            background = drawerItemBackground(if (!curSubDisabled) themeAccent else Color.parseColor("#151B26"))
+            isFocusable = true
+            setOnClickListener {
+                val nextEnable = curSubDisabled || !(settings.extensions.bilingualSub || settings.bilingualSub)
+                settings = PrefsStore.saveSettings(
+                    settings.copy(
+                        bilingualSub = nextEnable,
+                        extensions = settings.extensions.copy(bilingualSub = nextEnable)
+                    )
+                )
+                trackSelector?.let { ts ->
+                    val b = ts.buildUponParameters()
+                    b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !nextEnable)
+                    ts.setParameters(b)
+                }
+                renderDrawer()
+                showToast(if (nextEnable) "Đã bật Phụ đề" else "Đã tắt Phụ đề")
+            }
+        }
+        binding.drawerContentContainer.addView(
+            toggleTrackBtn,
+            android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * dp).toInt() }
+        )
 
         val extSubBtn = Button(this).apply {
             text = if (externalSubtitleUri != null) {
@@ -2084,9 +2251,9 @@ class PlayerActivity : AppCompatActivity() {
                 "📂 Nạp phụ đề rời (.srt / .vtt / .ass)"
             }
             isAllCaps = false
-            setTextColor(if (externalSubtitleUri != null) Color.parseColor("#090D16") else Color.WHITE)
+            setTextColor(if (externalSubtitleUri != null) themeAccentTextOnFill else Color.WHITE)
             background = drawerItemBackground(
-                if (externalSubtitleUri != null) Color.parseColor("#2CE59B") else Color.parseColor("#151B26")
+                if (externalSubtitleUri != null) themeAccent else Color.parseColor("#151B26")
             )
             isFocusable = true
             setOnClickListener {
@@ -2143,8 +2310,8 @@ class PlayerActivity : AppCompatActivity() {
                 text = "Chữ $lbl"
                 isAllCaps = false
                 textSize = 11.5f
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                 isFocusable = true
                 setOnClickListener {
                     settings = PrefsStore.saveSettings(settings.copy(subtitleScale = scaleVal))
@@ -2165,7 +2332,7 @@ class PlayerActivity : AppCompatActivity() {
         val bottomPct = kotlin.math.round(settings.subtitleBottomPct * 100f).toInt()
         val posHeading = TextView(this).apply {
             text = "Vị trí phụ đề từ đáy (${bottomPct}%) • Chỉnh trực tiếp"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2182,8 +2349,8 @@ class PlayerActivity : AppCompatActivity() {
                 text = lbl
                 isAllCaps = false
                 textSize = 11.5f
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                 isFocusable = true
                 setOnClickListener {
                     val nextPct = if (deltaPct == 0.0f) 0.08f else (settings.subtitleBottomPct + deltaPct).coerceIn(0.04f, 0.30f)
@@ -2203,7 +2370,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val styleHeading = TextView(this).apply {
             text = "Màu chữ & Độ mờ nền phụ đề"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2225,8 +2392,8 @@ class PlayerActivity : AppCompatActivity() {
                 text = lbl
                 isAllCaps = false
                 textSize = 11f
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                 isFocusable = true
                 setOnClickListener {
                     settings = PrefsStore.saveSettings(updater())
@@ -2247,7 +2414,7 @@ class PlayerActivity : AppCompatActivity() {
             val offsetText = if (subtitleOffsetMs == 0L) "0.0s" else String.format(Locale.US, "%+.1fs", subtitleOffsetMs / 1000.0)
             val syncHeading = TextView(this).apply {
                 text = "Độ trễ phụ đề rời ($offsetText)"
-                setTextColor(Color.parseColor("#2CE59B"))
+                setTextColor(themeAccent)
                 textSize = 12f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setPadding(0, (10 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2264,8 +2431,8 @@ class PlayerActivity : AppCompatActivity() {
                     text = lbl
                     isAllCaps = false
                     textSize = 11.5f
-                    setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                    background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                    setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                    background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                     isFocusable = true
                     setOnClickListener { applyExternalSubtitleOffset(delta) }
                 }
@@ -2284,8 +2451,8 @@ class PlayerActivity : AppCompatActivity() {
             text = if (enabled) "🌙 Chế độ Ban Đêm (DRC âm thanh): ĐANG BẬT" else "🌙 Chế độ Ban Đêm (DRC âm thanh): Tắt"
             isAllCaps = false
             textSize = 12f
-            setTextColor(if (enabled) Color.parseColor("#090D16") else Color.WHITE)
-            background = drawerItemBackground(if (enabled) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+            setTextColor(if (enabled) themeAccentTextOnFill else Color.WHITE)
+            background = drawerItemBackground(if (enabled) themeAccent else Color.parseColor("#151B26"))
             isFocusable = true
             setOnClickListener {
                 val next = !settings.nightModeDrc
@@ -2305,7 +2472,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val skipHeading = TextView(this).apply {
             text = "Mốc Bỏ qua Mở đầu cho phim này (${skipIntroSec}s)"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2321,8 +2488,8 @@ class PlayerActivity : AppCompatActivity() {
                 text = "${sec}s"
                 isAllCaps = false
                 textSize = 11.5f
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                 isFocusable = true
                 setOnClickListener {
                     skipIntroSec = sec
@@ -2348,7 +2515,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         val sleepHeading = TextView(this).apply {
             text = if (remSleepMin > 0) "⏰ Hẹn giờ tắt (Còn ~${remSleepMin} phút)" else "⏰ Hẹn giờ tắt (Đang tắt)"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2365,8 +2532,8 @@ class PlayerActivity : AppCompatActivity() {
                 text = lbl
                 isAllCaps = false
                 textSize = 11f
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
-                background = drawerItemBackground(if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26"))
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
+                background = drawerItemBackground(if (active) themeAccent else Color.parseColor("#151B26"))
                 isFocusable = true
                 setOnClickListener {
                     applySleepTimer(mins)
@@ -2386,9 +2553,9 @@ class PlayerActivity : AppCompatActivity() {
             val rotBtn = Button(this).apply {
                 text = if (isPortraitLocked) "✓ Đang khóa xoay dọc (Đổi xoay ngang)" else "Khóa màn hình dọc"
                 isAllCaps = false
-                setTextColor(if (isPortraitLocked) Color.parseColor("#090D16") else Color.WHITE)
+                setTextColor(if (isPortraitLocked) themeAccentTextOnFill else Color.WHITE)
                 background = drawerItemBackground(
-                    if (isPortraitLocked) Color.parseColor("#2CE59B") else Color.parseColor("#151B26")
+                    if (isPortraitLocked) themeAccent else Color.parseColor("#151B26")
                 )
                 isFocusable = true
                 setOnClickListener {
@@ -2412,7 +2579,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val qualHeading = TextView(this).apply {
             text = "Chất lượng Video"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2433,9 +2600,9 @@ class PlayerActivity : AppCompatActivity() {
                 val btn = Button(this).apply {
                     text = if (active) "${opt.label} ✓" else opt.label
                     isAllCaps = false
-                    setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
+                    setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
                     background = drawerItemBackground(
-                        if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26")
+                        if (active) themeAccent else Color.parseColor("#151B26")
                     )
                     isFocusable = true
                     setOnClickListener { selectQuality(opt) }
@@ -2452,7 +2619,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val spdHeading = TextView(this).apply {
             text = "Tốc độ phát (${playbackSpeed}x)"
-            setTextColor(Color.parseColor("#2CE59B"))
+            setTextColor(themeAccent)
             textSize = 12.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
@@ -2464,9 +2631,9 @@ class PlayerActivity : AppCompatActivity() {
             val btn = Button(this).apply {
                 text = if (spd == 1.0f) "${spd}x (Chuẩn)" else "${spd}x"
                 isAllCaps = false
-                setTextColor(if (active) Color.parseColor("#090D16") else Color.WHITE)
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
                 background = drawerItemBackground(
-                    if (active) Color.parseColor("#2CE59B") else Color.parseColor("#151B26")
+                    if (active) themeAccent else Color.parseColor("#151B26")
                 )
                 isFocusable = true
                 setOnClickListener {
@@ -2485,7 +2652,7 @@ class PlayerActivity : AppCompatActivity() {
                 ).apply { topMargin = (6 * dp).toInt() }
             )
         }
-        return extSubBtn
+        return toggleTrackBtn
     }
 
     private fun renderQualityDrawer(): View? {
@@ -2505,9 +2672,9 @@ class PlayerActivity : AppCompatActivity() {
             val btn = Button(this).apply {
                 text = if (active) "${opt.label} ✓" else opt.label
                 isAllCaps = false
-                setTextColor(if (active) Color.parseColor("#0F172A") else Color.WHITE)
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
                 background = drawerItemBackground(
-                    if (active) Color.parseColor("#2CE59B") else Color.parseColor("#1E293B")
+                    if (active) themeAccent else Color.parseColor("#1E293B")
                 )
                 isFocusable = true
                 setOnClickListener { selectQuality(opt) }
@@ -2530,9 +2697,9 @@ class PlayerActivity : AppCompatActivity() {
             val btn = Button(this).apply {
                 text = if (spd == 1.0f) "${spd}x (Chuẩn)" else "${spd}x"
                 isAllCaps = false
-                setTextColor(if (active) Color.parseColor("#0F172A") else Color.WHITE)
+                setTextColor(if (active) themeAccentTextOnFill else Color.WHITE)
                 background = drawerItemBackground(
-                    if (active) Color.parseColor("#2CE59B") else Color.parseColor("#1E293B")
+                    if (active) themeAccent else Color.parseColor("#1E293B")
                 )
                 isFocusable = true
                 setOnClickListener {
@@ -2792,7 +2959,7 @@ class PlayerActivity : AppCompatActivity() {
             height = ((clampedPct / 100f) * totalPx).toInt().coerceAtLeast(0)
         }
         binding.verticalGestureFill.setBackgroundColor(
-            Color.parseColor(if (isBrightness) "#FBBF24" else "#06B6D4")
+            if (isBrightness) Color.parseColor("#FBBF24") else themeAccent
         )
         binding.verticalGesturePct.text = "$clampedPct%"
         binding.verticalGestureLabel.text = if (isBrightness) "Độ sáng" else "Âm lượng"
@@ -2838,7 +3005,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.txtSeekThumbDelta.text = PlayerUtils.formatSeekDelta(deltaMs)
         binding.txtSeekThumbDelta.setTextColor(
             when {
-                deltaMs > 0L -> Color.parseColor("#2CE59B")
+                deltaMs > 0L -> themeAccent
                 deltaMs < 0L -> Color.parseColor("#F87171")
                 else -> Color.parseColor("#CBD5E1")
             }

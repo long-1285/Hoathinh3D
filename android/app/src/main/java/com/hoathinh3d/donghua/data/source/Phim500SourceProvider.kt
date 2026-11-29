@@ -1023,7 +1023,7 @@ object Phim500SourceProvider : MovieSourceProvider {
 
     suspend fun fetchHomeCatalogForApp(page: Int = 1): CatalogPageResult {
         val safePage = page.coerceAtLeast(1)
-        val paged = fetchPageMovies("$BASE_URL/the-loai/hoat-hinh?page=$safePage", safePage)
+        val paged = fetchPageMovies("$BASE_URL/tim-kiem?page=$safePage", safePage)
         val items = if (paged.items.isNotEmpty() || safePage > 1) {
             paged
         } else {
@@ -1043,7 +1043,7 @@ object Phim500SourceProvider : MovieSourceProvider {
             memoryCache.remove("p500_countries")
         }
         val list = LinkedHashMap<String, GenreItem>()
-        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "the-loai/hoat-hinh")
+        list["__all__"] = GenreItem("Tất cả", "Thể loại phim", "grid", sourceSlug = "tim-kiem")
 
         val featuredTopics = listOf(
             GenreItem("Hoạt Hình", "Hoạt Hình 3D / Anime", "dragon", sourceSlug = "the-loai/hoat-hinh"),
@@ -1078,8 +1078,8 @@ object Phim500SourceProvider : MovieSourceProvider {
     suspend fun fetchGenreCatalogForApp(genre: GenreItem, page: Int = 1): CatalogPageResult {
         val safePage = page.coerceAtLeast(1)
         val rawSpec = genre.sourceSlug?.trim()?.trim('/').orEmpty()
-        val url = if (rawSpec.isBlank() || genre.id == "Tất cả") {
-            "$BASE_URL/the-loai/hoat-hinh?page=$safePage"
+        val url = if (rawSpec.isBlank() || genre.id == "Tất cả" || rawSpec == "tim-kiem") {
+            "$BASE_URL/tim-kiem?page=$safePage"
         } else {
             buildCategoryPageUrl(rawSpec, safePage)
         }
@@ -1099,8 +1099,8 @@ object Phim500SourceProvider : MovieSourceProvider {
     }
 
     suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> {
-        val hot = filter(MovieFilter(categorySlug = "hoat-hinh", sortField = "view_total", page = 1))
-            .ifEmpty { getHome(1).spotlight }
+        val hot = filter(MovieFilter(sortField = "view_total", page = 1))
+            .ifEmpty { fetchPageMovies("$BASE_URL/", 1).items }
         return hot.take(10).mapIndexed { idx, item -> item.toDonghuaMovie(BASE_URL, SOURCE_NAME, idx) }
     }
 

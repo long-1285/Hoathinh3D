@@ -6,6 +6,7 @@ import com.hoathinh3d.donghua.player.PlayerUtils
 import com.hoathinh3d.donghua.player.SubtitleOffsetHelper
 import com.hoathinh3d.donghua.player.ZeroDelaySeekCoalescer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -285,5 +286,15 @@ class PlayerHelpersTest {
         }
         val picked = PlayerUtils.pickRandomMovie(movies, excludeId = "m1", seedMs = 12345L)
         assertTrue(picked != null && picked.id != "m1")
+    }
+
+    @Test
+    fun isLightColor_distinguishesDarkGoldAndPearlIndigoAccents() {
+        // Dark theme Sunset Gold (#E2AE58) is bright -> dark text needed
+        assertTrue(PlayerUtils.isLightColor(0xFFE2AE58.toInt()))
+        // Pearl Light theme Indigo (#5C6BC0) is dark -> white text needed
+        assertFalse(PlayerUtils.isLightColor(0xFF5C6BC0.toInt()))
+        assertTrue(PlayerUtils.isLightColor(0xFFFFFFFF.toInt()))
+        assertFalse(PlayerUtils.isLightColor(0xFF000000.toInt()))
     }
 }

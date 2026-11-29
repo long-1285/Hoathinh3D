@@ -805,13 +805,19 @@ object VsmovSourceProvider : MovieSourceProvider {
         )
     }
 
-    suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> {
+    suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> = coroutineScope {
         val items = runCatching {
-            val animeHot = filter(MovieFilter(categorySlug = "hoat-hinh", sortField = "view", page = 1)).take(5)
-            val subteam = getByCategory("danh-sach/subteam", page = 1).take(5)
-            (animeHot + subteam).distinctBy { it.slug }.take(10)
+            val seriesDef = async { getByCategory("danh-sach/phim-bo", page = 1).take(4) }
+            val singleDef = async { getByCategory("danh-sach/phim-le", page = 1).take(3) }
+            val animeDef = async { filter(MovieFilter(categorySlug = "hoat-hinh", sortField = "view", page = 1)).take(3) }
+            val latestDef = async {
+                fetchListEndpoint("$VSMOV_BASE/api/danh-sach/phim-moi-cap-nhat?page=1", "$VSMOV_BASE/").items.take(6)
+            }
+            (seriesDef.await() + singleDef.await() + animeDef.await() + latestDef.await())
+                .distinctBy { it.slug }
+                .take(10)
         }.getOrDefault(emptyList())
-        return items.mapIndexed { idx, item -> item.toDonghuaMovie(VSMOV_BASE, SOURCE_NAME, idx) }
+        items.mapIndexed { idx, item -> item.toDonghuaMovie(VSMOV_BASE, SOURCE_NAME, idx) }
     }
 
     suspend fun searchAsDonghuaMovies(keyword: String, limit: Int = 24): List<DonghuaMovie> {

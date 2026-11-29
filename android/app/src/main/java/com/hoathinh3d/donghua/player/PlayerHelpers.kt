@@ -263,6 +263,15 @@ object PlayerUtils {
         val idx = ((seedMs xor (seedMs ushr 16)).toInt() and 0x7FFFFFFF) % activePool.size
         return activePool[idx]
     }
+
+    /** Trả về true nếu màu nền sáng (luminance > 165) để chọn chữ tối cho độ tương phản cao. */
+    fun isLightColor(argb: Int): Boolean {
+        val r = (argb ushr 16) and 0xFF
+        val g = (argb ushr 8) and 0xFF
+        val b = argb and 0xFF
+        val luminance = (r * 0.299) + (g * 0.587) + (b * 0.114)
+        return luminance > 165.0
+    }
 }
 
 data class StoryboardCue(

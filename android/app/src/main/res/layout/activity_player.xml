@@ -176,6 +176,7 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/txtBilingualSubHeading"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Phụ đề Song Ngữ Việt - Trung (AI Sub) đang bật"
@@ -203,6 +204,7 @@
         android:visibility="gone">
 
         <ProgressBar
+            android:id="@+id/loadingProgressBar"
             android:layout_width="42dp"
             android:layout_height="42dp"
             android:indeterminateTint="#2CE59B" />
@@ -237,6 +239,7 @@
         android:visibility="gone">
 
         <ImageView
+            android:id="@+id/imgSkipIntro"
             android:layout_width="16dp"
             android:layout_height="16dp"
             android:layout_marginEnd="6dp"
@@ -320,7 +323,8 @@
                 android:background="@drawable/bg_cs_focus_circle"
                 android:contentDescription="Quay lại"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btnPlayPause"
+                android:nextFocusDown="@+id/seekBar"
+                android:nextFocusRight="@+id/btnQuickQuality"
                 android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cs_back" />
@@ -386,31 +390,12 @@
                     android:contentDescription="Chọn chất lượng"
                     android:focusable="true"
                     android:gravity="center"
-                    android:nextFocusDown="@+id/btnForward"
+                    android:nextFocusDown="@+id/seekBar"
                     android:nextFocusLeft="@+id/btnBack"
-                    android:nextFocusRight="@+id/btnQuickSpeed"
+                    android:nextFocusRight="@+id/btnPrevEp"
                     android:paddingHorizontal="9dp"
                     android:text="Auto"
                     android:textColor="#E2E8F0"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnQuickSpeed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="4dp"
-                    android:background="@drawable/bg_cs_focus_pill"
-                    android:clickable="true"
-                    android:contentDescription="Tốc độ phát"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusDown="@+id/btnForward"
-                    android:nextFocusLeft="@+id/btnQuickQuality"
-                    android:nextFocusRight="@+id/btnPrevEp"
-                    android:paddingHorizontal="9dp"
-                    android:text="1x"
-                    android:textColor="#2CE59B"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
@@ -418,29 +403,51 @@
                     android:id="@+id/btnPrevEp"
                     android:layout_width="38dp"
                     android:layout_height="38dp"
+                    android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_cs_focus_circle"
                     android:contentDescription="Tập trước"
                     android:focusable="true"
-                    android:nextFocusDown="@+id/btnForward"
-                    android:nextFocusLeft="@+id/btnQuickSpeed"
-                    android:nextFocusRight="@+id/btnActionEpisodes"
+                    android:nextFocusDown="@+id/seekBar"
+                    android:nextFocusLeft="@+id/btnQuickQuality"
+                    android:nextFocusRight="@+id/btnActionSources"
                     android:padding="8dp"
                     android:src="@android:drawable/ic_media_previous"
                     android:visibility="gone"
                     app:tint="#FFFFFF" />
 
-                <ImageButton
-                    android:id="@+id/btnActionEpisodes"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_cs_focus_circle"
-                    android:contentDescription="Danh sách tập"
+                <!-- Nguồn chuyển lên top-right (đảo vị trí với Danh sách tập) -->
+                <LinearLayout
+                    android:id="@+id/btnActionSources"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_cs_focus_pill"
+                    android:clickable="true"
+                    android:contentDescription="Nguồn phát"
                     android:focusable="true"
-                    android:nextFocusDown="@+id/btnForward"
+                    android:gravity="center_vertical"
+                    android:nextFocusDown="@+id/seekBar"
                     android:nextFocusLeft="@+id/btnPrevEp"
                     android:nextFocusRight="@+id/btnActionNextEp"
-                    android:padding="9dp"
-                    android:src="@drawable/ic_cs_episodes" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="10dp">
+
+                    <ImageView
+                        android:layout_width="17dp"
+                        android:layout_height="17dp"
+                        android:src="@drawable/ic_cs_sources" />
+
+                    <TextView
+                        android:id="@+id/txtActionSources"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:maxLines="1"
+                        android:text="Nguồn"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <ImageButton
                     android:id="@+id/btnActionNextEp"
@@ -449,8 +456,8 @@
                     android:background="@drawable/bg_cs_focus_circle"
                     android:contentDescription="Tập sau"
                     android:focusable="true"
-                    android:nextFocusDown="@+id/btnForward"
-                    android:nextFocusLeft="@+id/btnActionEpisodes"
+                    android:nextFocusDown="@+id/seekBar"
+                    android:nextFocusLeft="@+id/btnActionSources"
                     android:padding="9dp"
                     android:src="@drawable/ic_cs_skip_next" />
 
@@ -478,92 +485,6 @@
                     app:tint="#FFFFFF" />
             </LinearLayout>
         </RelativeLayout>
-
-        <!-- CENTER TRANSPORT CONTROLS (CloudStream Vector Style) -->
-        <LinearLayout
-            android:id="@+id/centerControls"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <FrameLayout
-                android:id="@+id/btnRewind"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
-                android:background="@drawable/bg_cs_focus_circle"
-                android:clickable="true"
-                android:contentDescription="Tua lùi"
-                android:focusable="true"
-                android:nextFocusUp="@+id/btnBack"
-                android:nextFocusDown="@+id/seekBar"
-                android:nextFocusRight="@+id/btnPlayPause">
-
-                <ImageView
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_cs_replay" />
-
-                <TextView
-                    android:id="@+id/txtRewindSec"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:layout_marginTop="3dp"
-                    android:text="10"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </FrameLayout>
-
-            <ImageButton
-                android:id="@+id/btnPlayPause"
-                android:layout_width="78dp"
-                android:layout_height="78dp"
-                android:layout_marginHorizontal="52dp"
-                android:background="@drawable/bg_cs_focus_circle"
-                android:contentDescription="Phát / Tạm dừng"
-                android:focusable="true"
-                android:nextFocusUp="@+id/btnBack"
-                android:nextFocusDown="@+id/seekBar"
-                android:nextFocusLeft="@+id/btnRewind"
-                android:nextFocusRight="@+id/btnForward"
-                android:padding="14dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_cs_pause" />
-
-            <FrameLayout
-                android:id="@+id/btnForward"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
-                android:background="@drawable/bg_cs_focus_circle"
-                android:clickable="true"
-                android:contentDescription="Tua tới"
-                android:focusable="true"
-                android:nextFocusUp="@+id/btnActionEpisodes"
-                android:nextFocusDown="@+id/seekBar"
-                android:nextFocusLeft="@+id/btnPlayPause">
-
-                <ImageView
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_cs_forward" />
-
-                <TextView
-                    android:id="@+id/txtForwardSec"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:layout_marginTop="3dp"
-                    android:text="10"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </FrameLayout>
-        </LinearLayout>
 
         <!-- BOTTOM BAR: CLOUDSTREAM SEEKBAR (GREEN THUMB) + 6 HORIZONTAL ICON-TEXT BUTTONS -->
         <LinearLayout
@@ -669,8 +590,8 @@
                     android:max="1000"
                     android:maxHeight="3dp"
                     android:minHeight="3dp"
-                    android:nextFocusUp="@+id/btnPlayPause"
-                    android:nextFocusDown="@+id/btnLockScreen"
+                    android:nextFocusUp="@+id/btnBack"
+                    android:nextFocusDown="@+id/btnPlayPause"
                     android:paddingTop="6dp"
                     android:paddingBottom="6dp"
                     android:progressDrawable="@drawable/bg_cs_seekbar"
@@ -698,21 +619,20 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <!-- CloudStream v4.9.1 Horizontal Bottom Bar (Icon left + Label right) -->
+            <!-- Bottom Actions Bar: Khóa · Thu phóng · Quay lại · Play · Next · Tốc độ phát · Danh sách tập -->
             <LinearLayout
                 android:id="@+id/bottomActionsRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:gravity="center"
-                android:orientation="horizontal"
-                android:weightSum="6">
+                android:orientation="horizontal">
 
                 <!-- 1. Khóa -->
                 <LinearLayout
                     android:id="@+id/btnLockScreen"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="40dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
@@ -743,14 +663,14 @@
                 <LinearLayout
                     android:id="@+id/btnActionAspect"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="40dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
                     android:nextFocusLeft="@+id/btnLockScreen"
-                    android:nextFocusRight="@+id/btnActionSubtitles"
+                    android:nextFocusRight="@+id/btnRewind"
                     android:nextFocusUp="@+id/seekBar"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
@@ -772,115 +692,120 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- 3. Phụ đề -->
-                <LinearLayout
-                    android:id="@+id/btnActionSubtitles"
+                <!-- 3. Quay lại (-10s) -->
+                <FrameLayout
+                    android:id="@+id/btnRewind"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
+                    android:layout_height="42dp"
+                    android:layout_weight="0.8"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
+                    android:contentDescription="Quay lại"
                     android:focusable="true"
-                    android:gravity="center"
                     android:nextFocusLeft="@+id/btnActionAspect"
-                    android:nextFocusRight="@+id/btnActionAudio"
-                    android:nextFocusUp="@+id/seekBar"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="6dp">
+                    android:nextFocusRight="@+id/btnPlayPause"
+                    android:nextFocusUp="@+id/seekBar">
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:src="@drawable/ic_cs_subtitles" />
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_cs_replay" />
 
                     <TextView
-                        android:id="@+id/txtActionSubtitles"
+                        android:id="@+id/txtRewindSec"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Phụ đề"
+                        android:layout_gravity="center"
+                        android:layout_marginTop="2dp"
+                        android:text="10"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </FrameLayout>
 
-                <!-- 4. Thuyết minh -->
-                <LinearLayout
-                    android:id="@+id/btnActionAudio"
+                <!-- 4. Play / Tạm dừng -->
+                <ImageButton
+                    android:id="@+id/btnPlayPause"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
+                    android:layout_height="44dp"
+                    android:layout_marginHorizontal="3dp"
+                    android:layout_weight="0.85"
+                    android:background="@drawable/bg_cs_focus_pill"
+                    android:contentDescription="Phát / Tạm dừng"
+                    android:focusable="true"
+                    android:nextFocusLeft="@+id/btnRewind"
+                    android:nextFocusRight="@+id/btnForward"
+                    android:nextFocusUp="@+id/seekBar"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_cs_pause" />
+
+                <!-- 5. Next (+10s) -->
+                <FrameLayout
+                    android:id="@+id/btnForward"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="0.8"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
+                    android:contentDescription="Tua tới"
                     android:focusable="true"
-                    android:gravity="center"
-                    android:nextFocusLeft="@+id/btnActionSubtitles"
-                    android:nextFocusRight="@+id/btnActionSubTune"
-                    android:nextFocusUp="@+id/seekBar"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="6dp">
+                    android:nextFocusLeft="@+id/btnPlayPause"
+                    android:nextFocusRight="@+id/btnQuickSpeed"
+                    android:nextFocusUp="@+id/seekBar">
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:src="@drawable/ic_cs_audio" />
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_cs_forward" />
 
                     <TextView
-                        android:id="@+id/txtActionAudio"
+                        android:id="@+id/txtForwardSec"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Thuyết minh"
+                        android:layout_gravity="center"
+                        android:layout_marginTop="2dp"
+                        android:text="10"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </FrameLayout>
 
-                <!-- 5. Chỉnh phụ đề / Cài đặt phát -->
-                <LinearLayout
-                    android:id="@+id/btnActionSubTune"
+                <!-- 6. Tốc độ phát (dời xuống bên cạnh nút Next) -->
+                <TextView
+                    android:id="@+id/btnQuickSpeed"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
+                    android:layout_height="40dp"
+                    android:layout_weight="0.7"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
+                    android:contentDescription="Tốc độ phát"
                     android:focusable="true"
                     android:gravity="center"
-                    android:nextFocusLeft="@+id/btnActionAudio"
-                    android:nextFocusRight="@+id/btnActionSources"
+                    android:maxLines="1"
+                    android:nextFocusLeft="@+id/btnForward"
+                    android:nextFocusRight="@+id/btnActionEpisodes"
                     android:nextFocusUp="@+id/seekBar"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="6dp">
+                    android:paddingHorizontal="4dp"
+                    android:text="1x"
+                    android:textColor="#2CE59B"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:src="@drawable/ic_cs_sub_tune" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Chỉnh phụ đề"
-                        android:textColor="#FFFFFF"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <!-- 6. Nguồn -->
+                <!-- 7. Danh sách tập (chuyển xuống dưới thay vị trí Nguồn) -->
                 <LinearLayout
-                    android:id="@+id/btnActionSources"
+                    android:id="@+id/btnActionEpisodes"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
+                    android:layout_height="40dp"
+                    android:layout_weight="1.15"
                     android:background="@drawable/bg_cs_focus_pill"
                     android:clickable="true"
+                    android:contentDescription="Danh sách tập"
                     android:focusable="true"
                     android:gravity="center"
-                    android:nextFocusLeft="@+id/btnActionSubTune"
+                    android:nextFocusLeft="@+id/btnQuickSpeed"
                     android:nextFocusUp="@+id/seekBar"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
@@ -888,17 +813,18 @@
                     <ImageView
                         android:layout_width="18dp"
                         android:layout_height="18dp"
-                        android:src="@drawable/ic_cs_sources" />
+                        android:src="@drawable/ic_cs_episodes" />
 
                     <TextView
+                        android:id="@+id/txtActionEpisodes"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="5dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="Nguồn"
+                        android:text="Danh sách tập"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
@@ -990,6 +916,7 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/txtAutoNextLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="TỰ ĐỘNG CHUYỂN TẬP"

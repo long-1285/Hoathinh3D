@@ -333,7 +333,13 @@ class MainActivity : AppCompatActivity(), AppHost {
                         state.resolvedDevice == ResolvedDeviceProfile.MOBILE &&
                         state.isSettingsDetailOpen -> closeSettingsDetail()
                     state.activeTab != MainTab.HOME -> navigateTab(MainTab.HOME)
-                    else -> showExitConfirmDialog()
+                    else -> {
+                        if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                            showExitConfirmDialog()
+                        } else {
+                            finish()
+                        }
+                    }
                 }
             }
         })
@@ -2283,39 +2289,45 @@ class MainActivity : AppCompatActivity(), AppHost {
             text = "Ở lại"
             isAllCaps = false
             textSize = 12.5f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = ThemeManager.accentGradientDrawable(context, p, 12f)
+            setTextColor(p.textMain)
+            background = ThemeManager.pillDrawable(context, p, active = false, radiusDp = 12f)
             isFocusable = true
             setOnClickListener { dialog.dismiss() }
         }
         val exitBtn = android.widget.Button(this).apply {
-            text = "Thoát ứng dụng"
+            text = "Thoát"
             isAllCaps = false
             textSize = 12.5f
-            setTextColor(Color.parseColor("#F43F5E"))
-            background = ThemeManager.tintedFocusDrawable(context, Color.parseColor("#26F43F5E"), 12f, Color.parseColor("#F43F5E"))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = ThemeManager.accentGradientDrawable(context, p, 12f)
             isFocusable = true
             setOnClickListener {
                 dialog.dismiss()
                 finish()
             }
         }
+        val stayId = View.generateViewId()
+        val exitId = View.generateViewId()
+        stayBtn.id = stayId
+        exitBtn.id = exitId
+        stayBtn.nextFocusRightId = exitId
+        exitBtn.nextFocusLeftId = stayId
         btnRow.addView(
-            exitBtn,
+            stayBtn,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeManager.dp(this, 38f)).apply {
-                marginEnd = ThemeManager.dp(this@MainActivity, 8f)
+                marginEnd = ThemeManager.dp(this@MainActivity, 10f)
             }
         )
         btnRow.addView(
-            stayBtn,
+            exitBtn,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeManager.dp(this@MainActivity, 38f))
         )
         box.addView(titleTv)
         box.addView(msgTv)
         box.addView(btnRow)
         dialog.show()
-        stayBtn.post { stayBtn.requestFocus() }
+        exitBtn.post { exitBtn.requestFocus() }
     }
 
     private fun maybeAutoCloudSync() {
