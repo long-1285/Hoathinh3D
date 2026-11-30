@@ -8,7 +8,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.StreamResult
-import com.hoathinh3d.donghua.player.EmbedFallbackView
 import com.hoathinh3d.donghua.player.HeadlessWebViewSniffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,58 +58,19 @@ object Phim500SourceProvider : MovieSourceProvider {
     override val sourceName: String = SOURCE_NAME
     override val baseUrl: String = BASE_URL
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
+    private val httpHelper = BaseSourceHttpClient(
+        tag = "500Phim",
+        userAgent = MOBILE_UA,
+        defaultReferer = "$BASE_URL/",
+        defaultTimeoutMs = 10_000L,
+        cacheCapacity = 48
+    )
+    private val memoryCache get() = httpHelper.cache
 
-    private val memoryCache = ConcurrentHashMap<String, CacheEntry>()
-    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-
-    private val sessionCookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore.getOrPut(hostKey) { mutableListOf() }
-            synchronized(list) {
-                val now = System.currentTimeMillis()
-                list.removeAll { old ->
-                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name }
-                }
-                list.addAll(cookies.filter { it.expiresAt > now })
-            }
-        }
-
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore[hostKey] ?: return emptyList()
-            val now = System.currentTimeMillis()
-            synchronized(list) {
-                list.removeAll { it.expiresAt <= now }
-                return list.toList()
-            }
-        }
-    }
-
-    private val phim500Client: OkHttpClient by lazy {
-        HttpClientProvider.okHttpClient.newBuilder()
-            .cookieJar(sessionCookieJar)
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private fun rootDomainKey(host: String): String {
-        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host.lowercase()
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCached(key: String): T? {
-        val hit = memoryCache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
-    }
+    private fun <T> getCached(key: String): T? = httpHelper.getCached(key)
 
     private fun setCached(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
-        memoryCache[key] = CacheEntry(value, System.currentTimeMillis() + ttlMs)
+        httpHelper.setCached(key, value, ttlMs)
     }
 
     private suspend fun executeGetWithRetry(
@@ -119,48 +79,13 @@ object Phim500SourceProvider : MovieSourceProvider {
         accept: String = "text/html, application/json, */*;q=0.8",
         timeoutMs: Long = 10_000L,
         maxAttempts: Int = 3
-    ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs == 10_000L) {
-            phim500Client
-        } else {
-            phim500Client.newBuilder()
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
-        }
-
-        var lastError: Throwable? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Accept", accept)
-                    .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8")
-                    .header("Referer", referer)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.code == 404) {
-                        throw IOException("HTTP 404 for $url")
-                    }
-                    if (!resp.isSuccessful) {
-                        throw IOException("HTTP ${resp.code} for $url")
-                    }
-                    return@withContext resp.body?.string().orEmpty()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastError = t
-                val isNotFound = t.message?.contains("404") == true
-                if (attempt >= maxAttempts || isNotFound) break
-                delay(250L * attempt)
-            }
-        }
-        val msg = lastError?.message.orEmpty().take(80)
-        AppDiagnostics.log("500Phim", "HTTP thất bại ($url): $msg")
-        throw lastError ?: IOException("Failed $url")
-    }
+    ): String = httpHelper.getWithRetry(
+        url = url,
+        referer = referer,
+        accept = accept,
+        timeoutMs = timeoutMs,
+        maxAttempts = maxAttempts
+    )
 
     fun encodeUrlParam(raw: String): String =
         URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
@@ -194,10 +119,29 @@ object Phim500SourceProvider : MovieSourceProvider {
      */
     fun decodeNextFlightPayload(html: String): String {
         if (html.isBlank()) return ""
-        val chunkRegex = Regex("""self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)""", RegexOption.DOT_MATCHES_ALL)
+        val marker = "self.__next_f.push([1,\""
         val sb = StringBuilder(html.length / 2)
-        for (m in chunkRegex.findAll(html)) {
-            val rawLiteral = m.groupValues[1]
+        var searchFrom = 0
+        while (searchFrom < html.length) {
+            val start = html.indexOf(marker, searchFrom)
+            if (start < 0) break
+            var i = start + marker.length
+            var escaped = false
+            var end = -1
+            while (i < html.length) {
+                val ch = html[i]
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    end = i
+                    break
+                }
+                i++
+            }
+            if (end < 0) break
+            val rawLiteral = html.substring(start + marker.length, end)
             val decoded = runCatching {
                 JSONArray("[\"$rawLiteral\"]").getString(0)
             }.getOrElse {
@@ -209,6 +153,7 @@ object Phim500SourceProvider : MovieSourceProvider {
                     .replace("\\t", "\t")
             }
             sb.append(decoded)
+            searchFrom = end + 1
         }
         return sb.toString()
     }
@@ -707,13 +652,13 @@ object Phim500SourceProvider : MovieSourceProvider {
             }
         }
 
-        val m3u8 = EmbedFallbackView.extractM3u8FromHtml(nf.ifBlank { html })
+        val m3u8 = HtmlStreamExtractor.extractM3u8FromHtml(nf.ifBlank { html })
         if (!m3u8.isNullOrBlank()) {
             return WatchPageExtraction(link = m3u8, isDirectStream = true)
         }
         val iframeSrc = Regex("""<iframe[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.getOrNull(1)?.trim()
-        if (!iframeSrc.isNullOrBlank() && !EmbedFallbackView.isAdHost(iframeSrc)) {
+        if (!iframeSrc.isNullOrBlank() && !HtmlStreamExtractor.isAdHost(iframeSrc)) {
             return WatchPageExtraction(link = iframeSrc, isDirectStream = false)
         }
         return null

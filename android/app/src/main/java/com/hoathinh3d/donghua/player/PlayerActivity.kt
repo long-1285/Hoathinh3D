@@ -78,6 +78,7 @@ import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
+import com.hoathinh3d.donghua.data.source.SourceHealthTracker
 import com.hoathinh3d.donghua.data.source.VsmovSourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
@@ -162,6 +163,7 @@ class PlayerActivity : AppCompatActivity() {
     private var skipIntroSec = 85
     private var lastProgressPersistMs = 0L
     private var lastWatchedMarkedEp = -1
+    private var streamLoadStartedAtMs = 0L
     private var externalSubtitleUri: Uri? = null
     private var externalSubtitleMime: String? = null
     private var isCurrentStreamOffline = false
@@ -735,6 +737,11 @@ class PlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         retriedCurrentStreamOnce = false
                         steppedDownCodecOnError = false
+                        if (!isCurrentStreamOffline && streamLoadStartedAtMs > 0L) {
+                            val latencyMs = (System.currentTimeMillis() - streamLoadStartedAtMs).coerceAtLeast(0L)
+                            SourceHealthTracker.recordSuccess(currentServer()?.serverName, latencyMs)
+                            streamLoadStartedAtMs = 0L
+                        }
                         binding.loadingOverlay.visibility = View.GONE
                         binding.errorOverlay.visibility = View.GONE
                         audioDrc.apply(player.audioSessionId, settings.nightModeDrc)
@@ -1188,6 +1195,7 @@ class PlayerActivity : AppCompatActivity() {
         val epItem = currentEpisodeItem()
         val epNum = currentEpisodeNum()
         val srv = currentServer()
+        streamLoadStartedAtMs = System.currentTimeMillis()
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
         binding.bilingualSubTitleZh.text = "${movie.title} • $epTitle • ${srv?.serverName ?: "ExoPlayer"}"
@@ -1503,10 +1511,12 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun tryAutoFailover(): Boolean {
         failedServers.add(activeServerIdx)
+        SourceHealthTracker.recordFailure(currentServer()?.serverName)
         val targetEpNum = currentEpisodeNum()
         val currentlyDubbed = MovieRepository.isDubbedServerName(currentServer()?.serverName)
         val candidates = MovieRepository.visibleServerIndices(serverGroups)
             .filter { !failedServers.contains(it) && !isCandidateAlreadyFailedUrl(it, targetEpNum) }
+            .sortedBy { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
         val nextIdx = candidates.firstOrNull { idx ->
             MovieRepository.isDubbedServerName(serverGroups[idx].serverName) == currentlyDubbed
         } ?: candidates.firstOrNull() ?: -1

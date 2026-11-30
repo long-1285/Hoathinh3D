@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import androidx.core.content.FileProvider
 import com.hoathinh3d.donghua.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -67,8 +69,10 @@ object AppUpdateChecker {
     }
 
     fun compareSemVer(a: String, b: String): Int {
-        val numsA = Regex("""\d+""").findAll(a).mapNotNull { it.value.toIntOrNull() }.toList()
-        val numsB = Regex("""\d+""").findAll(b).mapNotNull { it.value.toIntOrNull() }.toList()
+        val cleanA = a.replace(Regex("""-v\d+$""", RegexOption.IGNORE_CASE), "")
+        val cleanB = b.replace(Regex("""-v\d+$""", RegexOption.IGNORE_CASE), "")
+        val numsA = Regex("""\d+""").findAll(cleanA).mapNotNull { it.value.toIntOrNull() }.toList()
+        val numsB = Regex("""\d+""").findAll(cleanB).mapNotNull { it.value.toIntOrNull() }.toList()
         val maxLen = maxOf(numsA.size, numsB.size)
         for (i in 0 until maxLen) {
             val va = numsA.getOrElse(i) { 0 }
@@ -100,9 +104,9 @@ object AppUpdateChecker {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun verifySha256(file: File, expectedHex: String?): Boolean {
+    fun verifySha256(file: File, expectedHex: String?, requireHash: Boolean = false): Boolean {
         val normalized = normalizeSha256(expectedHex)
-        if (normalized.isEmpty()) return true
+        if (normalized.isEmpty()) return !requireHash
         return runCatching {
             file.exists() && computeSha256(file).equals(normalized, ignoreCase = true)
         }.getOrDefault(false)
@@ -263,9 +267,14 @@ object AppUpdateChecker {
         apkUrl: String,
         onProgress: (pct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File? = withContext(Dispatchers.IO) {
+        val dir = resolveUpdateDir(context)
+        val outFile = File(dir, "HoatHinh3d-update.apk")
         try {
-            val dir = resolveUpdateDir(context)
-            val outFile = File(dir, "HoatHinh3d-update.apk")
+            val availBytes = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            if (availBytes < 50L * 1024L * 1024L) {
+                AppDiagnostics.log("Update", "Không đủ bộ nhớ trống để tải APK (${availBytes / (1024 * 1024)} MB)")
+                return@withContext null
+            }
             if (outFile.exists()) outFile.delete()
 
             val downloadClient = HttpClientProvider.okHttpClient.newBuilder()
@@ -287,6 +296,10 @@ object AppUpdateChecker {
                 }
                 val body = resp.body ?: return@withContext null
                 val total = body.contentLength()
+                if (total > 0L && availBytes < total + 25L * 1024L * 1024L) {
+                    AppDiagnostics.log("Update", "Bộ nhớ trống không đủ cho gói APK (${total / (1024 * 1024)} MB)")
+                    return@withContext null
+                }
                 var downloaded = 0L
                 var lastPct = -2
                 var lastStepBytes = 0L
@@ -321,7 +334,11 @@ object AppUpdateChecker {
                 runCatching { outFile.setReadable(true, false) }
             }
             outFile
+        } catch (ce: CancellationException) {
+            runCatching { outFile.delete() }
+            throw ce
         } catch (e: Exception) {
+            runCatching { outFile.delete() }
             AppDiagnostics.log("Update", "Lỗi tải APK: ${e.message}")
             null
         }

@@ -8,7 +8,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.StreamResult
-import com.hoathinh3d.donghua.player.EmbedFallbackView
 import com.hoathinh3d.donghua.player.HeadlessWebViewSniffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,58 +54,19 @@ object VsmovSourceProvider : MovieSourceProvider {
     override val sourceName: String = SOURCE_NAME
     override val baseUrl: String = VSMOV_BASE
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
+    private val httpHelper = BaseSourceHttpClient(
+        tag = "VSMov",
+        userAgent = MOBILE_UA,
+        defaultReferer = "$VSMOV_BASE/",
+        defaultTimeoutMs = 9000L,
+        cacheCapacity = 48
+    )
+    private val memoryCache get() = httpHelper.cache
 
-    private val memoryCache = ConcurrentHashMap<String, CacheEntry>()
-    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-
-    private val sessionCookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore.getOrPut(hostKey) { mutableListOf() }
-            synchronized(list) {
-                val now = System.currentTimeMillis()
-                list.removeAll { old ->
-                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name }
-                }
-                list.addAll(cookies.filter { it.expiresAt > now })
-            }
-        }
-
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore[hostKey] ?: return emptyList()
-            val now = System.currentTimeMillis()
-            synchronized(list) {
-                list.removeAll { it.expiresAt <= now }
-                return list.toList()
-            }
-        }
-    }
-
-    private val vsmovClient: OkHttpClient by lazy {
-        HttpClientProvider.okHttpClient.newBuilder()
-            .cookieJar(sessionCookieJar)
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private fun rootDomainKey(host: String): String {
-        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host.lowercase()
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCached(key: String): T? {
-        val hit = memoryCache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
-    }
+    private fun <T> getCached(key: String): T? = httpHelper.getCached(key)
 
     private fun setCached(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
-        memoryCache[key] = CacheEntry(value, System.currentTimeMillis() + ttlMs)
+        httpHelper.setCached(key, value, ttlMs)
     }
 
     private suspend fun executeGetWithRetry(
@@ -115,50 +75,13 @@ object VsmovSourceProvider : MovieSourceProvider {
         extraHeaders: Map<String, String> = emptyMap(),
         timeoutMs: Long = 9000L,
         maxAttempts: Int = 3
-    ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs == 9000L) {
-            vsmovClient
-        } else {
-            vsmovClient.newBuilder()
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
-        }
-
-        var lastError: Throwable? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                val reqBuilder = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Accept", "application/json, text/html, */*;q=0.8")
-                    .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8")
-                    .header("Referer", referer)
-                for ((k, v) in extraHeaders) {
-                    reqBuilder.header(k, v)
-                }
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.code == 404) {
-                        throw IOException("HTTP 404 for $url")
-                    }
-                    if (!resp.isSuccessful) {
-                        throw IOException("HTTP ${resp.code} for $url")
-                    }
-                    return@withContext resp.body?.string().orEmpty()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastError = t
-                val isNotFound = t.message?.contains("404") == true
-                if (attempt >= maxAttempts || isNotFound) break
-                delay(250L * attempt)
-            }
-        }
-        val msg = lastError?.message.orEmpty().take(80)
-        AppDiagnostics.log("VSMov", "HTTP thất bại ($url): $msg")
-        throw lastError ?: IOException("Failed $url")
-    }
+    ): String = httpHelper.getWithRetry(
+        url = url,
+        referer = referer,
+        extraHeaders = extraHeaders,
+        timeoutMs = timeoutMs,
+        maxAttempts = maxAttempts
+    )
 
     fun encodeUrlParam(raw: String): String =
         URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
@@ -412,6 +335,7 @@ object VsmovSourceProvider : MovieSourceProvider {
                 }
             }
 
+            val cdnBase = root.optString("APP_DOMAIN_CDN_IMAGE").ifBlank { VSMOV_BASE }
             MovieDetail(
                 id = id,
                 title = title,
@@ -421,8 +345,8 @@ object VsmovSourceProvider : MovieSourceProvider {
                 genres = genres.distinct(),
                 countries = countries.distinct(),
                 year = m.optInt("year", 0),
-                posterUrl = normalizeMediaUrl(m.optString("poster_url")),
-                thumbUrl = normalizeMediaUrl(m.optString("thumb_url")),
+                posterUrl = normalizeMediaUrl(m.optString("poster_url"), cdnBase),
+                thumbUrl = normalizeMediaUrl(m.optString("thumb_url"), cdnBase),
                 latestEpisode = maxOf(latestEp, maxServerEps),
                 totalEpisodes = maxOf(totalEp, maxServerEps, latestEp),
                 quality = m.optString("quality").trim().ifEmpty { "HD" },
@@ -462,11 +386,11 @@ object VsmovSourceProvider : MovieSourceProvider {
         } else null
 
         // 3. Fallback regex M3U8 / MP4 phổ quát (JWPlayer sources, Video.js, HLS.js...)
-        val genericM3u8 = EmbedFallbackView.extractM3u8FromHtml(unescaped)
+        val genericM3u8 = HtmlStreamExtractor.extractM3u8FromHtml(unescaped)
         val genericMp4 = Regex("""["'](https?://[^"'\s\\<>]+\.mp4(?:\?[^"'\s\\<>]*)?)["']""", RegexOption.IGNORE_CASE)
             .findAll(unescaped)
             .map { it.groupValues[1] }
-            .firstOrNull { !EmbedFallbackView.isAdHost(it) }
+            .firstOrNull { !HtmlStreamExtractor.isAdHost(it) }
 
         val resolvedUrl = signedMaster?.takeIf { it.isNotBlank() }
             ?: constructedMaster?.takeIf { it.isNotBlank() }

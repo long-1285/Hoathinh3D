@@ -9,7 +9,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.StreamResult
-import com.hoathinh3d.donghua.player.EmbedFallbackView
 import com.hoathinh3d.donghua.player.HeadlessWebViewSniffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,58 +63,19 @@ object KKPhimSourceProvider : MovieSourceProvider {
     override val sourceName: String = SOURCE_NAME
     override val baseUrl: String = WEB_BASE
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
+    private val httpHelper = BaseSourceHttpClient(
+        tag = "KKPhim",
+        userAgent = MOBILE_UA,
+        defaultReferer = "$WEB_BASE/",
+        defaultTimeoutMs = 10_000L,
+        cacheCapacity = 48
+    )
+    private val memoryCache get() = httpHelper.cache
 
-    private val memoryCache = ConcurrentHashMap<String, CacheEntry>()
-    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-
-    private val sessionCookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore.getOrPut(hostKey) { mutableListOf() }
-            synchronized(list) {
-                val now = System.currentTimeMillis()
-                list.removeAll { old ->
-                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name }
-                }
-                list.addAll(cookies.filter { it.expiresAt > now })
-            }
-        }
-
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore[hostKey] ?: return emptyList()
-            val now = System.currentTimeMillis()
-            synchronized(list) {
-                list.removeAll { it.expiresAt <= now }
-                return list.toList()
-            }
-        }
-    }
-
-    private val kkPhimClient: OkHttpClient by lazy {
-        HttpClientProvider.okHttpClient.newBuilder()
-            .cookieJar(sessionCookieJar)
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private fun rootDomainKey(host: String): String {
-        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host.lowercase()
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCached(key: String): T? {
-        val hit = memoryCache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
-    }
+    private fun <T> getCached(key: String): T? = httpHelper.getCached(key)
 
     private fun setCached(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
-        memoryCache[key] = CacheEntry(value, System.currentTimeMillis() + ttlMs)
+        httpHelper.setCached(key, value, ttlMs)
     }
 
     private suspend fun executeGetWithRetry(
@@ -124,48 +84,13 @@ object KKPhimSourceProvider : MovieSourceProvider {
         accept: String = "application/json, text/html, */*;q=0.8",
         timeoutMs: Long = 10_000L,
         maxAttempts: Int = 3
-    ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs == 10_000L) {
-            kkPhimClient
-        } else {
-            kkPhimClient.newBuilder()
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
-        }
-
-        var lastError: Throwable? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Accept", accept)
-                    .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8")
-                    .header("Referer", referer)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.code == 404) {
-                        throw IOException("HTTP 404 for $url")
-                    }
-                    if (!resp.isSuccessful) {
-                        throw IOException("HTTP ${resp.code} for $url")
-                    }
-                    return@withContext resp.body?.string().orEmpty()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastError = t
-                val isNotFound = t.message?.contains("404") == true
-                if (attempt >= maxAttempts || isNotFound) break
-                delay(250L * attempt)
-            }
-        }
-        val msg = lastError?.message.orEmpty().take(80)
-        AppDiagnostics.log("KKPhim", "HTTP thất bại ($url): $msg")
-        throw lastError ?: IOException("Failed $url")
-    }
+    ): String = httpHelper.getWithRetry(
+        url = url,
+        referer = referer,
+        accept = accept,
+        timeoutMs = timeoutMs,
+        maxAttempts = maxAttempts
+    )
 
     fun encodeUrlParam(raw: String): String =
         URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
@@ -370,9 +295,11 @@ object KKPhimSourceProvider : MovieSourceProvider {
                 .takeIf { it != "null" }
                 .orEmpty()
                 .let { Jsoup.parse(it).text().trim() }
-            val poster = normalizeImageUrl(m.optString("poster_url"))
-                .ifEmpty { normalizeImageUrl(m.optString("thumb_url")) }
-            val thumb = normalizeImageUrl(m.optString("thumb_url"))
+            val cdnBase = root.optString("APP_DOMAIN_CDN_IMAGE")
+                .ifBlank { CDN_IMAGE_BASE }
+            val poster = normalizeImageUrl(m.optString("poster_url"), cdnBase)
+                .ifEmpty { normalizeImageUrl(m.optString("thumb_url"), cdnBase) }
+            val thumb = normalizeImageUrl(m.optString("thumb_url"), cdnBase)
                 .ifEmpty { poster }
             val genres = mutableListOf<String>()
             m.optJSONArray("category")?.let { arr ->
@@ -669,7 +596,7 @@ object KKPhimSourceProvider : MovieSourceProvider {
         val fromHtml = runCatching {
             val html = executeGetWithRetry(playUrl, referer = "$WEB_BASE/", accept = "text/html", timeoutMs = 6500L, maxAttempts = 1)
             VsmovSourceProvider.extractStreamFromEmbedHtml(html, playUrl)
-                ?: EmbedFallbackView.extractM3u8FromHtml(html)?.let { m3u8 ->
+                ?: HtmlStreamExtractor.extractM3u8FromHtml(html)?.let { m3u8 ->
                     VideoStream(streamUrl = m3u8, headers = buildStreamHeaders(m3u8, playUrl))
                 }
         }.getOrNull()

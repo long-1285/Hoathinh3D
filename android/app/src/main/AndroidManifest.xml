@@ -16,7 +16,7 @@
 
     <application
         android:name=".HoatHinhApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:usesCleartextTraffic="true"

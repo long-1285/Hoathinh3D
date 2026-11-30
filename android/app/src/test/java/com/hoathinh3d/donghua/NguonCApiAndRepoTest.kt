@@ -11,7 +11,7 @@ import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.CatalogQueryEngine
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCApiClient
-import com.hoathinh3d.donghua.player.EmbedFallbackView
+import com.hoathinh3d.donghua.data.source.HtmlStreamExtractor
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -115,21 +115,21 @@ class NguonCApiAndRepoTest {
     }
 
     @Test
-    fun embedFallbackView_wrapsIframeAndExtractsDirectM3u8() {
-        val html = EmbedFallbackView.buildIframeWrapperHtml("https://streamfree.vip/embed/abc?autoplay=1")
+    fun htmlStreamExtractor_wrapsIframeAndExtractsDirectM3u8() {
+        val html = HtmlStreamExtractor.buildIframeWrapperHtml("https://streamfree.vip/embed/abc?autoplay=1")
         assertTrue(html.contains("<iframe"))
         assertTrue(html.contains("referrerpolicy=\"unsafe-url\""))
         assertTrue(html.contains("https://streamfree.vip/embed/abc?autoplay=1"))
 
-        val extracted = EmbedFallbackView.extractM3u8FromHtml(
+        val extracted = HtmlStreamExtractor.extractM3u8FromHtml(
             """<script>player.setup({file:"https:\/\/cdn.stream.test\/hls\/1080\/index.m3u8?t=99"});</script>"""
         )
         assertEquals("https://cdn.stream.test/hls/1080/index.m3u8?t=99", extracted)
 
         // streamfree.vip /hls/*.m3u8 trả về payload mã hóa #ENC-AESGCM, phải bỏ qua không gửi ExoPlayer
-        assertTrue(EmbedFallbackView.isEncryptedEmbedHost("https://streamfree.vip/embed/vt/OQvjBYhF"))
-        assertFalse(EmbedFallbackView.isM3u8StreamUrl("https://streamfree.vip/hls/0000-1111.m3u8?vid=abc"))
-        assertTrue(EmbedFallbackView.isM3u8StreamUrl("https://cdn.stream.test/hls/1080/index.m3u8"))
+        assertTrue(HtmlStreamExtractor.isEncryptedEmbedHost("https://streamfree.vip/embed/vt/OQvjBYhF"))
+        assertFalse(HtmlStreamExtractor.isM3u8StreamUrl("https://streamfree.vip/hls/0000-1111.m3u8?vid=abc"))
+        assertTrue(HtmlStreamExtractor.isM3u8StreamUrl("https://cdn.stream.test/hls/1080/index.m3u8"))
     }
 
     @Test
@@ -608,5 +608,28 @@ class NguonCApiAndRepoTest {
             "https://yanhh3d.now/storage/movies/demo-poster.jpg",
             MovieRepository.extractPosterUrl(img, "https://yanhh3d.now")
         )
+    }
+
+    @Test
+    fun sourceHealthTracker_avoidsRecentlyFailedServerWithinSameAudioGroup() {
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+        val yanEp = EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = "https://cdn1.test/ep1.m3u8")
+        val backupEp = EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = "https://cdn2.test/ep1.m3u8")
+        val servers = listOf(
+            ServerGroup(serverName = "YanHH3D Now • Thuyết Minh (4K)", episodes = listOf(yanEp)),
+            ServerGroup(serverName = "Trình phát Tích hợp • Thuyết Minh", episodes = listOf(backupEp))
+        )
+
+        // Khi cả 2 server đều khỏe, ưu tiên YanHH3D Now (index 0)
+        assertEquals(0, MovieRepository.selectPreferredServerIdx(servers, "Thuyết Minh"))
+
+        // Khi YanHH3D Now vừa lỗi phát, tự động chuyển ưu tiên sang Trình phát Tích hợp (index 1)
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordFailure("YanHH3D Now • Thuyết Minh (4K)")
+        assertEquals(1, MovieRepository.selectPreferredServerIdx(servers, "Thuyết Minh"))
+
+        // Khi YanHH3D Now phục hồi thành công, khôi phục lại thứ tự ưu tiên ban đầu
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordSuccess("YanHH3D Now • Thuyết Minh (4K)", 120L)
+        assertEquals(0, MovieRepository.selectPreferredServerIdx(servers, "Thuyết Minh"))
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
     }
 }

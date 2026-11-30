@@ -11,6 +11,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.hoathinh3d.donghua.core.HttpClientProvider
+import com.hoathinh3d.donghua.data.source.HtmlStreamExtractor
 import com.hoathinh3d.donghua.data.source.VideoStream
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayInputStream
@@ -69,7 +70,7 @@ object HeadlessWebViewSniffer {
         adBlock: Boolean = true,
         timeoutMs: Long = 5500L
     ): VideoStream? = suspendCancellableCoroutine { cont ->
-        val baseReferer = EmbedFallbackView.resolveBaseReferer(embedUrl, refererUrl)
+        val baseReferer = HtmlStreamExtractor.resolveBaseReferer(embedUrl, refererUrl)
         val mainHandler = Handler(Looper.getMainLooper())
         mainHandler.post {
             if (!cont.isActive) return@post
@@ -105,12 +106,12 @@ object HeadlessWebViewSniffer {
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val u = request?.url?.toString().orEmpty()
-                    if (adBlock && EmbedFallbackView.isAdHost(u)) {
+                    if (adBlock && HtmlStreamExtractor.isAdHost(u)) {
                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                     }
                     val cleanLow = u.substringBefore('?').lowercase()
-                    val isDirectMedia = !EmbedFallbackView.isAdHost(u) && (
-                        EmbedFallbackView.isM3u8StreamUrl(u) ||
+                    val isDirectMedia = !HtmlStreamExtractor.isAdHost(u) && (
+                        HtmlStreamExtractor.isM3u8StreamUrl(u) ||
                             cleanLow.endsWith(".mp4") ||
                             cleanLow.contains(".mp4?")
                         )
@@ -141,7 +142,7 @@ object HeadlessWebViewSniffer {
                 mainHandler.post { finish(null) }
             }
 
-            val html = EmbedFallbackView.buildIframeWrapperHtml(PlayerUtils.appendAutoplayParam(embedUrl))
+            val html = HtmlStreamExtractor.buildIframeWrapperHtml(PlayerUtils.appendAutoplayParam(embedUrl))
             wv.loadDataWithBaseURL(baseReferer, html, "text/html", "UTF-8", null)
         }
     }

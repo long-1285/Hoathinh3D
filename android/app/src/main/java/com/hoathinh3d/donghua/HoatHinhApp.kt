@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import com.bumptech.glide.Glide
 import com.bumptech.glide.MemoryCategory
 import com.bumptech.glide.load.model.GlideUrl
+import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.GlideOkHttpUrlLoader
@@ -61,9 +62,11 @@ class HoatHinhApp : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        val clearAll = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        AppCacheRegistry.onTrimMemory(clearAll)
         runCatching {
             Glide.get(this).trimMemory(level)
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            if (clearAll) {
                 Glide.get(this).clearMemory()
             }
         }
@@ -71,6 +74,7 @@ class HoatHinhApp : Application() {
 
     override fun onLowMemory() {
         super.onLowMemory()
+        AppCacheRegistry.onTrimMemory(clearAll = true)
         runCatching { Glide.get(this).clearMemory() }
     }
 

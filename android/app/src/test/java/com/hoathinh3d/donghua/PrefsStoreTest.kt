@@ -414,4 +414,30 @@ class PrefsStoreTest {
         assertTrue(upgradedSources.any { it.id == "KKPhim" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "custom1" && it.isCustom })
     }
+
+    @Test
+    fun inMemoryCache_servesConsistentReadsWithoutReparseAndResetsCleanly() {
+        var readCount = 0
+        val backing = InMemorySharedPrefs()
+        val countingPrefs = object : SharedPreferences by backing {
+            override fun getString(key: String?, defValue: String?): String? {
+                if (key == PrefsStore.Keys.HISTORY) readCount++
+                return backing.getString(key, defValue)
+            }
+        }
+        PrefsStore.initForTest(countingPrefs)
+        PrefsStore.saveProgress(
+            WatchProgress("m1", "Phim Cache", "", 3, 45.0, 900.0, 5, "Srv", "Thuyết Minh", 500L)
+        )
+        val afterWrite = readCount
+        repeat(20) {
+            assertEquals(3, PrefsStore.getHistory()["m1"]?.episode)
+        }
+        // 20 lần đọc liên tiếp sau khi ghi phải lấy từ RAM cache, không đọc lại SharedPreferences
+        assertEquals(afterWrite, readCount)
+
+        // Reset sang store mới phải xóa sạch cache cũ
+        PrefsStore.initForTest(InMemorySharedPrefs())
+        assertTrue(PrefsStore.getHistory().isEmpty())
+    }
 }

@@ -1,5 +1,7 @@
 package com.hoathinh3d.donghua.data.source
 
+import com.hoathinh3d.donghua.core.AppCacheRegistry
+import com.hoathinh3d.donghua.core.BoundedLruCache
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.EpisodeItem
@@ -8,6 +10,7 @@ import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.model.WpSourceRef
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -19,19 +22,22 @@ object YanHh3dScraper {
     const val YAN_BASE = "https://yanhh3d.ee"
     private const val CACHE_TTL_MS = 2L * 60L * 60L * 1000L
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
-
-    private val wpCache = ConcurrentHashMap<String, CacheEntry>()
+    private val wpCache = BoundedLruCache<String, Any>(48)
     private val categoryMaps = ConcurrentHashMap<String, Map<Int, String>>()
 
-    @Suppress("UNCHECKED_CAST")
+    init {
+        AppCacheRegistry.register { clearAll ->
+            if (clearAll) wpCache.clear() else wpCache.trimToFraction(0.5f)
+        }
+    }
+
     private fun <T> getCache(key: String): T? {
-        val hit = wpCache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
+        @Suppress("UNCHECKED_CAST")
+        return wpCache.get(key) as? T
     }
 
     private fun setCache(key: String, value: Any) {
-        wpCache[key] = CacheEntry(value, System.currentTimeMillis() + CACHE_TTL_MS)
+        wpCache.put(key, value, CACHE_TTL_MS)
     }
 
     fun decodeHtmlEntities(str: String?): String {
@@ -225,6 +231,8 @@ object YanHh3dScraper {
                 if (merged.isNotEmpty()) setCache(cacheKey, merged)
                 merged
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyMap()
         }
@@ -342,6 +350,8 @@ object YanHh3dScraper {
             val pageOut = WpMoviesPage(movies, maxPage, movies.size)
             if (movies.isNotEmpty()) setCache(cacheKey, pageOut)
             pageOut
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             WpMoviesPage(emptyList(), 1, 0)
         }
@@ -568,6 +578,8 @@ object YanHh3dScraper {
                 if (genreItems.isNotEmpty()) setCache(cacheKey, result)
                 result
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             YanTaxonomyResult(emptyList(), catMap, 0)
         }
@@ -616,6 +628,8 @@ object YanHh3dScraper {
             )
             setCache(cacheKey, m)
             m
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
@@ -663,7 +677,12 @@ object YanHh3dScraper {
 
             val resp = postsDeferred.await()
             val homeEpMeta = epMetaDeferred.await()
-            val posts = JSONArray(resp.body)
+            val bodyTrim = resp.body.trim()
+            if (!bodyTrim.startsWith("[")) {
+                return@coroutineScope WpMoviesPage(emptyList(), 1, 0)
+            }
+            val posts = runCatching { JSONArray(bodyTrim) }.getOrNull()
+                ?: return@coroutineScope WpMoviesPage(emptyList(), 1, 0)
             val totalItems = resp.headers["x-wp-total"]?.toIntOrNull() ?: posts.length()
             val totalPages = resp.headers["x-wp-totalpages"]?.toIntOrNull() ?: 1
             val idPrefix = if (isYan) "yan" else sourceName.lowercase().replace(Regex("[^a-z0-9]"), "")
@@ -1019,11 +1038,13 @@ object YanHh3dScraper {
                         merged.entries.map { it.key to it.value }
                     } else latestServers
                 } else latestServers
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 emptyList()
             }
 
-            val finalResult = if (servers.isNotEmpty()) {
+            val finalResult = if (servers.isNotEmpty() && parsed.serverGroups.size <= 1) {
                 val baseEpisodes = parsed.serverGroups.first().episodes
                 val updatedGroups = servers.map { (svType, svLabel) ->
                     ServerGroup(
@@ -1043,6 +1064,8 @@ object YanHh3dScraper {
                 setCache(cacheKey, finalResult)
             }
             finalResult
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             MovieDetailResult()
         }

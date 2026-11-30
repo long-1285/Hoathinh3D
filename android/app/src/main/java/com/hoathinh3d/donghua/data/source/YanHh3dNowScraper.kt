@@ -1,6 +1,8 @@
 package com.hoathinh3d.donghua.data.source
 
 import android.util.Base64
+import com.hoathinh3d.donghua.core.AppCacheRegistry
+import com.hoathinh3d.donghua.core.BoundedLruCache
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.EpisodeItem
@@ -9,7 +11,7 @@ import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.model.WpSourceRef
-import com.hoathinh3d.donghua.player.EmbedFallbackView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -21,7 +23,6 @@ import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
 
 /**
@@ -36,27 +37,54 @@ object YanHh3dNowScraper {
     const val YAN_NOW_BASE = "https://yanhh3d.now"
     private const val CACHE_TTL_MS = 60L * 60L * 1000L
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
-
-    private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val cache = BoundedLruCache<String, Any>(48)
     private val homeHtmlMutex = Mutex()
-    private val homeHtmlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val homeHtmlCache = BoundedLruCache<String, String>(4)
     private const val HOME_HTML_SHARED_TTL_MS = 15_000L
 
     @Volatile
     private var cachedCsrfToken: String = ""
 
-    @Volatile
-    private var cachedCookieHeader: String = ""
+    private val cookieJarMap = LinkedHashMap<String, String>()
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCache(key: String): T? {
-        val hit = cache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
+    init {
+        AppCacheRegistry.register { clearAll ->
+            if (clearAll) {
+                cache.clear()
+                homeHtmlCache.clear()
+            } else {
+                cache.trimToFraction(0.5f)
+                homeHtmlCache.clear()
+            }
+        }
     }
 
-    private fun setCache(key: String, value: Any) {
-        cache[key] = CacheEntry(value, System.currentTimeMillis() + CACHE_TTL_MS)
+    private fun <T> getCache(key: String): T? {
+        @Suppress("UNCHECKED_CAST")
+        return cache.get(key) as? T
+    }
+
+    private fun setCache(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
+        cache.put(key, value, ttlMs)
+    }
+
+    private fun currentCookieHeader(): String = synchronized(cookieJarMap) {
+        cookieJarMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun mergeSetCookies(setCookies: List<String>) {
+        if (setCookies.isEmpty()) return
+        synchronized(cookieJarMap) {
+            for (sc in setCookies) {
+                val kv = sc.substringBefore(';').trim()
+                val eq = kv.indexOf('=')
+                if (eq > 0) {
+                    val k = kv.substring(0, eq).trim()
+                    val v = kv.substring(eq + 1).trim()
+                    if (k.isNotEmpty()) cookieJarMap[k] = v
+                }
+            }
+        }
     }
 
     val DAY_TO_NOW_PARAM = mapOf(
@@ -449,6 +477,8 @@ object YanHh3dNowScraper {
             val parsed = parseMoviesListHtml(html, cleanBase, sourceName)
             if (parsed.movies.isNotEmpty()) setCache(cacheKey, parsed.movies)
             parsed.movies
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
@@ -465,38 +495,51 @@ object YanHh3dNowScraper {
         getCache<List<DonghuaMovie>>(cacheKey)?.let { return@withContext it }
 
         try {
-            if (cachedCsrfToken.isBlank() || cachedCookieHeader.isBlank()) {
-                fetchHtmlAndCaptureSession(cleanBase)
-            }
-            if (cachedCsrfToken.isBlank()) return@withContext emptyList()
-
-            val formBody = FormBody.Builder()
-                .add("days", dayParam)
-                .build()
-            val req = Request.Builder()
-                .url("$cleanBase/ajax/sever/load-lich-chieu")
-                .post(formBody)
-                .header("User-Agent", HttpClientProvider.DEFAULT_UA)
-                .header("Referer", "$cleanBase/")
-                .header("X-CSRF-TOKEN", cachedCsrfToken)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .apply {
-                    if (cachedCookieHeader.isNotBlank()) header("Cookie", cachedCookieHeader)
+            for (attempt in 0..1) {
+                if (cachedCsrfToken.isBlank() || currentCookieHeader().isBlank() || attempt > 0) {
+                    fetchHtmlAndCaptureSession(cleanBase, bypassCache = attempt > 0)
                 }
-                .build()
+                if (cachedCsrfToken.isBlank()) return@withContext emptyList()
 
-            HttpClientProvider.okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val raw = resp.body?.string().orEmpty()
-                val obj = JSONObject(raw)
-                val dataHtml = obj.optString("data")
-                if (dataHtml.isBlank()) return@withContext emptyList()
-                val list = parseMoviesListHtml(dataHtml, cleanBase, sourceName).movies.map {
-                    it.copy(scheduleDay = dayName)
+                val formBody = FormBody.Builder()
+                    .add("days", dayParam)
+                    .build()
+                val cookieHdr = currentCookieHeader()
+                val req = Request.Builder()
+                    .url("$cleanBase/ajax/sever/load-lich-chieu")
+                    .post(formBody)
+                    .header("User-Agent", HttpClientProvider.DEFAULT_UA)
+                    .header("Referer", "$cleanBase/")
+                    .header("X-CSRF-TOKEN", cachedCsrfToken)
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .apply {
+                        if (cookieHdr.isNotBlank()) header("Cookie", cookieHdr)
+                    }
+                    .build()
+
+                val list = HttpClientProvider.okHttpClient.newCall(req).execute().use { resp ->
+                    if ((resp.code == 419 || resp.code == 403) && attempt == 0) {
+                        cachedCsrfToken = ""
+                        synchronized(cookieJarMap) { cookieJarMap.clear() }
+                        return@use null
+                    }
+                    if (!resp.isSuccessful) return@withContext emptyList()
+                    val raw = resp.body?.string().orEmpty()
+                    val obj = JSONObject(raw)
+                    val dataHtml = obj.optString("data")
+                    if (dataHtml.isBlank()) return@withContext emptyList()
+                    parseMoviesListHtml(dataHtml, cleanBase, sourceName).movies.map {
+                        it.copy(scheduleDay = dayName)
+                    }
                 }
-                if (list.isNotEmpty()) setCache(cacheKey, list)
-                list
+                if (list != null) {
+                    if (list.isNotEmpty()) setCache(cacheKey, list)
+                    return@withContext list
+                }
             }
+            emptyList()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
@@ -507,22 +550,12 @@ object YanHh3dNowScraper {
         bypassCache: Boolean = false
     ): String {
         val cleanBase = baseUrl.trimEnd('/')
-        val now = System.currentTimeMillis()
         if (!bypassCache) {
-            homeHtmlCache[cleanBase]?.let { (cachedHtml, ts) ->
-                if (now - ts < HOME_HTML_SHARED_TTL_MS && cachedHtml.isNotEmpty()) {
-                    return cachedHtml
-                }
-            }
+            homeHtmlCache.get(cleanBase)?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         return homeHtmlMutex.withLock {
-            val lockedNow = System.currentTimeMillis()
             if (!bypassCache) {
-                homeHtmlCache[cleanBase]?.let { (cachedHtml, ts) ->
-                    if (lockedNow - ts < HOME_HTML_SHARED_TTL_MS && cachedHtml.isNotEmpty()) {
-                        return@withLock cachedHtml
-                    }
-                }
+                homeHtmlCache.get(cleanBase)?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
             }
             withContext(Dispatchers.IO) {
                 val req = Request.Builder()
@@ -531,16 +564,13 @@ object YanHh3dNowScraper {
                     .header("Referer", "$cleanBase/")
                     .build()
                 HttpClientProvider.okHttpClient.newCall(req).execute().use { resp ->
-                    val setCookies = resp.headers("Set-Cookie")
-                    if (setCookies.isNotEmpty()) {
-                        cachedCookieHeader = setCookies.joinToString("; ") { it.substringBefore(';') }
-                    }
+                    mergeSetCookies(resp.headers("Set-Cookie"))
                     val html = resp.body?.string().orEmpty()
                     val csrf = Regex("""<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                         .find(html)?.groupValues?.getOrNull(1).orEmpty()
                     if (csrf.isNotBlank()) cachedCsrfToken = csrf
                     if (html.isNotEmpty()) {
-                        homeHtmlCache[cleanBase] = html to System.currentTimeMillis()
+                        homeHtmlCache.put(cleanBase, html, HOME_HTML_SHARED_TTL_MS)
                     }
                     html
                 }
@@ -857,6 +887,8 @@ object YanHh3dNowScraper {
             )
             if (out.serverGroups.isNotEmpty()) setCache(cacheKey, out)
             out
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             com.hoathinh3d.donghua.core.AppDiagnostics.log("YanNow", "Detail err ($slug): ${e.message}")
             MovieDetailResult()
@@ -930,7 +962,7 @@ object YanHh3dNowScraper {
             .find(unescaped)?.groupValues?.getOrNull(1)
         if (!dataAttr.isNullOrBlank()) return dataAttr
         return extractFbCcccMp4(unescaped)?.takeIf { it.contains(".m3u8", ignoreCase = true) }
-            ?: EmbedFallbackView.extractM3u8FromHtml(unescaped)
+            ?: HtmlStreamExtractor.extractM3u8FromHtml(unescaped)
     }
 
     suspend fun resolveStream(
@@ -964,9 +996,11 @@ object YanHh3dNowScraper {
             }
             if (result.linkM3u8.isNotBlank()) {
                 // Short cache (~15 min) because stream-plain?t=... has expiry timestamp
-                cache[cacheKey] = CacheEntry(result, System.currentTimeMillis() + 15L * 60L * 1000L)
+                setCache(cacheKey, result, 15L * 60L * 1000L)
             }
             result
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             com.hoathinh3d.donghua.core.AppDiagnostics.log("YanNow", "Stream err ($btnName): ${e.message}")
             StreamResult()

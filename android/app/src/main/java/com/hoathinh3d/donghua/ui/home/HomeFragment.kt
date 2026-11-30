@@ -1,5 +1,7 @@
 package com.hoathinh3d.donghua.ui.home
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -74,6 +76,8 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     private var lastGenreBarKey: String? = null
     private var lastFilterBarKey: String? = null
     private var lastSearchSourceKey: String? = null
+    private var lastSkeletonKey: String? = null
+    private var skeletonAnimator: ObjectAnimator? = null
     private val tvRowAdapters = mutableListOf<MovieCardAdapter>()
     private val sharedTvCardPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 12) }
     private var currentSpanCount = 2
@@ -546,18 +550,129 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
         renderFilterAndSortBar(p, st)
 
-        if (filteredCount == 0) {
-            b.emptyCatalogBox.visibility = View.VISIBLE
-            b.txtEmptyCatalog.setTextColor(p.textMuted)
-            val hasCustomFilter = st.catalogStatusFilter != CatalogStatusFilter.ALL ||
-                st.catalogSortMode != CatalogSortMode.DEFAULT ||
-                st.selectedGenre != "Tất cả"
-            b.btnResetCatalogFilters.visibility = if (hasCustomFilter && !isSearchActive) View.VISIBLE else View.GONE
-            b.btnResetCatalogFilters.backgroundTintList = null
-            b.btnResetCatalogFilters.background = ThemeManager.pillDrawable(ctx, p, true, 14f)
-            b.btnResetCatalogFilters.setTextColor(Color.WHITE)
-        } else {
+        val isInitialLoading = filteredCount == 0 && (st.isLoadingFeed || st.isLoadingGenre || st.isSearching)
+        if (isInitialLoading) {
             b.emptyCatalogBox.visibility = View.GONE
+            renderCatalogSkeleton(b, p, currentSpanCount, isLite)
+        } else {
+            hideCatalogSkeleton(b)
+            if (filteredCount == 0) {
+                b.emptyCatalogBox.visibility = View.VISIBLE
+                b.txtEmptyCatalog.setTextColor(p.textMuted)
+                val hasCustomFilter = st.catalogStatusFilter != CatalogStatusFilter.ALL ||
+                    st.catalogSortMode != CatalogSortMode.DEFAULT ||
+                    st.selectedGenre != "Tất cả"
+                b.btnResetCatalogFilters.visibility = if (hasCustomFilter && !isSearchActive) View.VISIBLE else View.GONE
+                b.btnResetCatalogFilters.backgroundTintList = null
+                b.btnResetCatalogFilters.background = ThemeManager.pillDrawable(ctx, p, true, 14f)
+                b.btnResetCatalogFilters.setTextColor(Color.WHITE)
+            } else {
+                b.emptyCatalogBox.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun renderCatalogSkeleton(
+        b: LayoutHomeHeaderBinding,
+        p: ThemePalette,
+        spanCount: Int,
+        isLite: Boolean
+    ) {
+        val ctx = b.root.context
+        val cols = spanCount.coerceIn(2, 5)
+        val rows = if (cols >= 4) 1 else 2
+        val key = "${p.preset.wireValue}|${p.isDark}|$cols|$rows|$isLite"
+        b.homeSkeletonContainer.visibility = View.VISIBLE
+        if (lastSkeletonKey != key || b.homeSkeletonContainer.childCount == 0) {
+            lastSkeletonKey = key
+            b.homeSkeletonContainer.removeAllViews()
+            val cardGap = ThemeManager.dp(ctx, 8f)
+            val posterH = ThemeManager.dp(ctx, if (cols <= 3) 148f else 190f)
+            val titleH = ThemeManager.dp(ctx, 12f)
+            val subH = ThemeManager.dp(ctx, 10f)
+            val cardBgColor = p.glassCard
+            val lineColor = if (p.isDark) Color.argb(46, 255, 255, 255) else Color.argb(36, 15, 23, 42)
+
+            for (r in 0 until rows) {
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { if (r < rows - 1) bottomMargin = ThemeManager.dp(ctx, 10f) }
+                }
+                for (c in 0 until cols) {
+                    val card = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(
+                            ThemeManager.dp(ctx, 5f),
+                            ThemeManager.dp(ctx, 5f),
+                            ThemeManager.dp(ctx, 5f),
+                            ThemeManager.dp(ctx, 8f)
+                        )
+                        background = GradientDrawable().apply {
+                            cornerRadius = ThemeManager.dp(ctx, 14f).toFloat()
+                            setColor(cardBgColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (c < cols - 1) marginEnd = cardGap
+                        }
+                    }
+                    val posterPlaceholder = View(ctx).apply {
+                        background = GradientDrawable().apply {
+                            cornerRadius = ThemeManager.dp(ctx, 11f).toFloat()
+                            setColor(lineColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, posterH)
+                    }
+                    val titleBar = View(ctx).apply {
+                        background = GradientDrawable().apply {
+                            cornerRadius = ThemeManager.dp(ctx, 6f).toFloat()
+                            setColor(lineColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, titleH).apply {
+                            topMargin = ThemeManager.dp(ctx, 8f)
+                            marginEnd = ThemeManager.dp(ctx, 16f)
+                        }
+                    }
+                    val subBar = View(ctx).apply {
+                        background = GradientDrawable().apply {
+                            cornerRadius = ThemeManager.dp(ctx, 5f).toFloat()
+                            setColor(lineColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(ThemeManager.dp(ctx, 64f), subH).apply {
+                            topMargin = ThemeManager.dp(ctx, 5f)
+                        }
+                    }
+                    card.addView(posterPlaceholder)
+                    card.addView(titleBar)
+                    card.addView(subBar)
+                    row.addView(card)
+                }
+                b.homeSkeletonContainer.addView(row)
+            }
+        }
+        if (isLite) {
+            skeletonAnimator?.cancel()
+            skeletonAnimator = null
+            b.homeSkeletonContainer.alpha = 1f
+        } else if (skeletonAnimator?.isRunning != true) {
+            skeletonAnimator?.cancel()
+            skeletonAnimator = ObjectAnimator.ofFloat(b.homeSkeletonContainer, View.ALPHA, 0.92f, 0.45f).apply {
+                duration = 750L
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                start()
+            }
+        }
+    }
+
+    private fun hideCatalogSkeleton(b: LayoutHomeHeaderBinding) {
+        skeletonAnimator?.cancel()
+        skeletonAnimator = null
+        if (b.homeSkeletonContainer.visibility != View.GONE) {
+            b.homeSkeletonContainer.visibility = View.GONE
+            b.homeSkeletonContainer.alpha = 1f
         }
     }
 
@@ -935,6 +1050,9 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
     override fun onDestroyView() {
         heroTimerJob?.cancel()
+        skeletonAnimator?.cancel()
+        skeletonAnimator = null
+        lastSkeletonKey = null
         lastTvCarouselsKey = null
         lastHeroSlidesKey = null
         lastHeroImgUrl = null

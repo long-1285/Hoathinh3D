@@ -2,14 +2,17 @@ package com.hoathinh3d.donghua.core
 
 import android.content.Context
 import com.hoathinh3d.donghua.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -61,32 +64,43 @@ object HttpClientProvider {
     @Volatile
     private var maxIdlePoolConnections = 12
 
+    @Volatile
+    private var httpCacheDir: File? = null
+
+    @Volatile
+    private var httpCacheMaxBytes: Long = 16L * 1024L * 1024L
+
     fun configureNetworkProfile(isLowRam: Boolean, isUltraLowRam: Boolean) {
         when {
             isUltraLowRam -> {
                 maxConcurrentRequests = 12
                 maxConcurrentPerHost = 4
                 maxIdlePoolConnections = 4
+                httpCacheMaxBytes = 8L * 1024L * 1024L
             }
             isLowRam -> {
                 maxConcurrentRequests = 20
                 maxConcurrentPerHost = 6
                 maxIdlePoolConnections = 6
+                httpCacheMaxBytes = 12L * 1024L * 1024L
             }
             else -> {
                 maxConcurrentRequests = 48
                 maxConcurrentPerHost = 12
                 maxIdlePoolConnections = 12
+                httpCacheMaxBytes = 20L * 1024L * 1024L
             }
         }
     }
 
     fun init(context: Context) {
-        val isLow = DeviceProfileResolver.isLowRamDevice(context)
-        val isUltra = DeviceProfileResolver.isUltraLowRamDevice(context)
+        val appCtx = context.applicationContext
+        val isLow = DeviceProfileResolver.isLowRamDevice(appCtx)
+        val isUltra = DeviceProfileResolver.isUltraLowRamDevice(appCtx)
         configureNetworkProfile(isLow, isUltra)
+        httpCacheDir = File(appCtx.cacheDir, "http_cache")
         runCatching {
-            context.applicationContext.resources.openRawResource(R.raw.modern_roots).use { stream ->
+            appCtx.resources.openRawResource(R.raw.modern_roots).use { stream ->
                 CompatTls.setExtraRootsPem(stream)
             }
         }.onFailure { err ->
@@ -94,9 +108,14 @@ object HttpClientProvider {
         }
     }
 
-    private data class DnsEntry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+    private val dnsCache = BoundedLruCache<String, List<InetAddress>>(128)
+    private val dnsHostLocks = ConcurrentHashMap<String, Any>()
 
-    private val dnsCache = ConcurrentHashMap<String, DnsEntry>()
+    init {
+        AppCacheRegistry.register { clearAll ->
+            if (clearAll) dnsCache.clear() else dnsCache.trimToFraction(0.5f)
+        }
+    }
 
     private val dohBootstrapDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -194,26 +213,30 @@ object HttpClientProvider {
     private val cachedDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val now = System.currentTimeMillis()
-            val hit = dnsCache[hostname]
-            if (hit != null && hit.expiresAtMs > now && hit.addresses.isNotEmpty()) {
-                return hit.addresses
-            }
-            val sysResolved = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
-            val resolved = if (sysResolved != null && !isSinkholedOrInvalid(hostname, sysResolved)) {
-                sysResolved
-            } else {
-                val doh = resolveViaDoh(hostname)
-                if (doh.isNotEmpty()) {
-                    doh
+            dnsCache.get(hostname, now)?.takeIf { it.isNotEmpty() }?.let { return it }
+
+            val hostLock = dnsHostLocks.getOrPut(hostname.lowercase(Locale.US)) { Any() }
+            synchronized(hostLock) {
+                val nowLocked = System.currentTimeMillis()
+                dnsCache.get(hostname, nowLocked)?.takeIf { it.isNotEmpty() }?.let { return it }
+
+                val sysResolved = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
+                val resolved = if (sysResolved != null && !isSinkholedOrInvalid(hostname, sysResolved)) {
+                    sysResolved
                 } else {
-                    sysResolved?.takeIf { it.isNotEmpty() }
-                        ?: throw UnknownHostException("Unable to resolve $hostname via System DNS or DoH")
+                    val doh = resolveViaDoh(hostname)
+                    if (doh.isNotEmpty()) {
+                        doh
+                    } else {
+                        sysResolved?.takeIf { it.isNotEmpty() }
+                            ?: throw UnknownHostException("Unable to resolve $hostname via System DNS or DoH")
+                    }
                 }
+                if (resolved.isNotEmpty()) {
+                    dnsCache.put(hostname, resolved, ttlMs = 5 * 60_000L, nowMs = nowLocked)
+                }
+                return resolved
             }
-            if (resolved.isNotEmpty()) {
-                dnsCache[hostname] = DnsEntry(resolved, now + 5 * 60_000L)
-            }
-            return resolved
         }
     }
 
@@ -222,19 +245,34 @@ object HttpClientProvider {
             maxRequests = maxConcurrentRequests
             maxRequestsPerHost = maxConcurrentPerHost
         }
-        CompatTls.applyCompat(
-            OkHttpClient.Builder()
-                .connectionPool(ConnectionPool(maxIdlePoolConnections, 3, TimeUnit.MINUTES))
-                .dispatcher(dispatcher)
-                .dns(cachedDns)
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .retryOnConnectionFailure(true)
-        ).build()
+        val builder = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(maxIdlePoolConnections, 3, TimeUnit.MINUTES))
+            .dispatcher(dispatcher)
+            .dns(cachedDns)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+        httpCacheDir?.let { dir ->
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                builder.cache(Cache(dir, httpCacheMaxBytes))
+            }
+        }
+        CompatTls.applyCompat(builder).build()
     }
+
+    private val bytesDownloadClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private const val MAX_TEXT_BODY_BYTES = 8 * 1024 * 1024
 
     data class HttpResponseData(
         val code: Int,
@@ -253,6 +291,7 @@ object HttpClientProvider {
             okHttpClient.newBuilder()
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs + 2500L, TimeUnit.MILLISECONDS)
                 .build()
         }
 
@@ -268,13 +307,32 @@ object HttpClientProvider {
                 if (!resp.isSuccessful) {
                     throw IOException("HTTP ${resp.code} for $url")
                 }
-                val bodyStr = resp.body?.string() ?: ""
+                val body = resp.body
+                val bodyStr = if (body == null) {
+                    ""
+                } else {
+                    val buf = ByteArray(8192)
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    body.byteStream().use { input ->
+                        while (total < MAX_TEXT_BODY_BYTES) {
+                            val n = input.read(buf, 0, minOf(buf.size, MAX_TEXT_BODY_BYTES - total))
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                    }
+                    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                    out.toString(charset.name())
+                }
                 val respHeaders = LinkedHashMap<String, String>()
                 for (name in resp.headers.names()) {
                     respHeaders[name.lowercase()] = resp.header(name) ?: ""
                 }
                 HttpResponseData(resp.code, bodyStr, respHeaders)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             AppDiagnostics.log("HTTP", "${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)} ($url)")
             throw e
@@ -298,13 +356,75 @@ object HttpClientProvider {
         for ((k, v) in headers) {
             reqBuilder.header(k, v)
         }
-        val client = okHttpClient.newBuilder()
-            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .build()
+        val client = when (timeoutMs) {
+            10000L, 12000L -> bytesDownloadClient
+            else -> okHttpClient.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs + 5000L, TimeUnit.MILLISECONDS)
+                .build()
+        }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             resp.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+    /**
+     * Tải luồng nhị phân trực tiếp ra đĩa (không giữ cả mảng byte trên Heap) kèm tùy chọn kiểm tra/cắt header ảnh ngụy trang MPEG-TS.
+     */
+    suspend fun streamToFile(
+        url: String,
+        outFile: File,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 12000L,
+        stripHeaderOffset: ((head: ByteArray, length: Int) -> Int)? = null
+    ): Long = withContext(Dispatchers.IO) {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", DEFAULT_UA)
+        for ((k, v) in headers) {
+            if (v.isNotBlank()) reqBuilder.header(k, v)
+        }
+        val client = when (timeoutMs) {
+            10000L, 12000L -> bytesDownloadClient
+            else -> okHttpClient.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs + 5000L, TimeUnit.MILLISECONDS)
+                .build()
+        }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val body = resp.body ?: throw IOException("Empty response body")
+            var written = 0L
+            body.byteStream().use { input ->
+                outFile.outputStream().use { output ->
+                    if (stripHeaderOffset != null) {
+                        val headBuf = ByteArray(8192)
+                        var headLen = 0
+                        while (headLen < headBuf.size) {
+                            val n = input.read(headBuf, headLen, headBuf.size - headLen)
+                            if (n <= 0) break
+                            headLen += n
+                        }
+                        val offset = stripHeaderOffset(headBuf, headLen).coerceIn(0, headLen)
+                        val remain = headLen - offset
+                        if (remain > 0) {
+                            output.write(headBuf, offset, remain)
+                            written += remain
+                        }
+                    }
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        written += n
+                    }
+                }
+            }
+            written
         }
     }
 
@@ -314,6 +434,7 @@ object HttpClientProvider {
             val client = okHttpClient.newBuilder()
                 .connectTimeout(3500, TimeUnit.MILLISECONDS)
                 .readTimeout(3500, TimeUnit.MILLISECONDS)
+                .callTimeout(4500, TimeUnit.MILLISECONDS)
                 .build()
             val req = Request.Builder()
                 .url(url)
@@ -324,6 +445,8 @@ object HttpClientProvider {
                 val elapsed = ((System.nanoTime() - start) / 1_000_000L).toInt()
                 elapsed.coerceAtLeast(8)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             try {
                 val req = Request.Builder()
@@ -331,11 +454,18 @@ object HttpClientProvider {
                     .get()
                     .header("User-Agent", DEFAULT_UA)
                     .build()
-                okHttpClient.newCall(req).execute().use {
-                    ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(10)
-                }
+                okHttpClient.newBuilder()
+                    .connectTimeout(3500, TimeUnit.MILLISECONDS)
+                    .readTimeout(3500, TimeUnit.MILLISECONDS)
+                    .callTimeout(4500, TimeUnit.MILLISECONDS)
+                    .build()
+                    .newCall(req).execute().use {
+                        ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(10)
+                    }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
-                (14..32).random()
+                -1
             }
         }
     }

@@ -8,7 +8,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.StreamResult
-import com.hoathinh3d.donghua.player.EmbedFallbackView
 import com.hoathinh3d.donghua.player.HeadlessWebViewSniffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,58 +57,19 @@ object NguonCSourceProvider : MovieSourceProvider {
     override val sourceName: String = SOURCE_NAME
     override val baseUrl: String = BASE_URL
 
-    private data class CacheEntry(val value: Any, val expiresAtMs: Long)
+    private val httpHelper = BaseSourceHttpClient(
+        tag = "NguonC",
+        userAgent = MOBILE_UA,
+        defaultReferer = "$BASE_URL/",
+        defaultTimeoutMs = 10_000L,
+        cacheCapacity = 48
+    )
+    private val memoryCache get() = httpHelper.cache
 
-    private val memoryCache = ConcurrentHashMap<String, CacheEntry>()
-    private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-
-    private val sessionCookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore.getOrPut(hostKey) { mutableListOf() }
-            synchronized(list) {
-                val now = System.currentTimeMillis()
-                list.removeAll { old ->
-                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name }
-                }
-                list.addAll(cookies.filter { it.expiresAt > now })
-            }
-        }
-
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val hostKey = rootDomainKey(url.host)
-            val list = cookieStore[hostKey] ?: return emptyList()
-            val now = System.currentTimeMillis()
-            synchronized(list) {
-                list.removeAll { it.expiresAt <= now }
-                return list.toList()
-            }
-        }
-    }
-
-    private val nguonCClient: OkHttpClient by lazy {
-        HttpClientProvider.okHttpClient.newBuilder()
-            .cookieJar(sessionCookieJar)
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
-    private fun rootDomainKey(host: String): String {
-        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host.lowercase()
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getCached(key: String): T? {
-        val hit = memoryCache[key] ?: return null
-        return if (hit.expiresAtMs > System.currentTimeMillis()) hit.value as? T else null
-    }
+    private fun <T> getCached(key: String): T? = httpHelper.getCached(key)
 
     private fun setCached(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
-        memoryCache[key] = CacheEntry(value, System.currentTimeMillis() + ttlMs)
+        httpHelper.setCached(key, value, ttlMs)
     }
 
     private suspend fun executeGetWithRetry(
@@ -118,48 +78,13 @@ object NguonCSourceProvider : MovieSourceProvider {
         accept: String = "application/json, text/html, */*;q=0.8",
         timeoutMs: Long = 10_000L,
         maxAttempts: Int = 3
-    ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs == 10_000L) {
-            nguonCClient
-        } else {
-            nguonCClient.newBuilder()
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
-        }
-
-        var lastError: Throwable? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Accept", accept)
-                    .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8")
-                    .header("Referer", referer)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.code == 404) {
-                        throw IOException("HTTP 404 for $url")
-                    }
-                    if (!resp.isSuccessful) {
-                        throw IOException("HTTP ${resp.code} for $url")
-                    }
-                    return@withContext resp.body?.string().orEmpty()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastError = t
-                val isNotFound = t.message?.contains("404") == true
-                if (attempt >= maxAttempts || isNotFound) break
-                delay(250L * attempt)
-            }
-        }
-        val msg = lastError?.message.orEmpty().take(80)
-        AppDiagnostics.log("NguonC", "HTTP thất bại ($url): $msg")
-        throw lastError ?: IOException("Failed $url")
-    }
+    ): String = httpHelper.getWithRetry(
+        url = url,
+        referer = referer,
+        accept = accept,
+        timeoutMs = timeoutMs,
+        maxAttempts = maxAttempts
+    )
 
     fun encodeUrlParam(raw: String): String =
         URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
@@ -653,7 +578,7 @@ object NguonCSourceProvider : MovieSourceProvider {
                 maxAttempts = 1
             )
             VsmovSourceProvider.extractStreamFromEmbedHtml(html, playUrl)
-                ?: EmbedFallbackView.extractM3u8FromHtml(html)?.let { direct ->
+                ?: HtmlStreamExtractor.extractM3u8FromHtml(html)?.let { direct ->
                     VideoStream(streamUrl = direct, headers = buildStreamHeaders(direct, playUrl))
                 }
         }.getOrNull()
@@ -698,24 +623,26 @@ object NguonCSourceProvider : MovieSourceProvider {
     // Bridges vào kiến trúc UI/Repository hiện có của HoatHinh3D
     // =====================================================================
 
-    suspend fun fetchHomeCatalogForApp(page: Int = 1): CatalogPageResult {
+    suspend fun fetchHomeCatalogForApp(page: Int = 1): CatalogPageResult = coroutineScope {
         val safePage = page.coerceAtLeast(1)
         val firstApiPage = (safePage - 1) * 2 + 1
         val secondApiPage = firstApiPage + 1
-        val p1 = fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
-            if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
+        val p1Deferred = async {
+            fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
+                if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
+            }
         }
-        val p2 = if (p1.totalPages >= secondApiPage) {
+        val p2Deferred = async {
             fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$secondApiPage")
-        } else {
-            PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         }
+        val p1 = p1Deferred.await()
+        val p2 = if (p1.totalPages >= secondApiPage) p2Deferred.await() else PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         val combined = LinkedHashMap<String, MovieItem>()
         (p1.items + p2.items).forEach { if (!combined.containsKey(it.slug)) combined[it.slug] = it }
         val movies = combined.values.mapIndexed { idx, item ->
             item.toDonghuaMovie(BASE_URL, SOURCE_NAME, idx)
         }
-        return CatalogPageResult(
+        CatalogPageResult(
             movies = movies,
             page = safePage,
             totalPages = maxOf((p1.totalPages + 1) / 2, 1)

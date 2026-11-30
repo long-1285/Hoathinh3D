@@ -527,6 +527,15 @@
     </HorizontalScrollView>
 
     <LinearLayout
+        android:id="@+id/homeSkeletonContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="4dp"
+        android:paddingBottom="16dp"
+        android:visibility="gone" />
+
+    <LinearLayout
         android:id="@+id/emptyCatalogBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

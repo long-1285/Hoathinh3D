@@ -12,11 +12,15 @@ import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.model.UserProfile
 import com.hoathinh3d.donghua.data.model.WatchProgress
+import com.hoathinh3d.donghua.data.model.WpSourceRef
 import org.json.JSONArray
 import org.json.JSONObject
 
 object PrefsStore {
     private const val PREF_NAME = "hh3d_prefs_store"
+    private const val MAX_HISTORY_ITEMS = 120
+    private const val MAX_WATCHED_SERIES = 120
+    private val writeLock = Any()
 
     object Keys {
         const val HISTORY = "hh3d_watch_history_v2"
@@ -47,68 +51,128 @@ object PrefsStore {
 
     private lateinit var prefs: SharedPreferences
 
+    @Volatile private var cachedHistory: Map<String, WatchProgress>? = null
+    @Volatile private var cachedSearchHistory: List<String>? = null
+    @Volatile private var cachedWatchedEpisodes: Map<String, Set<Int>>? = null
+    @Volatile private var cachedSkipIntroMap: Map<String, Int>? = null
+    @Volatile private var cachedFavorites: List<String>? = null
+    @Volatile private var cachedFavoriteMovies: Map<String, DonghuaMovie>? = null
+    @Volatile private var cachedFavoriteMeta: Map<String, FavoriteEpisodeMeta>? = null
+    @Volatile private var cachedOfflineEpisodes: Map<String, OfflineEpisodeRecord>? = null
+    @Volatile private var cachedSources: List<DonghuaSource>? = null
+    @Volatile private var cachedSettings: AppSettings? = null
+    @Volatile private var cachedUser: UserProfile? = null
+    @Volatile private var userCacheLoaded: Boolean = false
+    @Volatile private var cachedCustomMovies: List<DonghuaMovie>? = null
+
+    private fun invalidateInMemoryCaches() {
+        synchronized(writeLock) {
+            cachedHistory = null
+            cachedSearchHistory = null
+            cachedWatchedEpisodes = null
+            cachedSkipIntroMap = null
+            cachedFavorites = null
+            cachedFavoriteMovies = null
+            cachedFavoriteMeta = null
+            cachedOfflineEpisodes = null
+            cachedSources = null
+            cachedSettings = null
+            cachedUser = null
+            userCacheLoaded = false
+            cachedCustomMovies = null
+        }
+    }
+
     fun init(context: Context) {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            invalidateInMemoryCaches()
         }
     }
 
     internal fun initForTest(mockPrefs: SharedPreferences) {
         prefs = mockPrefs
+        invalidateInMemoryCaches()
     }
 
     // =====================================================
     // Watch History
     // =====================================================
     fun getHistory(): Map<String, WatchProgress> {
-        val raw = prefs.getString(Keys.HISTORY, null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, WatchProgress>()
-            for (k in obj.keys()) {
-                val p = obj.optJSONObject(k) ?: continue
-                map[k] = WatchProgress(
-                    donghuaId = p.optString("donghuaId", k),
-                    title = p.optString("title", ""),
-                    poster = p.optString("poster", ""),
-                    episode = p.optInt("episode", 1),
-                    currentTime = p.optDouble("currentTime", 0.0),
-                    duration = p.optDouble("duration", 0.0),
-                    progressPct = p.optInt("progressPct", 0),
-                    server = p.optString("server", ""),
-                    audio = p.optString("audio", "Thuyết Minh"),
-                    updatedAt = p.optLong("updatedAt", 0L)
-                )
+        cachedHistory?.let { return it }
+        synchronized(writeLock) {
+            cachedHistory?.let { return it }
+            val raw = prefs.getString(Keys.HISTORY, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, WatchProgress>()
+                    for (k in obj.keys()) {
+                        val p = obj.optJSONObject(k) ?: continue
+                        map[k] = WatchProgress(
+                            donghuaId = p.optString("donghuaId", k),
+                            title = p.optString("title", ""),
+                            poster = p.optString("poster", ""),
+                            episode = p.optInt("episode", 1),
+                            currentTime = p.optDouble("currentTime", 0.0),
+                            duration = p.optDouble("duration", 0.0),
+                            progressPct = p.optInt("progressPct", 0),
+                            server = p.optString("server", ""),
+                            audio = p.optString("audio", "Thuyết Minh"),
+                            updatedAt = p.optLong("updatedAt", 0L)
+                        )
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
-            map
-        } catch (_: Exception) {
-            emptyMap()
+            cachedHistory = parsed
+            return parsed
         }
     }
 
     fun saveProgress(progress: WatchProgress) {
-        val current = getHistory().toMutableMap()
-        current[progress.donghuaId] = progress
-        val root = JSONObject()
-        for ((k, v) in current) {
-            root.put(k, watchProgressToJson(v))
+        synchronized(writeLock) {
+            val current = getHistory().toMutableMap()
+            current[progress.donghuaId] = progress
+            val entries = if (current.size > MAX_HISTORY_ITEMS) {
+                current.entries.sortedByDescending { it.value.updatedAt }.take(MAX_HISTORY_ITEMS)
+            } else {
+                current.entries
+            }
+            val trimmed = LinkedHashMap<String, WatchProgress>(entries.size)
+            val root = JSONObject()
+            for ((k, v) in entries) {
+                trimmed[k] = v
+                root.put(k, watchProgressToJson(v))
+            }
+            cachedHistory = java.util.Collections.unmodifiableMap(trimmed)
+            prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
         }
-        prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
     }
 
     fun removeHistoryItem(donghuaId: String) {
         if (donghuaId.isBlank()) return
-        val current = getHistory().toMutableMap()
-        if (current.remove(donghuaId) == null) return
-        val root = JSONObject()
-        for ((k, v) in current) {
-            root.put(k, watchProgressToJson(v))
+        synchronized(writeLock) {
+            val current = getHistory().toMutableMap()
+            if (current.remove(donghuaId) == null) return
+            val root = JSONObject()
+            for ((k, v) in current) {
+                root.put(k, watchProgressToJson(v))
+            }
+            cachedHistory = java.util.Collections.unmodifiableMap(current)
+            prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
         }
-        prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
     }
 
     fun clearHistory() {
-        prefs.edit().remove(Keys.HISTORY).apply()
+        synchronized(writeLock) {
+            cachedHistory = emptyMap()
+            prefs.edit().remove(Keys.HISTORY).apply()
+        }
     }
 
     // =====================================================
@@ -117,73 +181,103 @@ object PrefsStore {
     private const val MAX_SEARCH_HISTORY = 10
 
     fun getSearchHistory(): List<String> {
-        val raw = prefs.getString(Keys.SEARCH_HISTORY, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            val list = ArrayList<String>(arr.length())
-            for (i in 0 until arr.length()) {
-                val q = arr.optString(i, "").trim()
-                if (q.isNotEmpty()) list.add(q)
+        cachedSearchHistory?.let { return it }
+        synchronized(writeLock) {
+            cachedSearchHistory?.let { return it }
+            val raw = prefs.getString(Keys.SEARCH_HISTORY, null)
+            val parsed = if (raw == null) {
+                emptyList()
+            } else {
+                try {
+                    val arr = JSONArray(raw)
+                    val list = ArrayList<String>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val q = arr.optString(i, "").trim()
+                        if (q.isNotEmpty()) list.add(q)
+                    }
+                    java.util.Collections.unmodifiableList(list)
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
-            list
-        } catch (_: Exception) {
-            emptyList()
+            cachedSearchHistory = parsed
+            return parsed
         }
     }
 
     fun addSearchHistory(query: String): List<String> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getSearchHistory()
-        val current = getSearchHistory().toMutableList()
-        current.removeAll { it.equals(trimmed, ignoreCase = true) }
-        current.add(0, trimmed)
-        val capped = current.take(MAX_SEARCH_HISTORY)
-        val arr = JSONArray()
-        for (item in capped) {
-            arr.put(item)
+        synchronized(writeLock) {
+            val current = getSearchHistory().toMutableList()
+            current.removeAll { it.equals(trimmed, ignoreCase = true) }
+            current.add(0, trimmed)
+            val capped = java.util.Collections.unmodifiableList(current.take(MAX_SEARCH_HISTORY))
+            val arr = JSONArray()
+            for (item in capped) {
+                arr.put(item)
+            }
+            cachedSearchHistory = capped
+            prefs.edit().putString(Keys.SEARCH_HISTORY, arr.toString()).apply()
+            return capped
         }
-        prefs.edit().putString(Keys.SEARCH_HISTORY, arr.toString()).apply()
-        return capped
     }
 
     fun removeSearchHistoryItem(query: String): List<String> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getSearchHistory()
-        val current = getSearchHistory().toMutableList()
-        val removed = current.removeAll { it.equals(trimmed, ignoreCase = true) }
-        if (!removed) return current
-        val arr = JSONArray()
-        for (item in current) {
-            arr.put(item)
+        synchronized(writeLock) {
+            val current = getSearchHistory().toMutableList()
+            val removed = current.removeAll { it.equals(trimmed, ignoreCase = true) }
+            if (!removed) return current
+            val immutable = java.util.Collections.unmodifiableList(current)
+            val arr = JSONArray()
+            for (item in immutable) {
+                arr.put(item)
+            }
+            cachedSearchHistory = immutable
+            prefs.edit().putString(Keys.SEARCH_HISTORY, arr.toString()).apply()
+            return immutable
         }
-        prefs.edit().putString(Keys.SEARCH_HISTORY, arr.toString()).apply()
-        return current
     }
 
     fun clearSearchHistory() {
-        prefs.edit().remove(Keys.SEARCH_HISTORY).apply()
+        synchronized(writeLock) {
+            cachedSearchHistory = emptyList()
+            prefs.edit().remove(Keys.SEARCH_HISTORY).apply()
+        }
     }
 
     // =====================================================
     // Watched Episodes & Per-Series Skip Intro
     // =====================================================
     fun getAllWatchedEpisodesMap(): Map<String, Set<Int>> {
-        val raw = prefs.getString(Keys.WATCHED_EPISODES, null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, Set<Int>>()
-            for (k in obj.keys()) {
-                val arr = obj.optJSONArray(k) ?: continue
-                val set = LinkedHashSet<Int>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val ep = arr.optInt(i, -1)
-                    if (ep > 0) set.add(ep)
+        cachedWatchedEpisodes?.let { return it }
+        synchronized(writeLock) {
+            cachedWatchedEpisodes?.let { return it }
+            val raw = prefs.getString(Keys.WATCHED_EPISODES, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, Set<Int>>()
+                    for (k in obj.keys()) {
+                        val arr = obj.optJSONArray(k) ?: continue
+                        val set = LinkedHashSet<Int>(arr.length())
+                        for (i in 0 until arr.length()) {
+                            val ep = arr.optInt(i, -1)
+                            if (ep > 0) set.add(ep)
+                        }
+                        if (set.isNotEmpty()) map[k] = java.util.Collections.unmodifiableSet(set)
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
                 }
-                if (set.isNotEmpty()) map[k] = set
             }
-            map
-        } catch (_: Exception) {
-            emptyMap()
+            cachedWatchedEpisodes = parsed
+            return parsed
         }
     }
 
@@ -192,102 +286,153 @@ object PrefsStore {
         return getAllWatchedEpisodesMap()[donghuaId].orEmpty()
     }
 
+    private fun saveWatchedEpisodesMap(map: Map<String, Set<Int>>) {
+        val trimmed = LinkedHashMap<String, Set<Int>>()
+        val entries = if (map.size > MAX_WATCHED_SERIES) {
+            map.entries.drop(map.size - MAX_WATCHED_SERIES)
+        } else {
+            map.entries
+        }
+        val obj = JSONObject()
+        for ((k, v) in entries) {
+            val immSet = java.util.Collections.unmodifiableSet(LinkedHashSet(v))
+            trimmed[k] = immSet
+            val arr = JSONArray()
+            immSet.forEach { arr.put(it) }
+            obj.put(k, arr)
+        }
+        cachedWatchedEpisodes = java.util.Collections.unmodifiableMap(trimmed)
+        prefs.edit().putString(Keys.WATCHED_EPISODES, obj.toString()).apply()
+    }
+
     fun markEpisodeWatched(donghuaId: String, episodeNum: Int) {
         if (donghuaId.isBlank() || episodeNum <= 0) return
-        val raw = prefs.getString(Keys.WATCHED_EPISODES, null)
-        val obj = runCatching { if (raw != null) JSONObject(raw) else JSONObject() }.getOrElse { JSONObject() }
-        val existingArr = obj.optJSONArray(donghuaId)
-        val set = LinkedHashSet<Int>()
-        if (existingArr != null) {
-            for (i in 0 until existingArr.length()) {
-                val ep = existingArr.optInt(i, -1)
-                if (ep > 0) set.add(ep)
-            }
+        synchronized(writeLock) {
+            val current = getAllWatchedEpisodesMap().toMutableMap()
+            val set = current[donghuaId]?.toMutableSet() ?: LinkedHashSet()
+            if (!set.add(episodeNum)) return
+            current.remove(donghuaId)
+            current[donghuaId] = set
+            saveWatchedEpisodesMap(current)
         }
-        if (!set.add(episodeNum)) return
-        val nextArr = JSONArray()
-        set.forEach { nextArr.put(it) }
-        obj.put(donghuaId, nextArr)
-        prefs.edit().putString(Keys.WATCHED_EPISODES, obj.toString()).apply()
     }
 
     fun markEpisodesWatched(donghuaId: String, episodeNumbers: Collection<Int>) {
         if (donghuaId.isBlank() || episodeNumbers.isEmpty()) return
-        val raw = prefs.getString(Keys.WATCHED_EPISODES, null)
-        val obj = runCatching { if (raw != null) JSONObject(raw) else JSONObject() }.getOrElse { JSONObject() }
-        val existingArr = obj.optJSONArray(donghuaId)
-        val set = LinkedHashSet<Int>()
-        if (existingArr != null) {
-            for (i in 0 until existingArr.length()) {
-                val ep = existingArr.optInt(i, -1)
-                if (ep > 0) set.add(ep)
+        synchronized(writeLock) {
+            val current = getAllWatchedEpisodesMap().toMutableMap()
+            val set = current[donghuaId]?.toMutableSet() ?: LinkedHashSet()
+            var changed = false
+            for (ep in episodeNumbers) {
+                if (ep > 0 && set.add(ep)) changed = true
             }
+            if (!changed) return
+            current.remove(donghuaId)
+            current[donghuaId] = set.sorted().toCollection(LinkedHashSet())
+            saveWatchedEpisodesMap(current)
         }
-        var changed = false
-        for (ep in episodeNumbers) {
-            if (ep > 0 && set.add(ep)) changed = true
-        }
-        if (!changed) return
-        val nextArr = JSONArray()
-        set.sorted().forEach { nextArr.put(it) }
-        obj.put(donghuaId, nextArr)
-        prefs.edit().putString(Keys.WATCHED_EPISODES, obj.toString()).apply()
     }
 
     fun clearWatchedEpisodes(donghuaId: String) {
         if (donghuaId.isBlank()) return
-        val raw = prefs.getString(Keys.WATCHED_EPISODES, null) ?: return
-        val obj = runCatching { JSONObject(raw) }.getOrElse { return }
-        if (!obj.has(donghuaId)) return
-        obj.remove(donghuaId)
-        prefs.edit().putString(Keys.WATCHED_EPISODES, obj.toString()).apply()
+        synchronized(writeLock) {
+            val current = getAllWatchedEpisodesMap().toMutableMap()
+            if (current.remove(donghuaId) == null) return
+            saveWatchedEpisodesMap(current)
+        }
+    }
+
+    private fun getSkipIntroMap(): Map<String, Int> {
+        cachedSkipIntroMap?.let { return it }
+        synchronized(writeLock) {
+            cachedSkipIntroMap?.let { return it }
+            val raw = prefs.getString(Keys.SKIP_INTRO_MAP, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, Int>()
+                    for (k in obj.keys()) {
+                        map[k] = obj.optInt(k, 85).coerceIn(15, 240)
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            }
+            cachedSkipIntroMap = parsed
+            return parsed
+        }
     }
 
     fun getMovieSkipIntroSec(donghuaId: String): Int {
         if (donghuaId.isBlank()) return 85
-        val raw = prefs.getString(Keys.SKIP_INTRO_MAP, null) ?: return 85
-        return try {
-            val sec = JSONObject(raw).optInt(donghuaId, 85)
-            sec.coerceIn(15, 240)
-        } catch (_: Exception) {
-            85
-        }
+        return getSkipIntroMap()[donghuaId] ?: 85
     }
 
     fun setMovieSkipIntroSec(donghuaId: String, sec: Int) {
         if (donghuaId.isBlank()) return
         val clamped = sec.coerceIn(15, 240)
-        val raw = prefs.getString(Keys.SKIP_INTRO_MAP, null)
-        val obj = runCatching { if (raw != null) JSONObject(raw) else JSONObject() }.getOrElse { JSONObject() }
-        obj.put(donghuaId, clamped)
-        prefs.edit().putString(Keys.SKIP_INTRO_MAP, obj.toString()).apply()
+        synchronized(writeLock) {
+            val current = getSkipIntroMap().toMutableMap()
+            current[donghuaId] = clamped
+            cachedSkipIntroMap = java.util.Collections.unmodifiableMap(current)
+            val obj = JSONObject()
+            for ((k, v) in current) {
+                obj.put(k, v)
+            }
+            prefs.edit().putString(Keys.SKIP_INTRO_MAP, obj.toString()).apply()
+        }
     }
 
     // =====================================================
     // Favorites
     // =====================================================
     fun getFavorites(): List<String> {
-        val raw = prefs.getString(Keys.FAVORITES, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }.distinct()
-        } catch (_: Exception) {
-            emptyList()
+        cachedFavorites?.let { return it }
+        synchronized(writeLock) {
+            cachedFavorites?.let { return it }
+            val raw = prefs.getString(Keys.FAVORITES, null)
+            val parsed = if (raw == null) {
+                emptyList()
+            } else {
+                try {
+                    val arr = JSONArray(raw)
+                    java.util.Collections.unmodifiableList(
+                        List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }.distinct()
+                    )
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            cachedFavorites = parsed
+            return parsed
         }
     }
 
     fun getFavoriteMoviesMap(): Map<String, DonghuaMovie> {
-        val raw = prefs.getString(Keys.FAVORITE_MOVIES, null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, DonghuaMovie>()
-            for (k in obj.keys()) {
-                val mJson = obj.optJSONObject(k) ?: continue
-                map[k] = movieFromJson(mJson)
+        cachedFavoriteMovies?.let { return it }
+        synchronized(writeLock) {
+            cachedFavoriteMovies?.let { return it }
+            val raw = prefs.getString(Keys.FAVORITE_MOVIES, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, DonghuaMovie>()
+                    for (k in obj.keys()) {
+                        val mJson = obj.optJSONObject(k) ?: continue
+                        map[k] = movieFromJson(mJson)
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
-            map
-        } catch (_: Exception) {
-            emptyMap()
+            cachedFavoriteMovies = parsed
+            return parsed
         }
     }
 
@@ -296,268 +441,303 @@ object PrefsStore {
         for ((k, v) in map) {
             root.put(k, movieToJson(v))
         }
+        cachedFavoriteMovies = java.util.Collections.unmodifiableMap(LinkedHashMap(map))
         prefs.edit().putString(Keys.FAVORITE_MOVIES, root.toString()).apply()
     }
 
     fun saveFavoriteMovieSnapshot(movie: DonghuaMovie) {
         if (movie.id.isBlank()) return
-        val map = getFavoriteMoviesMap().toMutableMap()
-        map[movie.id] = movie
-        saveFavoriteMoviesMap(map)
+        synchronized(writeLock) {
+            val map = getFavoriteMoviesMap().toMutableMap()
+            map[movie.id] = movie
+            saveFavoriteMoviesMap(map)
+        }
     }
 
     fun backfillFavoriteMovies(candidates: List<DonghuaMovie>): Map<String, DonghuaMovie> {
         val favIds = getFavorites()
         if (favIds.isEmpty() || candidates.isEmpty()) return getFavoriteMoviesMap()
-        val map = getFavoriteMoviesMap().toMutableMap()
-        var changed = false
-        for (favId in favIds) {
-            val found = candidates.firstOrNull { it.id == favId || it.slug == favId } ?: continue
-            val prev = map[favId]
-            if (prev == null || found.latestEp > prev.latestEp || (prev.poster.isBlank() && found.poster.isNotBlank())) {
-                map[favId] = if (found.id == favId) found else found.copy(id = favId)
-                changed = true
+        synchronized(writeLock) {
+            val map = getFavoriteMoviesMap().toMutableMap()
+            var changed = false
+            for (favId in favIds) {
+                val found = candidates.firstOrNull { it.id == favId || it.slug == favId } ?: continue
+                val prev = map[favId]
+                if (prev == null || found.latestEp > prev.latestEp || (prev.poster.isBlank() && found.poster.isNotBlank())) {
+                    map[favId] = if (found.id == favId) found else found.copy(id = favId)
+                    changed = true
+                }
             }
+            if (changed) saveFavoriteMoviesMap(map)
+            return java.util.Collections.unmodifiableMap(map)
         }
-        if (changed) saveFavoriteMoviesMap(map)
-        return map
     }
 
     fun toggleFavorite(id: String, movieSnapshot: DonghuaMovie? = null): Boolean {
-        val favs = getFavorites().toMutableList()
-        val idx = favs.indexOf(id)
-        val isFav = if (idx >= 0) {
-            favs.removeAt(idx)
-            false
-        } else {
-            favs.add(0, id)
-            true
+        synchronized(writeLock) {
+            val favs = getFavorites().toMutableList()
+            val idx = favs.indexOf(id)
+            val isFav = if (idx >= 0) {
+                favs.removeAt(idx)
+                false
+            } else {
+                favs.add(0, id)
+                true
+            }
+            val arr = JSONArray()
+            favs.forEach { arr.put(it) }
+            cachedFavorites = java.util.Collections.unmodifiableList(favs)
+            prefs.edit().putString(Keys.FAVORITES, arr.toString()).apply()
+            val favMap = getFavoriteMoviesMap().toMutableMap()
+            if (isFav && movieSnapshot != null) {
+                favMap[id] = if (movieSnapshot.id == id) movieSnapshot else movieSnapshot.copy(id = id)
+                saveFavoriteMoviesMap(favMap)
+            } else if (!isFav && favMap.remove(id) != null) {
+                saveFavoriteMoviesMap(favMap)
+            }
+            return isFav
         }
-        val arr = JSONArray()
-        favs.forEach { arr.put(it) }
-        prefs.edit().putString(Keys.FAVORITES, arr.toString()).apply()
-        val favMap = getFavoriteMoviesMap().toMutableMap()
-        if (isFav && movieSnapshot != null) {
-            favMap[id] = if (movieSnapshot.id == id) movieSnapshot else movieSnapshot.copy(id = id)
-            saveFavoriteMoviesMap(favMap)
-        } else if (!isFav && favMap.remove(id) != null) {
-            saveFavoriteMoviesMap(favMap)
-        }
-        return isFav
     }
 
     // =====================================================
     // Favorite New-Episode Meta
     // =====================================================
     fun getFavoriteMetaMap(): Map<String, FavoriteEpisodeMeta> {
-        val raw = prefs.getString(Keys.FAVORITES_EP_META, null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, FavoriteEpisodeMeta>()
-            for (k in obj.keys()) {
-                val m = obj.optJSONObject(k) ?: continue
-                map[k] = FavoriteEpisodeMeta(
-                    donghuaId = m.optString("donghuaId", k),
-                    lastSeenEp = m.optInt("lastSeenEp", 1),
-                    latestKnownEp = m.optInt("latestKnownEp", 1),
-                    newEpCount = m.optInt("newEpCount", 0),
-                    lastCheckedAt = m.optLong("lastCheckedAt", 0L)
-                )
+        cachedFavoriteMeta?.let { return it }
+        synchronized(writeLock) {
+            cachedFavoriteMeta?.let { return it }
+            val raw = prefs.getString(Keys.FAVORITES_EP_META, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, FavoriteEpisodeMeta>()
+                    for (k in obj.keys()) {
+                        val m = obj.optJSONObject(k) ?: continue
+                        map[k] = FavoriteEpisodeMeta(
+                            donghuaId = m.optString("donghuaId", k),
+                            lastSeenEp = m.optInt("lastSeenEp", 1),
+                            latestKnownEp = m.optInt("latestKnownEp", 1),
+                            newEpCount = m.optInt("newEpCount", 0),
+                            lastCheckedAt = m.optLong("lastCheckedAt", 0L)
+                        )
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
-            map
-        } catch (_: Exception) {
-            emptyMap()
+            cachedFavoriteMeta = parsed
+            return parsed
         }
     }
 
     fun saveFavoriteMetaMap(map: Map<String, FavoriteEpisodeMeta>) {
-        val root = JSONObject()
-        for ((k, v) in map) {
-            root.put(
-                k,
-                JSONObject().apply {
-                    put("donghuaId", v.donghuaId)
-                    put("lastSeenEp", v.lastSeenEp)
-                    put("latestKnownEp", v.latestKnownEp)
-                    put("newEpCount", v.newEpCount)
-                    put("lastCheckedAt", v.lastCheckedAt)
-                }
-            )
+        synchronized(writeLock) {
+            val root = JSONObject()
+            for ((k, v) in map) {
+                root.put(
+                    k,
+                    JSONObject().apply {
+                        put("donghuaId", v.donghuaId)
+                        put("lastSeenEp", v.lastSeenEp)
+                        put("latestKnownEp", v.latestKnownEp)
+                        put("newEpCount", v.newEpCount)
+                        put("lastCheckedAt", v.lastCheckedAt)
+                    }
+                )
+            }
+            cachedFavoriteMeta = java.util.Collections.unmodifiableMap(LinkedHashMap(map))
+            prefs.edit().putString(Keys.FAVORITES_EP_META, root.toString()).apply()
         }
-        prefs.edit().putString(Keys.FAVORITES_EP_META, root.toString()).apply()
     }
 
     fun markFavoriteEpisodeSeen(donghuaId: String, latestEp: Int): Map<String, FavoriteEpisodeMeta> {
-        val map = getFavoriteMetaMap().toMutableMap()
-        val safeEp = latestEp.coerceAtLeast(1)
-        val prevKnown = map[donghuaId]?.latestKnownEp ?: 1
-        map[donghuaId] = FavoriteEpisodeMeta(
-            donghuaId = donghuaId,
-            lastSeenEp = safeEp,
-            latestKnownEp = maxOf(safeEp, prevKnown),
-            newEpCount = 0,
-            lastCheckedAt = System.currentTimeMillis()
-        )
-        saveFavoriteMetaMap(map)
-        return map
+        synchronized(writeLock) {
+            val map = getFavoriteMetaMap().toMutableMap()
+            val safeEp = latestEp.coerceAtLeast(1)
+            val prevKnown = map[donghuaId]?.latestKnownEp ?: 1
+            map[donghuaId] = FavoriteEpisodeMeta(
+                donghuaId = donghuaId,
+                lastSeenEp = safeEp,
+                latestKnownEp = maxOf(safeEp, prevKnown),
+                newEpCount = 0,
+                lastCheckedAt = System.currentTimeMillis()
+            )
+            saveFavoriteMetaMap(map)
+            return java.util.Collections.unmodifiableMap(map)
+        }
     }
 
     // =====================================================
     // Offline HLS Episodes Index
     // =====================================================
     fun getOfflineEpisodes(): Map<String, OfflineEpisodeRecord> {
-        val raw = prefs.getString(Keys.OFFLINE_EPISODES, null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, OfflineEpisodeRecord>()
-            for (k in obj.keys()) {
-                val o = obj.optJSONObject(k) ?: continue
-                val urlsArr = o.optJSONArray("cachedUrls")
-                val urls = if (urlsArr != null) {
-                    List(urlsArr.length()) { i -> urlsArr.optString(i) }
-                } else emptyList()
-                map[k] = OfflineEpisodeRecord(
-                    key = o.optString("key", k),
-                    donghuaId = o.optString("donghuaId", ""),
-                    title = o.optString("title", ""),
-                    poster = o.optString("poster", ""),
-                    episodeNum = o.optInt("episodeNum", 1),
-                    episodeName = o.optString("episodeName", ""),
-                    serverName = o.optString("serverName", ""),
-                    streamUrl = o.optString("streamUrl", ""),
-                    localM3u8Path = o.optString("localM3u8Path", ""),
-                    cachedUrls = urls,
-                    segmentCount = o.optInt("segmentCount", 0),
-                    approxBytes = o.optLong("approxBytes", 0L),
-                    savedAt = o.optLong("savedAt", 0L)
-                )
+        cachedOfflineEpisodes?.let { return it }
+        synchronized(writeLock) {
+            cachedOfflineEpisodes?.let { return it }
+            val raw = prefs.getString(Keys.OFFLINE_EPISODES, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, OfflineEpisodeRecord>()
+                    for (k in obj.keys()) {
+                        val o = obj.optJSONObject(k) ?: continue
+                        val urlsArr = o.optJSONArray("cachedUrls")
+                        val urls = if (urlsArr != null) {
+                            List(urlsArr.length()) { i -> urlsArr.optString(i) }
+                        } else emptyList()
+                        map[k] = OfflineEpisodeRecord(
+                            key = o.optString("key", k),
+                            donghuaId = o.optString("donghuaId", ""),
+                            title = o.optString("title", ""),
+                            poster = o.optString("poster", ""),
+                            episodeNum = o.optInt("episodeNum", 1),
+                            episodeName = o.optString("episodeName", ""),
+                            serverName = o.optString("serverName", ""),
+                            streamUrl = o.optString("streamUrl", ""),
+                            localM3u8Path = o.optString("localM3u8Path", ""),
+                            cachedUrls = urls,
+                            segmentCount = o.optInt("segmentCount", 0),
+                            approxBytes = o.optLong("approxBytes", 0L),
+                            savedAt = o.optLong("savedAt", 0L)
+                        )
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
-            map
-        } catch (_: Exception) {
-            emptyMap()
+            cachedOfflineEpisodes = parsed
+            return parsed
         }
+    }
+
+    private fun serializeOfflineMap(map: Map<String, OfflineEpisodeRecord>): String {
+        val root = JSONObject()
+        for ((k, v) in map) {
+            root.put(
+                k,
+                JSONObject().apply {
+                    put("key", v.key)
+                    put("donghuaId", v.donghuaId)
+                    put("title", v.title)
+                    put("poster", v.poster)
+                    put("episodeNum", v.episodeNum)
+                    put("episodeName", v.episodeName)
+                    put("serverName", v.serverName)
+                    put("streamUrl", v.streamUrl)
+                    put("localM3u8Path", v.localM3u8Path)
+                    put("cachedUrls", JSONArray(v.cachedUrls))
+                    put("segmentCount", v.segmentCount)
+                    put("approxBytes", v.approxBytes)
+                    put("savedAt", v.savedAt)
+                }
+            )
+        }
+        return root.toString()
     }
 
     fun saveOfflineEpisode(record: OfflineEpisodeRecord) {
-        val map = getOfflineEpisodes().toMutableMap()
-        map[record.key] = record
-        val root = JSONObject()
-        for ((k, v) in map) {
-            root.put(
-                k,
-                JSONObject().apply {
-                    put("key", v.key)
-                    put("donghuaId", v.donghuaId)
-                    put("title", v.title)
-                    put("poster", v.poster)
-                    put("episodeNum", v.episodeNum)
-                    put("episodeName", v.episodeName)
-                    put("serverName", v.serverName)
-                    put("streamUrl", v.streamUrl)
-                    put("localM3u8Path", v.localM3u8Path)
-                    put("cachedUrls", JSONArray(v.cachedUrls))
-                    put("segmentCount", v.segmentCount)
-                    put("approxBytes", v.approxBytes)
-                    put("savedAt", v.savedAt)
-                }
-            )
+        synchronized(writeLock) {
+            val map = getOfflineEpisodes().toMutableMap()
+            map[record.key] = record
+            cachedOfflineEpisodes = java.util.Collections.unmodifiableMap(map)
+            prefs.edit().putString(Keys.OFFLINE_EPISODES, serializeOfflineMap(map)).apply()
         }
-        prefs.edit().putString(Keys.OFFLINE_EPISODES, root.toString()).apply()
     }
 
     fun deleteOfflineEpisode(key: String) {
-        val map = getOfflineEpisodes().toMutableMap()
-        map.remove(key)
-        val root = JSONObject()
-        for ((k, v) in map) {
-            root.put(
-                k,
-                JSONObject().apply {
-                    put("key", v.key)
-                    put("donghuaId", v.donghuaId)
-                    put("title", v.title)
-                    put("poster", v.poster)
-                    put("episodeNum", v.episodeNum)
-                    put("episodeName", v.episodeName)
-                    put("serverName", v.serverName)
-                    put("streamUrl", v.streamUrl)
-                    put("localM3u8Path", v.localM3u8Path)
-                    put("cachedUrls", JSONArray(v.cachedUrls))
-                    put("segmentCount", v.segmentCount)
-                    put("approxBytes", v.approxBytes)
-                    put("savedAt", v.savedAt)
-                }
-            )
+        synchronized(writeLock) {
+            val map = getOfflineEpisodes().toMutableMap()
+            if (map.remove(key) == null) return
+            cachedOfflineEpisodes = java.util.Collections.unmodifiableMap(map)
+            prefs.edit().putString(Keys.OFFLINE_EPISODES, serializeOfflineMap(map)).apply()
         }
-        prefs.edit().putString(Keys.OFFLINE_EPISODES, root.toString()).apply()
     }
 
     // =====================================================
     // Sources
     // =====================================================
     fun getSources(): List<DonghuaSource> {
-        val raw = prefs.getString(Keys.SOURCES, null)
-        if (raw != null) {
-            try {
-                val arr = JSONArray(raw)
-                if (arr.length() > 0) {
-                    val list = List(arr.length()) { i -> sourceFromJson(arr.getJSONObject(i)) }
-                    if (!prefs.contains(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC)) {
-                        val customOnly = list.filter { it.isCustom }
-                        val migrated = InitialData.DEFAULT_BUILT_IN_SOURCES + customOnly
-                        saveSources(migrated)
-                        prefs.edit()
-                            .putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
-                            .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
-                            .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
-                            .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
-                            .apply()
-                        return migrated
-                    }
-                    if (!prefs.contains(Keys.SOURCES_V57_WITH_VSMOV) ||
-                        !prefs.contains(Keys.SOURCES_V59_WITH_500PHIM) ||
-                        !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM)
-                    ) {
-                        val existingIds = list.map { it.id }.toHashSet()
-                        val missingBuiltIns = InitialData.DEFAULT_BUILT_IN_SOURCES.filter { !existingIds.contains(it.id) }
-                        val merged = if (missingBuiltIns.isNotEmpty()) {
-                            list.filter { !it.isCustom } + missingBuiltIns + list.filter { it.isCustom }
-                        } else {
-                            list
+        cachedSources?.let { return it }
+        synchronized(writeLock) {
+            cachedSources?.let { return it }
+            val raw = prefs.getString(Keys.SOURCES, null)
+            if (raw != null) {
+                try {
+                    val arr = JSONArray(raw)
+                    if (arr.length() > 0) {
+                        val list = List(arr.length()) { i -> sourceFromJson(arr.getJSONObject(i)) }
+                        if (!prefs.contains(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC)) {
+                            val customOnly = list.filter { it.isCustom }
+                            val migrated = InitialData.DEFAULT_BUILT_IN_SOURCES + customOnly
+                            saveSources(migrated)
+                            prefs.edit()
+                                .putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+                                .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
+                                .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
+                                .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                                .apply()
+                            cachedSources = migrated
+                            return migrated
                         }
-                        saveSources(merged)
-                        prefs.edit()
-                            .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
-                            .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
-                            .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
-                            .apply()
-                        return merged
+                        if (!prefs.contains(Keys.SOURCES_V57_WITH_VSMOV) ||
+                            !prefs.contains(Keys.SOURCES_V59_WITH_500PHIM) ||
+                            !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM)
+                        ) {
+                            val existingIds = list.map { it.id }.toHashSet()
+                            val missingBuiltIns = InitialData.DEFAULT_BUILT_IN_SOURCES.filter { !existingIds.contains(it.id) }
+                            val merged = if (missingBuiltIns.isNotEmpty()) {
+                                list.filter { !it.isCustom } + missingBuiltIns + list.filter { it.isCustom }
+                            } else {
+                                list
+                            }
+                            saveSources(merged)
+                            prefs.edit()
+                                .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
+                                .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
+                                .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                                .apply()
+                            cachedSources = merged
+                            return merged
+                        }
+                        val imm = java.util.Collections.unmodifiableList(list)
+                        cachedSources = imm
+                        return imm
                     }
-                    return list
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
+            prefs.edit()
+                .putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+                .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
+                .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
+                .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                .apply()
+            saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
+            return InitialData.DEFAULT_BUILT_IN_SOURCES
         }
-        prefs.edit()
-            .putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
-            .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
-            .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
-            .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
-            .apply()
-        saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
-        return InitialData.DEFAULT_BUILT_IN_SOURCES
     }
 
     fun saveSources(sources: List<DonghuaSource>) {
-        val arr = JSONArray()
-        sources.forEach { arr.put(sourceToJson(it)) }
-        prefs.edit().putString(Keys.SOURCES, arr.toString()).apply()
+        synchronized(writeLock) {
+            val arr = JSONArray()
+            sources.forEach { arr.put(sourceToJson(it)) }
+            cachedSources = java.util.Collections.unmodifiableList(sources.toList())
+            prefs.edit().putString(Keys.SOURCES, arr.toString()).apply()
+        }
     }
 
     fun addCustomSource(source: DonghuaSource) {
-        val list = getSources().toMutableList()
-        list.add(source)
-        saveSources(list)
+        synchronized(writeLock) {
+            val list = getSources().toMutableList()
+            list.add(source)
+            saveSources(list)
+        }
     }
 
     data class ToggleSourceResult(
@@ -567,143 +747,154 @@ object PrefsStore {
     )
 
     fun toggleSourceEnabled(id: String): ToggleSourceResult {
-        val sources = getSources()
-        val target = sources.firstOrNull { it.id == id }
-            ?: return ToggleSourceResult(false, sources, "Không tìm thấy nguồn")
-        val enabledCount = sources.count { it.enabled }
-        if (target.enabled && enabledCount <= 1) {
-            return ToggleSourceResult(false, sources, "Phải giữ ít nhất 1 nguồn phim hoạt động!")
+        synchronized(writeLock) {
+            val sources = getSources()
+            val target = sources.firstOrNull { it.id == id }
+                ?: return ToggleSourceResult(false, sources, "Không tìm thấy nguồn")
+            val enabledCount = sources.count { it.enabled }
+            if (target.enabled && enabledCount <= 1) {
+                return ToggleSourceResult(false, sources, "Phải giữ ít nhất 1 nguồn phim hoạt động!")
+            }
+            val updated = sources.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+            saveSources(updated)
+            return ToggleSourceResult(true, updated)
         }
-        val updated = sources.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
-        saveSources(updated)
-        return ToggleSourceResult(true, updated)
     }
 
     fun deleteSource(id: String) {
-        val updated = getSources().filterNot { it.id == id }
-        saveSources(updated)
+        synchronized(writeLock) {
+            val updated = getSources().filterNot { it.id == id }
+            saveSources(updated)
+        }
     }
 
     // =====================================================
     // Settings
     // =====================================================
     fun getSettings(): AppSettings {
-        val raw = prefs.getString(Keys.SETTINGS, null)
-        if (raw == null) {
-            prefs.edit()
-                .putString(Keys.AUDIO_DEFAULT_TM_MIGRATED, "1")
-                .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
-                .putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
-                .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
-                .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
-                .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
-                .apply()
-            return AppSettings()
-        }
-        return try {
-            val obj = JSONObject(raw)
-            val rawThemeWire = obj.optString("theme", "pearl")
-            val darkModeRaw = obj.optString("darkMode", "")
-            val parsedTheme = ThemePreset.fromWire(rawThemeWire).wireValue
-            val isSunsetDark = parsedTheme == ThemePreset.DARK.wireValue ||
-                (rawThemeWire.isBlank() && darkModeRaw == "dark")
-            val theme = if (isSunsetDark) ThemePreset.DARK.wireValue else ThemePreset.PEARL.wireValue
-            val darkMode = if (isSunsetDark) "dark" else "light"
-            var defaultAudio = obj.optString("defaultAudio", "Thuyết Minh")
-            if (defaultAudio != "Vietsub" && defaultAudio != "Thuyết Minh") {
-                defaultAudio = "Thuyết Minh"
-            }
-            var preferredSource = obj.optString("preferredSource", "YanHH3DNow")
-            val validSourceIds = getSources().map { it.id }.toSet()
-            if (preferredSource.isBlank() ||
-                preferredSource == "NguonC" ||
-                !validSourceIds.contains(preferredSource)
-            ) {
-                preferredSource = "YanHH3DNow"
-            }
-
-            if (!prefs.contains(Keys.AUDIO_DEFAULT_TM_MIGRATED)) {
-                defaultAudio = "Thuyết Minh"
-                prefs.edit().putString(Keys.AUDIO_DEFAULT_TM_MIGRATED, "1").apply()
-            }
-
-            val extObj = obj.optJSONObject("extensions")
-            val extensions = ExtensionSettings(
-                adblock = extObj?.optBoolean("adblock", true) ?: true,
-                aiUpscale = extObj?.optBoolean("aiUpscale", false) ?: false,
-                bilingualSub = extObj?.optBoolean("bilingualSub", false) ?: false
-            )
-
-            val needsV45Migration = !prefs.contains(Keys.APPEARANCE_DEFAULTS_V45)
-            val needsTwoModesMigration = !prefs.contains(Keys.APPEARANCE_TWO_MODES_V51)
-            val needsQualityAutoMigration = !prefs.contains(Keys.QUALITY_AUTO_DEFAULT_V55)
-            val needsAutoTmMigration = !prefs.contains(Keys.QUALITY_AUTO_TM_DEFAULT_V58)
-            val needsBestSourceMigration = !prefs.contains(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59)
-            if (needsAutoTmMigration) {
-                defaultAudio = "Thuyết Minh"
-            }
-            val loaded = AppSettings(
-                deviceMode = obj.optString("deviceMode", "auto"),
-                theme = theme,
-                darkMode = darkMode,
-                glassBlur = if (needsV45Migration) 32 else obj.optInt("glassBlur", 32).coerceIn(8, 40),
-                glassOpacity = if (needsV45Migration) 52 else obj.optInt("glassOpacity", 52).coerceIn(10, 90),
-                ambientOrbs = if (needsV45Migration) true else obj.optBoolean("ambientOrbs", true),
-                preferredSource = preferredSource,
-                cloudAutoSync = obj.optBoolean("cloudAutoSync", true),
-                autoNext = obj.optBoolean("autoNext", true),
-                autoSkipIntro = obj.optBoolean("autoSkipIntro", false),
-                seekStep = obj.optInt("seekStep", 10),
-                bilingualSub = obj.optBoolean("bilingualSub", false),
-                defaultAudio = defaultAudio,
-                defaultQuality = if (needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
-                    "Nguồn tốt nhất"
-                } else {
-                    obj.optString("defaultQuality", "Nguồn tốt nhất")
-                },
-                aspectRatio = obj.optString("aspectRatio", "16:9"),
-                volume = obj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
-                playbackSpeed = obj.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.25f, 2f),
-                extensions = extensions,
-                subtitleScale = obj.optDouble("subtitleScale", 0.055).toFloat().coerceIn(0.035f, 0.095f),
-                subtitleBottomPct = obj.optDouble("subtitleBottomPct", 0.08).toFloat().coerceIn(0.04f, 0.30f),
-                subtitleBgAlpha = obj.optInt("subtitleBgAlpha", 175).coerceIn(0, 240),
-                subtitleTextColor = obj.optInt("subtitleTextColor", -1),
-                reducedMotion = obj.optBoolean("reducedMotion", false),
-                nightModeDrc = obj.optBoolean("nightModeDrc", false),
-                autoClearCacheOnExit = obj.optBoolean("autoClearCacheOnExit", false),
-                autoUpdateApp = obj.optBoolean("autoUpdateApp", true),
-                updateManifestUrl = AppUpdateChecker.resolveEffectiveManifestUrl(obj.optString("updateManifestUrl", "")),
-                showHomeHero = if (needsV45Migration) true else obj.optBoolean("showHomeHero", true),
-                showHomeContinue = if (needsV45Migration) true else obj.optBoolean("showHomeContinue", true),
-                showHomeTrending = if (needsV45Migration) true else obj.optBoolean("showHomeTrending", true)
-            )
-            if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
+        cachedSettings?.let { return it }
+        synchronized(writeLock) {
+            cachedSettings?.let { return it }
+            val raw = prefs.getString(Keys.SETTINGS, null)
+            if (raw == null) {
                 prefs.edit()
-                    .putString(Keys.SETTINGS, settingsToJson(loaded).toString())
+                    .putString(Keys.AUDIO_DEFAULT_TM_MIGRATED, "1")
                     .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
                     .putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
                     .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                     .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                     .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
                     .apply()
+                return AppSettings().also { cachedSettings = it }
             }
-            loaded
-        } catch (_: Exception) {
-            AppSettings()
+            return try {
+                val obj = JSONObject(raw)
+                val rawThemeWire = obj.optString("theme", "pearl")
+                val darkModeRaw = obj.optString("darkMode", "")
+                val parsedTheme = ThemePreset.fromWire(rawThemeWire).wireValue
+                val isSunsetDark = parsedTheme == ThemePreset.DARK.wireValue ||
+                    (rawThemeWire.isBlank() && darkModeRaw == "dark")
+                val theme = if (isSunsetDark) ThemePreset.DARK.wireValue else ThemePreset.PEARL.wireValue
+                val darkMode = if (isSunsetDark) "dark" else "light"
+                var defaultAudio = obj.optString("defaultAudio", "Thuyết Minh")
+                if (defaultAudio != "Vietsub" && defaultAudio != "Thuyết Minh") {
+                    defaultAudio = "Thuyết Minh"
+                }
+                var preferredSource = obj.optString("preferredSource", "YanHH3DNow")
+                val validSourceIds = getSources().map { it.id }.toSet()
+                if (preferredSource.isBlank() || !validSourceIds.contains(preferredSource)) {
+                    preferredSource = "YanHH3DNow"
+                }
+
+                if (!prefs.contains(Keys.AUDIO_DEFAULT_TM_MIGRATED)) {
+                    defaultAudio = "Thuyết Minh"
+                    prefs.edit().putString(Keys.AUDIO_DEFAULT_TM_MIGRATED, "1").apply()
+                }
+
+                val extObj = obj.optJSONObject("extensions")
+                val extensions = ExtensionSettings(
+                    adblock = extObj?.optBoolean("adblock", true) ?: true,
+                    aiUpscale = extObj?.optBoolean("aiUpscale", false) ?: false,
+                    bilingualSub = extObj?.optBoolean("bilingualSub", false) ?: false
+                )
+
+                val needsV45Migration = !prefs.contains(Keys.APPEARANCE_DEFAULTS_V45)
+                val needsTwoModesMigration = !prefs.contains(Keys.APPEARANCE_TWO_MODES_V51)
+                val needsQualityAutoMigration = !prefs.contains(Keys.QUALITY_AUTO_DEFAULT_V55)
+                val needsAutoTmMigration = !prefs.contains(Keys.QUALITY_AUTO_TM_DEFAULT_V58)
+                val needsBestSourceMigration = !prefs.contains(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59)
+                if (needsAutoTmMigration) {
+                    defaultAudio = "Thuyết Minh"
+                }
+                val loaded = AppSettings(
+                    deviceMode = obj.optString("deviceMode", "auto"),
+                    theme = theme,
+                    darkMode = darkMode,
+                    glassBlur = if (needsV45Migration) 32 else obj.optInt("glassBlur", 32).coerceIn(8, 40),
+                    glassOpacity = if (needsV45Migration) 52 else obj.optInt("glassOpacity", 52).coerceIn(10, 90),
+                    ambientOrbs = if (needsV45Migration) true else obj.optBoolean("ambientOrbs", true),
+                    preferredSource = preferredSource,
+                    cloudAutoSync = obj.optBoolean("cloudAutoSync", true),
+                    autoNext = obj.optBoolean("autoNext", true),
+                    autoSkipIntro = obj.optBoolean("autoSkipIntro", false),
+                    seekStep = obj.optInt("seekStep", 10),
+                    bilingualSub = obj.optBoolean("bilingualSub", false),
+                    defaultAudio = defaultAudio,
+                    defaultQuality = if (needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
+                        "Nguồn tốt nhất"
+                    } else {
+                        obj.optString("defaultQuality", "Nguồn tốt nhất")
+                    },
+                    aspectRatio = obj.optString("aspectRatio", "16:9"),
+                    volume = obj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+                    playbackSpeed = obj.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.25f, 2f),
+                    extensions = extensions,
+                    subtitleScale = obj.optDouble("subtitleScale", 0.055).toFloat().coerceIn(0.035f, 0.095f),
+                    subtitleBottomPct = obj.optDouble("subtitleBottomPct", 0.08).toFloat().coerceIn(0.04f, 0.30f),
+                    subtitleBgAlpha = obj.optInt("subtitleBgAlpha", 175).coerceIn(0, 240),
+                    subtitleTextColor = obj.optInt("subtitleTextColor", -1),
+                    reducedMotion = obj.optBoolean("reducedMotion", false),
+                    nightModeDrc = obj.optBoolean("nightModeDrc", false),
+                    autoClearCacheOnExit = obj.optBoolean("autoClearCacheOnExit", false),
+                    autoUpdateApp = obj.optBoolean("autoUpdateApp", true),
+                    updateManifestUrl = AppUpdateChecker.resolveEffectiveManifestUrl(obj.optString("updateManifestUrl", "")),
+                    showHomeHero = if (needsV45Migration) true else obj.optBoolean("showHomeHero", true),
+                    showHomeContinue = if (needsV45Migration) true else obj.optBoolean("showHomeContinue", true),
+                    showHomeTrending = if (needsV45Migration) true else obj.optBoolean("showHomeTrending", true)
+                )
+                if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
+                    prefs.edit()
+                        .putString(Keys.SETTINGS, settingsToJson(loaded).toString())
+                        .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
+                        .putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
+                        .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
+                        .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
+                        .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                        .apply()
+                }
+                cachedSettings = loaded
+                loaded
+            } catch (_: Exception) {
+                AppSettings().also { cachedSettings = it }
+            }
         }
     }
 
     fun saveSettings(updated: AppSettings): AppSettings {
-        prefs.edit()
-            .putString(Keys.SETTINGS, settingsToJson(updated).toString())
-            .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
-            .putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
-            .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
-            .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
-            .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
-            .apply()
-        return updated
+        synchronized(writeLock) {
+            cachedSettings = updated.copy(
+                updateManifestUrl = AppUpdateChecker.resolveEffectiveManifestUrl(updated.updateManifestUrl)
+            )
+            prefs.edit()
+                .putString(Keys.SETTINGS, settingsToJson(updated).toString())
+                .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
+                .putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
+                .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
+                .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
+                .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                .apply()
+            return updated
+        }
     }
 
     fun resetSettingsToDefaults(): AppSettings {
@@ -715,31 +906,46 @@ object PrefsStore {
     // Google User
     // =====================================================
     fun getUser(): UserProfile? {
-        val raw = prefs.getString(Keys.GOOGLE_USER, null) ?: return null
-        return try {
-            val obj = JSONObject(raw)
-            UserProfile(
-                name = obj.optString("name", "Đạo Hữu Tu Tiên"),
-                email = obj.optString("email", ""),
-                avatar = obj.optString("avatar", "Đ"),
-                lastSync = if (obj.isNull("lastSync")) null else obj.optLong("lastSync")
-            )
-        } catch (_: Exception) {
-            null
+        if (userCacheLoaded) return cachedUser
+        synchronized(writeLock) {
+            if (userCacheLoaded) return cachedUser
+            val raw = prefs.getString(Keys.GOOGLE_USER, null)
+            val parsed = if (raw == null) {
+                null
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    UserProfile(
+                        name = obj.optString("name", "Đạo Hữu Tu Tiên"),
+                        email = obj.optString("email", ""),
+                        avatar = obj.optString("avatar", "Đ"),
+                        lastSync = if (obj.isNull("lastSync")) null else obj.optLong("lastSync")
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            cachedUser = parsed
+            userCacheLoaded = true
+            return parsed
         }
     }
 
     fun saveUser(user: UserProfile?) {
-        if (user == null) {
-            prefs.edit().remove(Keys.GOOGLE_USER).apply()
-        } else {
-            val obj = JSONObject().apply {
-                put("name", user.name)
-                put("email", user.email)
-                put("avatar", user.avatar)
-                put("lastSync", user.lastSync)
+        synchronized(writeLock) {
+            cachedUser = user
+            userCacheLoaded = true
+            if (user == null) {
+                prefs.edit().remove(Keys.GOOGLE_USER).apply()
+            } else {
+                val obj = JSONObject().apply {
+                    put("name", user.name)
+                    put("email", user.email)
+                    put("avatar", user.avatar)
+                    put("lastSync", user.lastSync)
+                }
+                prefs.edit().putString(Keys.GOOGLE_USER, obj.toString()).apply()
             }
-            prefs.edit().putString(Keys.GOOGLE_USER, obj.toString()).apply()
         }
     }
 
@@ -747,12 +953,24 @@ object PrefsStore {
     // Custom Movies
     // =====================================================
     fun getCustomMovies(): List<DonghuaMovie> {
-        val raw = prefs.getString(Keys.CUSTOM_MOVIES, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i -> movieFromJson(arr.getJSONObject(i)) }
-        } catch (_: Exception) {
-            emptyList()
+        cachedCustomMovies?.let { return it }
+        synchronized(writeLock) {
+            cachedCustomMovies?.let { return it }
+            val raw = prefs.getString(Keys.CUSTOM_MOVIES, null)
+            val parsed = if (raw == null) {
+                emptyList()
+            } else {
+                try {
+                    val arr = JSONArray(raw)
+                    java.util.Collections.unmodifiableList(
+                        List(arr.length()) { i -> movieFromJson(arr.getJSONObject(i)) }
+                    )
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            cachedCustomMovies = parsed
+            return parsed
         }
     }
 
@@ -762,16 +980,20 @@ object PrefsStore {
 
     fun addCustomMovies(movies: List<DonghuaMovie>) {
         if (movies.isEmpty()) return
-        val existing = getCustomMovies()
-        val map = LinkedHashMap<String, DonghuaMovie>()
-        movies.forEach { map[it.slug ?: it.id] = it }
-        existing.forEach { m ->
-            val key = m.slug ?: m.id
-            if (!map.containsKey(key)) map[key] = m
+        synchronized(writeLock) {
+            val existing = getCustomMovies()
+            val map = LinkedHashMap<String, DonghuaMovie>()
+            movies.forEach { map[it.slug ?: it.id] = it }
+            existing.forEach { m ->
+                val key = m.slug ?: m.id
+                if (!map.containsKey(key)) map[key] = m
+            }
+            val capped = map.values.take(120)
+            val arr = JSONArray()
+            capped.forEach { arr.put(movieToJson(it)) }
+            cachedCustomMovies = java.util.Collections.unmodifiableList(capped)
+            prefs.edit().putString(Keys.CUSTOM_MOVIES, arr.toString()).apply()
         }
-        val arr = JSONArray()
-        map.values.take(120).forEach { arr.put(movieToJson(it)) }
-        prefs.edit().putString(Keys.CUSTOM_MOVIES, arr.toString()).apply()
     }
 
     fun getAllMovies(): List<DonghuaMovie> = getCustomMovies() + InitialData.INITIAL_DONGHUA_CATALOG
@@ -822,25 +1044,31 @@ object PrefsStore {
     fun importFullBackup(jsonString: String): Boolean {
         return try {
             val payload = JSONObject(jsonString)
-            val ed = prefs.edit()
-            payload.optJSONObject("history")?.let { ed.putString(Keys.HISTORY, it.toString()) }
-            payload.optJSONArray("favorites")?.let { ed.putString(Keys.FAVORITES, it.toString()) }
-            payload.optJSONObject("favoriteMovies")?.let { ed.putString(Keys.FAVORITE_MOVIES, it.toString()) }
-            val srcs = payload.optJSONArray("sources") ?: payload.optJSONArray("sourcesList")
-            srcs?.let { ed.putString(Keys.SOURCES, it.toString()) }
-            payload.optJSONArray("customMovies")?.let { ed.putString(Keys.CUSTOM_MOVIES, it.toString()) }
-            payload.optJSONObject("settings")?.let {
-                ed.putString(Keys.SETTINGS, it.toString())
-                ed.putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
-                ed.putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
-                ed.putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
-                ed.putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
-                ed.putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+            synchronized(writeLock) {
+                val ed = prefs.edit()
+                payload.optJSONObject("history")?.let { ed.putString(Keys.HISTORY, it.toString()) }
+                payload.optJSONArray("favorites")?.let { ed.putString(Keys.FAVORITES, it.toString()) }
+                payload.optJSONObject("favoriteMovies")?.let { ed.putString(Keys.FAVORITE_MOVIES, it.toString()) }
+                val srcs = payload.optJSONArray("sources") ?: payload.optJSONArray("sourcesList")
+                srcs?.let {
+                    ed.putString(Keys.SOURCES, it.toString())
+                    ed.putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+                }
+                payload.optJSONArray("customMovies")?.let { ed.putString(Keys.CUSTOM_MOVIES, it.toString()) }
+                payload.optJSONObject("settings")?.let {
+                    ed.putString(Keys.SETTINGS, it.toString())
+                    ed.putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
+                    ed.putString(Keys.APPEARANCE_TWO_MODES_V51, "1")
+                    ed.putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
+                    ed.putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
+                    ed.putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                }
+                payload.optJSONObject("user")?.let { ed.putString(Keys.GOOGLE_USER, it.toString()) }
+                payload.optJSONObject("watchedEpisodes")?.let { ed.putString(Keys.WATCHED_EPISODES, it.toString()) }
+                payload.optJSONObject("skipIntroSec")?.let { ed.putString(Keys.SKIP_INTRO_MAP, it.toString()) }
+                ed.apply()
+                invalidateInMemoryCaches()
             }
-            payload.optJSONObject("user")?.let { ed.putString(Keys.GOOGLE_USER, it.toString()) }
-            payload.optJSONObject("watchedEpisodes")?.let { ed.putString(Keys.WATCHED_EPISODES, it.toString()) }
-            payload.optJSONObject("skipIntroSec")?.let { ed.putString(Keys.SKIP_INTRO_MAP, it.toString()) }
-            ed.apply()
             true
         } catch (_: Exception) {
             false
@@ -1069,6 +1297,23 @@ object PrefsStore {
         put("streamIndex", m.streamIndex)
         put("description", m.description)
         put("customWebUrl", m.customWebUrl)
+        put("statusLabel", m.statusLabel)
+        put("yanPostId", m.yanPostId)
+        put("yanUrl", m.yanUrl)
+        if (!m.wpSources.isNullOrEmpty()) {
+            val wpArr = JSONArray()
+            m.wpSources.forEach { wp ->
+                wpArr.put(
+                    JSONObject().apply {
+                        put("sourceName", wp.sourceName)
+                        put("baseUrl", wp.baseUrl)
+                        put("postId", wp.postId)
+                        put("url", wp.url)
+                    }
+                )
+            }
+            put("wpSources", wpArr)
+        }
     }
 
     private fun movieFromJson(o: JSONObject): DonghuaMovie {
@@ -1076,6 +1321,21 @@ object PrefsStore {
             val arr = o.optJSONArray(key) ?: return emptyList()
             return List(arr.length()) { i -> arr.optString(i) }
         }
+        val wpArr = o.optJSONArray("wpSources")
+        val wpSources = if (wpArr != null && wpArr.length() > 0) {
+            (0 until wpArr.length()).mapNotNull { i ->
+                val obj = wpArr.optJSONObject(i) ?: return@mapNotNull null
+                val url = obj.optString("url")
+                val baseUrl = obj.optString("baseUrl")
+                if (url.isBlank() && baseUrl.isBlank()) null
+                else WpSourceRef(
+                    sourceName = obj.optString("sourceName", ""),
+                    baseUrl = baseUrl,
+                    postId = obj.optInt("postId", 0),
+                    url = url
+                )
+            }.takeIf { it.isNotEmpty() }
+        } else null
         return DonghuaMovie(
             id = o.optString("id"),
             title = o.optString("title"),
@@ -1097,7 +1357,11 @@ object PrefsStore {
             thumb = if (o.isNull("thumb")) null else o.optString("thumb"),
             streamIndex = o.optInt("streamIndex", 0),
             description = if (o.isNull("description")) null else o.optString("description"),
-            customWebUrl = if (o.isNull("customWebUrl")) null else o.optString("customWebUrl")
+            customWebUrl = if (o.isNull("customWebUrl")) null else o.optString("customWebUrl"),
+            statusLabel = if (o.isNull("statusLabel")) null else o.optString("statusLabel"),
+            yanPostId = if (o.isNull("yanPostId")) null else o.optInt("yanPostId"),
+            yanUrl = if (o.isNull("yanUrl")) null else o.optString("yanUrl"),
+            wpSources = wpSources
         )
     }
 }

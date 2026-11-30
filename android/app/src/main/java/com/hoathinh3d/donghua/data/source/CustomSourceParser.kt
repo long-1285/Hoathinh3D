@@ -7,6 +7,7 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.ServerGroup
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -84,6 +85,8 @@ object CustomSourceParser {
                     selectedType
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             fetchOk = false
         }
@@ -91,7 +94,8 @@ object CustomSourceParser {
         val note = when {
             !fetchOk -> "Không thể kết nối hoặc bị chặn truy cập ($host)"
             hintCount > 0 -> "Phát hiện ~$hintCount mục/luồng • Tương thích Media3 & AdBlock Shield Pro"
-            else -> "Kết nối OK (${pingMs}ms) • Tương thích Media3 HLS/M3U8"
+            pingMs > 0 -> "Kết nối OK (${pingMs}ms) • Tương thích Media3 HLS/M3U8"
+            else -> "Kết nối OK • Tương thích Media3 HLS/M3U8"
         }
 
         return ProbeResult(
@@ -229,22 +233,15 @@ object CustomSourceParser {
             if (url.contains("yanhh3d.now", ignoreCase = true)) {
                 return YanHh3dNowScraper.fetchCategories(origin, source.name, forceRefresh = forceRefresh)
             }
-            if (url.contains("phimapi.com", ignoreCase = true) || url.contains("kkphim", ignoreCase = true)) {
-                val jsonText = runCatching {
-                    HttpClientProvider.getText("$origin/the-loai", timeoutMs = 5500L)
-                }.getOrDefault("")
-                return parseCategoriesFromApiJson(jsonText, origin, isPhimApi = true)
-            }
-            if (url.contains("nguonc.com", ignoreCase = true)) {
-                return parseCategoriesFromApiJson("", origin, isPhimApi = false)
-            }
             val body = HttpClientProvider.getText(url, timeoutMs = 6500L)
-            if (url.contains("yanhh3d", ignoreCase = true) || body.contains("wp-content")) {
+            if (url.contains("yanhh3d", ignoreCase = true) || body.contains("/wp-json/wp/v2/")) {
                 val tax = YanHh3dScraper.fetchTaxonomies(origin, forceRefresh = forceRefresh)
                 if (tax.genres.isNotEmpty()) return tax.genres
             }
             val parsed = parseCategoriesFromHtml(body, origin)
             if (parsed.size > 1) parsed else listOf(GenreItem("Tất cả", "Thể loại phim", "grid"))
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             listOf(GenreItem("Tất cả", "Thể loại phim", "grid"))
         }
@@ -337,7 +334,7 @@ object CustomSourceParser {
                     genres = genres,
                     scheduleDay = "Chủ Nhật",
                     scheduleTime = "11:00",
-                    poster = poster.ifEmpty { "https://phimimg.com/upload/vod/20231201-1/28004f285854bb69335ef000414e277d.jpg" },
+                    poster = poster,
                     customWebUrl = href.ifEmpty { origin },
                     streamIndex = idx % 4
                 )
@@ -454,7 +451,7 @@ object CustomSourceParser {
                 )
                 return CatalogPageResult(res.movies, page, res.totalPages.coerceAtLeast(if (res.movies.isNotEmpty()) page else 1))
             }
-            if (pagedUrl.contains("yanhh3d", ignoreCase = true) || body.contains("wp-content")) {
+            if (pagedUrl.contains("yanhh3d", ignoreCase = true) || body.contains("/wp-json/wp/v2/")) {
                 val res = YanHh3dScraper.fetchMovies(
                     baseUrl = extractOrigin(pagedUrl),
                     sourceName = source.name,
@@ -466,6 +463,8 @@ object CustomSourceParser {
             val list = extractHtmlMovies(body, pagedUrl, source, forcedGenre)
             val hasNextPage = Regex("""[?&]page=${page + 1}\b|/page/${page + 1}\b""").containsMatchIn(body)
             CatalogPageResult(list, page, if (hasNextPage) page + 1 else page)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             CatalogPageResult(emptyList(), page, 1)
         }
@@ -504,6 +503,8 @@ object CustomSourceParser {
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             emptyList()
         }
@@ -541,6 +542,8 @@ object CustomSourceParser {
                     episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkEmbed = url))
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
