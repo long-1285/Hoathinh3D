@@ -1,11 +1,11 @@
 {
-    "versionCode":  68,
-    "versionName":  "3.7.8-v68",
-    "tag":  "v68",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v68/HoatHinh3d.apk",
+    "versionCode":  69,
+    "versionName":  "3.7.9-v69",
+    "tag":  "v69",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v69/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "6bc2ff94a7710b47cc3a66c8d45666dc3ff5d363801297ecf02dc35e906448df",
-    "apkSizeBytes":  12457824,
-    "changelog":  "Phien 68 (v3.7.8-v68): Sua triet de trung lap phim nguon KKPhim \u0026 gop da nguon (idToKey, sameSource, ten \u003e= 6 ky tu, go tag am thanh trong ngoac); chuyen endpoint v1/api/danh-sach/phim-moi-cap-nhat day du so tap \u0026 the loai; co lap du lieu khi chuyen nguon trong MainViewModel.",
-    "releasedAt":  "2026-11-30T11:00:45Z"
+    "sha256":  "a05b3dadc02f59c75b355d9abd8f8b2072be891c8a16a031a11f5acd5e55ba39",
+    "apkSizeBytes":  12468726,
+    "changelog":  "v3.7.9-v69: Gom series nhieu phan chong trung lap hang loat tren nguon KKPhim \u0026 them bo chon Cac phan trong Chi tiet phim",
+    "releasedAt":  "2026-11-30T11:28:27Z"
 }
