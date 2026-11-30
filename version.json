@@ -1,11 +1,11 @@
 {
-    "versionCode":  66,
-    "versionName":  "3.7.6-v66",
-    "tag":  "v66",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v66/HoatHinh3d.apk",
+    "versionCode":  67,
+    "versionName":  "3.7.7-v67",
+    "tag":  "v67",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v67/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "88ba13f34abf144f495f32f689ffd13c82b84966d5a46457de036ac7107a8c80",
-    "apkSizeBytes":  12400852,
-    "changelog":  "Phien 66 (v3.7.6-v66): Toi uu RAM cache cho PrefsStore, bo sung SourceHealthTracker tu hoc va ne may chu loi, them Skeleton Loading Trang chu, nang vung cham 44dp nut day Player, don ma thua EmbedFallbackView va tat allowBackup bao mat.",
-    "releasedAt":  "2026-11-30T09:11:44Z"
+    "sha256":  "114db2b636defd0eaea038e6d3952136f95df460371ddac83f4cda70b2920dc3",
+    "apkSizeBytes":  12455629,
+    "changelog":  "Phien 67 (v3.7.7-v67): Sua mat poster \u0026 trung lap phim KKPhim; RAM cache ConcurrentHashMap + debounce cho PrefsStore; BoundedLruCache; ViewStub cho Main/Player; ART Baseline Profile; tach MainViewModel/PlayerViewModel/PlayerDrawerController/SettingsTabControllers; song ngu vi/en \u0026 Skeleton Chi tiet phim.",
+    "releasedAt":  "2026-11-30T10:13:36Z"
 }
