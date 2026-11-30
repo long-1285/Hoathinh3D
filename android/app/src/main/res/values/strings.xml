@@ -2,4 +2,81 @@
 <resources>
     <string name="package_name">com.hoathinh3d.donghua</string>
     <string name="custom_url_scheme">com.hoathinh3d.donghua</string>
+
+    <!-- Common & Navigation -->
+    <string name="app_brand_title">Hoạt Hình</string>
+    <string name="app_brand_badge">3D</string>
+    <string name="nav_home">Khám phá</string>
+    <string name="nav_schedule">Lịch chiếu</string>
+    <string name="nav_history">Lịch sử</string>
+    <string name="nav_favorites">Yêu thích</string>
+    <string name="nav_settings">Cài đặt</string>
+    <string name="action_close">Đóng</string>
+    <string name="action_retry">Thử lại</string>
+    <string name="action_clear_history">Xóa lịch sử</string>
+    <string name="action_stay">Ở lại</string>
+    <string name="action_exit">Thoát</string>
+
+    <!-- Search, Source & Genre Pickers -->
+    <string name="search_label">Tìm kiếm</string>
+    <string name="search_hint">Tìm tiếng Việt (Đấu Phá, dau pha, dptk...)...</string>
+    <string name="voice_search_desc">Tìm kiếm bằng giọng nói</string>
+    <string name="search_hot_header">TỪ KHÓA THỊNH HÀNH</string>
+    <string name="search_recent_header">TÌM KIẾM GẦN ĐÂY</string>
+    <string name="source_picker_title">Chọn nguồn phim</string>
+    <string name="source_picker_close_desc">Đóng chọn nguồn</string>
+    <string name="genre_picker_title">Thể loại phim</string>
+    <string name="genre_sync_btn">↻ Đồng bộ</string>
+    <string name="genre_picker_close_desc">Đóng thể loại phim</string>
+    <string name="genre_sync_realtime_status">🟢 Đồng bộ theo thời gian thực từ nguồn Web</string>
+    <string name="tv_switch_source">Đổi nguồn</string>
+    <string name="tv_switch_theme">Đổi giao diện</string>
+    <string name="exit_dialog_title">Thoát Hoạt Hình 3D?</string>
+    <string name="exit_dialog_message">Bạn có muốn đóng ứng dụng ngay bây giờ không?</string>
+
+    <!-- Home & Catalog -->
+    <string name="home_trending_title">Top 10 BXH Thịnh Hành</string>
+    <string name="home_continue_title">Tiếp tục xem</string>
+    <string name="home_filter_latest">Mới cập nhật</string>
+    <string name="home_filter_ongoing">Đang chiếu</string>
+    <string name="home_filter_completed">Hoàn thành</string>
+    <string name="home_filter_single">Phim lẻ</string>
+    <string name="home_sort_episodes">Nhiều tập</string>
+    <string name="home_empty_catalog">🎬 Không tìm thấy phim phù hợp với bộ lọc</string>
+    <string name="home_reset_filters">↺ Đặt lại bộ lọc</string>
+
+    <!-- Movie Detail -->
+    <string name="detail_watch_now">▶ Xem ngay</string>
+    <string name="detail_fav_add">♡ Yêu thích</string>
+    <string name="detail_fav_added">♥ Đã yêu thích</string>
+    <string name="detail_added_favorite_toast">Đã thêm vào Yêu thích ❤️</string>
+    <string name="detail_removed_favorite_toast">Đã xóa khỏi Yêu thích</string>
+    <string name="detail_loading_episodes">Đang đồng bộ danh sách tập và máy chủ…</string>
+    <string name="detail_episodes_heading">Danh sách tập</string>
+
+    <!-- Player -->
+    <string name="player_error_title">Không có luồng phát trực tiếp (HLS/MP4)</string>
+    <string name="player_error_subtitle">Máy chủ hiện tại không có luồng .m3u8/.mp4 trực tiếp cho Media3 ExoPlayer.</string>
+    <string name="player_auto_next_title">TỰ ĐỘNG CHUYỂN TẬP</string>
+    <string name="player_auto_next_cancel">Hủy tự chuyển</string>
+    <string name="player_play_now">Phát ngay</string>
+    <string name="player_episodes_title">Danh sách tập</string>
+    <string name="player_sources_title">Nguồn phát</string>
+    <string name="player_quality_title">Chất lượng video</string>
+    <string name="player_speed_title">Tốc độ phát</string>
+    <string name="player_settings_title">Cài đặt phát &amp; Phụ đề</string>
+    <string name="player_lock">Khóa</string>
+    <string name="player_aspect_zoom">Thu phóng</string>
+    <string name="player_aspect_ratio">Tỷ lệ</string>
+    <string name="player_source_btn">Nguồn</string>
+    <string name="player_skip_intro">Bỏ qua Mở đầu (+%1$ds)</string>
+
+    <!-- Settings -->
+    <string name="settings_section_experience">TRẢI NGHIỆM &amp; PHÁT</string>
+    <string name="settings_section_system">HỆ THỐNG &amp; DỮ LIỆU</string>
+    <string name="settings_tab_player">1. Trình phát tích hợp</string>
+    <string name="settings_tab_sources">2. Nguồn phim (+Web)</string>
+    <string name="settings_tab_appearance">3. Giao diện</string>
+    <string name="settings_tab_backup">4. Cập nhật và Sao lưu</string>
+    <string name="settings_tab_extensions">5. Tiện ích mở rộng</string>
 </resources>

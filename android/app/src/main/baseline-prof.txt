@@ -1,0 +1,49 @@
+# Baseline Profile for HoatHinh3D Universal (ART AOT optimization for Android 7.0+)
+# Startup & Application initialization
+HSPLcom/hoathinh3d/donghua/HoatHinhApp;->onCreate()V
+HSPLcom/hoathinh3d/donghua/core/PrefsStore;->init(Landroid/content/Context;)V
+HSPLcom/hoathinh3d/donghua/core/PrefsStore;->getSettings()Lcom/hoathinh3d/donghua/data/model/AppSettings;
+HSPLcom/hoathinh3d/donghua/core/PrefsStore;->getSources()Ljava/util/List;
+HSPLcom/hoathinh3d/donghua/core/PrefsStore;->getHistory()Ljava/util/Map;
+HSPLcom/hoathinh3d/donghua/core/PrefsStore;->getFavorites()Ljava/util/List;
+HSPLcom/hoathinh3d/donghua/core/HttpClientProvider;->init(Landroid/content/Context;)V
+HSPLcom/hoathinh3d/donghua/core/CompatTls;->applyCompat(Lokhttp3/OkHttpClient$Builder;)Lokhttp3/OkHttpClient$Builder;
+HSPLcom/hoathinh3d/donghua/core/DeviceProfileResolver;->resolve(Landroid/content/Context;Ljava/lang/String;)Lcom/hoathinh3d/donghua/data/model/ResolvedDeviceProfile;
+HSPLcom/hoathinh3d/donghua/core/ThemeManager;->palette*
+
+# MainActivity, ViewModel & HomeFeed scrolling
+HSPLcom/hoathinh3d/donghua/ui/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/hoathinh3d/donghua/ui/MainViewModel;->**
+HSPLcom/hoathinh3d/donghua/ui/home/HomeFragment;->**
+HSPLcom/hoathinh3d/donghua/ui/common/MovieCardAdapter;->**
+HSPLcom/hoathinh3d/donghua/ui/common/MovieCardAdapter$VH;->**
+HSPLcom/hoathinh3d/donghua/ui/common/ContinueWatchingAdapter;->**
+HSPLcom/hoathinh3d/donghua/ui/common/GenreChipAdapter;->**
+HSPLcom/hoathinh3d/donghua/ui/detail/MovieDetailActivity;->onCreate(Landroid/os/Bundle;)V
+
+# Repository & Scrapers
+HSPLcom/hoathinh3d/donghua/data/source/MovieRepository;->**
+HSPLcom/hoathinh3d/donghua/data/source/CatalogQueryEngine;->**
+HSPLcom/hoathinh3d/donghua/data/source/SourceHealthTracker;->**
+HSPLcom/hoathinh3d/donghua/data/source/YanHh3dNowScraper;->**
+HSPLcom/hoathinh3d/donghua/data/source/KKPhimSourceProvider;->**
+
+# Player & Media3 ExoPlayer HLS hot paths
+HSPLcom/hoathinh3d/donghua/player/PlayerActivity;->**
+HSPLcom/hoathinh3d/donghua/player/PlayerViewModel;->**
+HSPLcom/hoathinh3d/donghua/player/PlayerDrawerController;->**
+HSPLcom/hoathinh3d/donghua/player/PlayerUtils;->**
+HSPLcom/hoathinh3d/donghua/player/InstantLoadControl;->**
+HSPLcom/hoathinh3d/donghua/player/HlsCacheProvider;->**
+HSPLcom/hoathinh3d/donghua/player/HlsCacheProvider$SanitizingTsDataSource;->**
+
+# Hot AndroidX / Media3 / RecyclerView / Glide classes
+Landroidx/recyclerview/widget/RecyclerView;
+Landroidx/recyclerview/widget/GridLayoutManager;
+Landroidx/recyclerview/widget/LinearLayoutManager;
+Landroidx/recyclerview/widget/ConcatAdapter;
+Landroidx/fragment/app/FragmentManager;
+Landroidx/media3/exoplayer/ExoPlayer$Builder;
+Landroidx/media3/exoplayer/hls/HlsMediaSource;
+Landroidx/media3/datasource/okhttp/OkHttpDataSource;
+Lcom/bumptech/glide/Glide;

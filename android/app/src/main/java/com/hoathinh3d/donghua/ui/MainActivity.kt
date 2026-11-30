@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
@@ -43,10 +44,6 @@ import com.hoathinh3d.donghua.data.model.CatalogAudioFilter
 import com.hoathinh3d.donghua.data.model.CatalogSortMode
 import com.hoathinh3d.donghua.data.model.CatalogStatusFilter
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
-import com.hoathinh3d.donghua.data.model.DonghuaSource
-import com.hoathinh3d.donghua.data.model.FavoriteEpisodeMeta
-import com.hoathinh3d.donghua.data.model.GenreItem
-import com.hoathinh3d.donghua.data.model.InitialData
 import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
@@ -55,8 +52,10 @@ import com.hoathinh3d.donghua.data.model.UserProfile
 import com.hoathinh3d.donghua.data.model.WatchProgress
 import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.MovieRepository
-import com.hoathinh3d.donghua.data.source.VietnameseSearch
 import com.hoathinh3d.donghua.databinding.ActivityMainBinding
+import com.hoathinh3d.donghua.databinding.LayoutMainGenrePickerBinding
+import com.hoathinh3d.donghua.databinding.LayoutMainSearchOverlayBinding
+import com.hoathinh3d.donghua.databinding.LayoutMainSourcePickerBinding
 import com.hoathinh3d.donghua.player.PlayerActivity
 import com.hoathinh3d.donghua.ui.detail.MovieDetailActivity
 import com.hoathinh3d.donghua.ui.favorites.FavoritesFragment
@@ -65,9 +64,6 @@ import com.hoathinh3d.donghua.ui.home.HomeFragment
 import com.hoathinh3d.donghua.ui.schedule.ScheduleFragment
 import com.hoathinh3d.donghua.ui.settings.SettingsFragment
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,72 +112,17 @@ interface AppHost {
     fun showToast(msg: String)
 }
 
-data class MainState(
-    val activeTab: MainTab = MainTab.HOME,
-    val settingsSubtab: SettingsSubtab = SettingsSubtab.PLAYER,
-    val isSettingsDetailOpen: Boolean = false,
-    val sources: List<DonghuaSource> = emptyList(),
-    val activeSourceId: String = "YanHH3DNow",
-    val genres: List<GenreItem> = InitialData.GENRES_DATA,
-    val selectedGenre: String = "Tất cả",
-    val genresLastSyncAtMs: Long = 0L,
-    val searchQuery: String = "",
-    val favorites: List<String> = emptyList(),
-    val favoriteMoviesMap: Map<String, DonghuaMovie> = emptyMap(),
-    val favoriteMetaMap: Map<String, FavoriteEpisodeMeta> = emptyMap(),
-    val offlineEpisodes: Map<String, OfflineEpisodeRecord> = emptyMap(),
-    val watchHistory: Map<String, WatchProgress> = emptyMap(),
-    val allMovies: List<DonghuaMovie> = emptyList(),
-    val trendingTop10: List<DonghuaMovie> = emptyList(),
-    val activeGenreMovies: List<DonghuaMovie>? = null,
-    val statusCatalogMovies: List<DonghuaMovie>? = null,
-    val remoteSearchResults: List<DonghuaMovie> = emptyList(),
-    val catalogStatusFilter: CatalogStatusFilter = CatalogStatusFilter.ALL,
-    val catalogAudioFilter: CatalogAudioFilter = CatalogAudioFilter.ALL,
-    val catalogSortMode: CatalogSortMode = CatalogSortMode.DEFAULT,
-    val searchSourceFilter: String? = null,
-    val catalogPage: Int = 1,
-    val catalogTotalPages: Int = 1,
-    val statusPage: Int = 1,
-    val statusTotalPages: Int = 1,
-    val genrePage: Int = 1,
-    val genreTotalPages: Int = 1,
-    val isLoadingFeed: Boolean = false,
-    val isLoadingGenre: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val isSearching: Boolean = false,
-    val isCheckingFavUpdates: Boolean = false,
-    val settings: AppSettings = AppSettings(),
-    val user: UserProfile? = null,
-    val resolvedDevice: ResolvedDeviceProfile = ResolvedDeviceProfile.MOBILE
-) {
-    val activeCatalogPage: Int
-        get() = when {
-            selectedGenre != "Tất cả" -> genrePage
-            catalogStatusFilter != CatalogStatusFilter.ALL && statusCatalogMovies != null -> statusPage
-            else -> catalogPage
-        }
-    val activeCatalogTotalPages: Int
-        get() = when {
-            selectedGenre != "Tất cả" -> genreTotalPages
-            catalogStatusFilter != CatalogStatusFilter.ALL && statusCatalogMovies != null -> statusTotalPages
-            else -> catalogTotalPages
-        }
-    val hasMoreCatalogPages: Boolean
-        get() = searchQuery.trim().isEmpty() && activeCatalogPage < activeCatalogTotalPages
-}
-
 class MainActivity : AppCompatActivity(), AppHost {
 
     private lateinit var binding: ActivityMainBinding
-    private var state = MainState()
+    private val viewModel: MainViewModel by viewModels()
+    @get:JvmName("currentUiState")
+    private val state: MainState get() = viewModel.currentState
+    private var searchOverlayBinding: LayoutMainSearchOverlayBinding? = null
+    private var sourcePickerBinding: LayoutMainSourcePickerBinding? = null
+    private var genrePickerBinding: LayoutMainGenrePickerBinding? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var toastHideRunnable: Runnable? = null
-    private var searchJob: Job? = null
-    private var genreJob: Job? = null
-    private var loadMoreJob: Job? = null
-    private var realtimeTrendingJob: Job? = null
-    private var statusFilterJob: Job? = null
     private var insetTopPx = 0
     private var insetBottomPx = 0
     private var insetLeftPx = 0
@@ -193,7 +134,6 @@ class MainActivity : AppCompatActivity(), AppHost {
     private var isSourcePickerOpen = false
     private var isGenrePickerOpen = false
     private var lastSourceTriggerView: View? = null
-    private var lastRealtimeSyncMs: Long = 0L
     private var pendingInstallManifest: com.hoathinh3d.donghua.core.UpdateManifest? = null
 
     private val voiceSearchLauncher = registerForActivityResult(
@@ -209,12 +149,10 @@ class MainActivity : AppCompatActivity(), AppHost {
             showToast("Không nhận diện được giọng nói, hãy thử lại")
             return@registerForActivityResult
         }
-        binding.editSearch.setText(spoken)
-        binding.editSearch.setSelection(spoken.length)
-        PrefsStore.addSearchHistory(spoken)
-        if (state.activeTab != MainTab.HOME) navigateTab(MainTab.HOME)
-        searchJob?.cancel()
-        searchJob = lifecycleScope.launch { runLiveSearch(spoken) }
+        val sb = ensureSearchOverlayBinding()
+        sb.editSearch.setText(spoken)
+        sb.editSearch.setSelection(spoken.length)
+        viewModel.submitSearchNow(spoken)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -223,38 +161,17 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val loadedSources = PrefsStore.getSources()
-        val savedSettings = PrefsStore.getSettings()
-        val preferredOk = loadedSources.firstOrNull { it.id == savedSettings.preferredSource && it.enabled }
-        val initialSource = preferredOk?.id
-            ?: loadedSources.firstOrNull { it.enabled }?.id
-            ?: loadedSources.firstOrNull()?.id
-            ?: "YanHH3DNow"
-
-        state = state.copy(
-            sources = loadedSources,
-            activeSourceId = initialSource,
-            settings = savedSettings,
-            favorites = PrefsStore.getFavorites(),
-            favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
-            favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-            offlineEpisodes = PrefsStore.getOfflineEpisodes(),
-            watchHistory = PrefsStore.getHistory(),
-            allMovies = PrefsStore.getAllMovies(),
-            user = PrefsStore.getUser(),
-            resolvedDevice = DeviceProfileResolver.resolve(this, savedSettings.deviceMode)
-        )
+        val firstLaunch = viewModel.initIfNeeded { mode -> DeviceProfileResolver.resolve(this, mode) }
+        val savedSettings = state.settings
+        val initialSource = state.activeSourceId
 
         setupHeaderAndNav()
         ThemeManager.applyRoundedOutline(binding.imgHeaderAvatar, 10f)
         if (!DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, savedSettings.reducedMotion)) {
             ThemeManager.applyRoundedOutline(binding.headerContainer, 24f)
             ThemeManager.applyRoundedOutline(binding.headerSourcePill, 18f)
-            ThemeManager.applyRoundedOutline(binding.floatingSearchContainer, 24f)
             ThemeManager.applyRoundedOutline(binding.bottomNavContainer, 30f)
             ThemeManager.applyRoundedOutline(binding.tvNavRail, 24f)
-            ThemeManager.applyRoundedOutline(binding.floatingSourcePickerContainer, 22f)
-            ThemeManager.applyRoundedOutline(binding.floatingGenrePickerContainer, 22f)
             ThemeManager.applyRoundedOutline(binding.btnCollapsedSearch, 24f)
             ThemeManager.applyRoundedOutline(binding.btnCollapsedSource, 24f)
         }
@@ -300,7 +217,32 @@ class MainActivity : AppCompatActivity(), AppHost {
             binding.rootContainer.post { updateChromeMeasure() }
         }
         applyThemeAndDeviceLayout()
-        showTabFragment(MainTab.HOME)
+        if (supportFragmentManager.findFragmentById(R.id.contentContainer) == null) {
+            showTabFragment(state.activeTab)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var prevState: MainState? = null
+                viewModel.stateFlow.collect { next ->
+                    if (prevState != next) {
+                        val old = prevState
+                        prevState = next
+                        if (old != null) {
+                            if (old.activeSourceId != next.activeSourceId || old.sources != next.sources) {
+                                setupSourceSpinner()
+                            }
+                            if (old.activeTab != next.activeTab) {
+                                updateBottomNavUi()
+                            }
+                            if (isGenrePickerOpen && old.genres != next.genres) {
+                                renderGenrePickerContent()
+                            }
+                            notifyActiveFragment()
+                        }
+                    }
+                }
+            }
+        }
         if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
             binding.tvRailHome.post {
                 if (!isSourcePickerOpen && !isGenrePickerOpen && !isSearchOverlayOpen) {
@@ -308,7 +250,9 @@ class MainActivity : AppCompatActivity(), AppHost {
                 }
             }
         }
-        loadLiveDonghuaFeed(initialSource, silentOnSuccess = true)
+        if (firstLaunch) {
+            viewModel.loadLiveDonghuaFeed(initialSource, silentOnSuccess = true) { msg -> showToast(msg) }
+        }
         startRealtimeTrendingSync()
         lifecycleScope.launch(Dispatchers.IO) {
             com.hoathinh3d.donghua.core.AppUpdateChecker.cleanupOldUpdates(this@MainActivity)
@@ -345,23 +289,18 @@ class MainActivity : AppCompatActivity(), AppHost {
         })
     }
 
+    override fun onPause() {
+        PrefsStore.flushPendingWrites()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
-        val freshHistory = PrefsStore.getHistory()
-        val historyChanged = freshHistory != state.watchHistory
-        state = state.copy(
-            watchHistory = freshHistory,
-            favorites = PrefsStore.getFavorites(),
-            favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
-            favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-            offlineEpisodes = PrefsStore.getOfflineEpisodes(),
-            sources = PrefsStore.getSources()
-        )
-        if (historyChanged) maybeAutoCloudSync()
+        viewModel.syncFromPrefsOnResume()
         setupSourceSpinner()
         updateBottomNavUi()
         notifyActiveFragment()
-        if (!state.isLoadingFeed && System.currentTimeMillis() - lastRealtimeSyncMs >= 45_000L) {
+        if (!state.isLoadingFeed && System.currentTimeMillis() - viewModel.lastRealtimeSyncMs >= 45_000L) {
             syncRealtimeTrendingNow(state.activeSourceId)
         }
         val pendingManifest = pendingInstallManifest
@@ -376,12 +315,102 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val resolved = DeviceProfileResolver.resolve(this, state.settings.deviceMode)
-        if (resolved != state.resolvedDevice) {
-            state = state.copy(resolvedDevice = resolved)
-        }
+        viewModel.setResolvedDevice(DeviceProfileResolver.resolve(this, state.settings.deviceMode))
         applyThemeAndDeviceLayout()
         notifyActiveFragment()
+    }
+
+    private fun ensureSearchOverlayBinding(): LayoutMainSearchOverlayBinding {
+        searchOverlayBinding?.let { return it }
+        val b = LayoutMainSearchOverlayBinding.bind(binding.stubSearchOverlay.inflate())
+        searchOverlayBinding = b
+        b.btnCloseSearchOverlay.setOnClickListener { closeSearchOverlay() }
+        b.btnClearSearch.setOnClickListener { clearSearch() }
+        b.btnVoiceSearch.setOnClickListener { startVoiceSearch() }
+        b.editSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString().orEmpty()
+                b.btnClearSearch.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
+                b.searchSuggestionsPanel.visibility = if (q.trim().isEmpty()) View.VISIBLE else View.GONE
+                if (q.trim().isEmpty()) {
+                    renderSearchSuggestions()
+                }
+                viewModel.onSearchInputChanged(q)
+            }
+        })
+        b.editSearch.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                val q = b.editSearch.text?.toString()?.trim().orEmpty()
+                if (q.isNotEmpty()) {
+                    viewModel.submitSearchNow(q)
+                }
+                true
+            } else false
+        }
+        if (!DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)) {
+            ThemeManager.applyRoundedOutline(b.floatingSearchContainer, 24f)
+        }
+        styleSearchOverlayTheme(b)
+        applySearchOverlayOffsets(b)
+        return b
+    }
+
+    private fun ensureSourcePickerBinding(): LayoutMainSourcePickerBinding {
+        sourcePickerBinding?.let { return it }
+        val b = LayoutMainSourcePickerBinding.bind(binding.stubSourcePicker.inflate())
+        sourcePickerBinding = b
+        b.sourcePickerScrim.setOnClickListener { closeSourcePickerOverlay() }
+        b.btnCloseSourcePicker.setOnClickListener { closeSourcePickerOverlay() }
+        if (!DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)) {
+            ThemeManager.applyRoundedOutline(b.floatingSourcePickerContainer, 22f)
+        }
+        return b
+    }
+
+    private fun ensureGenrePickerBinding(): LayoutMainGenrePickerBinding {
+        genrePickerBinding?.let { return it }
+        val b = LayoutMainGenrePickerBinding.bind(binding.stubGenrePicker.inflate())
+        genrePickerBinding = b
+        b.genrePickerScrim.setOnClickListener { closeGenrePickerOverlay() }
+        b.btnCloseGenrePicker.setOnClickListener { closeGenrePickerOverlay() }
+        b.btnSyncGenresNow.setOnClickListener { syncWebGenresNow() }
+        if (!DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)) {
+            ThemeManager.applyRoundedOutline(b.floatingGenrePickerContainer, 22f)
+        }
+        return b
+    }
+
+    private fun styleSearchOverlayTheme(b: LayoutMainSearchOverlayBinding) {
+        val p = getPalette()
+        val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
+        b.floatingSearchContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        b.searchBarBox.background = ThemeManager.glassPanelDrawable(this, p, 16f, isCard = true, liteRender = isLite)
+        b.imgSearchIcon.imageTintList = ThemeManager.tintColorState(p.textMuted)
+        b.editSearch.setTextColor(p.textMain)
+        b.editSearch.setHintTextColor(p.textMuted)
+        b.btnVoiceSearch.imageTintList = ThemeManager.tintColorState(p.accentFrom)
+        b.btnVoiceSearch.background = ThemeManager.navTabDrawable(this, p, active = false, 10f, liteRender = isLite)
+        b.txtSearchSourceCount.setTextColor(p.accentFrom)
+        b.btnClearSearch.setTextColor(p.textMuted)
+        b.btnClearSearch.background = ThemeManager.navTabDrawable(this, p, active = false, 10f)
+        b.btnCloseSearchOverlay.setTextColor(p.accentFrom)
+        b.btnCloseSearchOverlay.background = ThemeManager.pillDrawable(this, p, active = false, 14f)
+        val enabledCount = state.sources.count { it.enabled }
+        b.txtSearchSourceCount.text = formatSourceCountLabel(enabledCount, state.sources.size)
+        renderSearchSuggestions()
+    }
+
+    private fun applySearchOverlayOffsets(b: LayoutMainSearchOverlayBinding) {
+        val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
+        val sideMargin = ThemeManager.dp(this, if (isTv) 20f else 12f)
+        val tvRailOffset = if (isTv) ThemeManager.dp(this, 174f) else 0
+        val searchOvLp = b.floatingSearchContainer.layoutParams as FrameLayout.LayoutParams
+        searchOvLp.leftMargin = (if (isTv) tvRailOffset else sideMargin) + insetLeftPx
+        searchOvLp.rightMargin = sideMargin + insetRightPx
+        searchOvLp.topMargin = ThemeManager.dp(this, 8f) + insetTopPx
+        b.floatingSearchContainer.layoutParams = searchOvLp
     }
 
     private fun setupHeaderAndNav() {
@@ -394,13 +423,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.headerSourcePill.setOnClickListener { openSourcePickerOverlay(binding.headerSourcePill) }
         binding.btnBottomSearch.setOnClickListener { openSearchOverlay() }
         binding.btnCollapsedSearch.setOnClickListener { openSearchOverlay() }
-        binding.btnCloseSearchOverlay.setOnClickListener { closeSearchOverlay() }
         binding.btnCollapsedSource.setOnClickListener { openSourcePickerOverlay(binding.btnCollapsedSource) }
-        binding.sourcePickerScrim.setOnClickListener { closeSourcePickerOverlay() }
-        binding.btnCloseSourcePicker.setOnClickListener { closeSourcePickerOverlay() }
-        binding.genrePickerScrim.setOnClickListener { closeGenrePickerOverlay() }
-        binding.btnCloseGenrePicker.setOnClickListener { closeGenrePickerOverlay() }
-        binding.btnSyncGenresNow.setOnClickListener { syncWebGenresNow() }
 
         binding.navHome.setOnClickListener { navigateTab(MainTab.HOME) }
         binding.navSchedule.setOnClickListener { navigateTab(MainTab.SCHEDULE) }
@@ -421,51 +444,6 @@ class MainActivity : AppCompatActivity(), AppHost {
             true
         }
 
-        binding.btnClearSearch.setOnClickListener { clearSearch() }
-        binding.btnVoiceSearch.setOnClickListener { startVoiceSearch() }
-        binding.editSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                val q = s?.toString().orEmpty()
-                binding.btnClearSearch.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
-                binding.searchSuggestionsPanel.visibility = if (q.trim().isEmpty()) View.VISIBLE else View.GONE
-                if (q.trim().isEmpty()) {
-                    renderSearchSuggestions()
-                }
-                if (q == state.searchQuery) return
-                state = state.copy(searchQuery = q)
-                if (q.trim().isNotEmpty() && state.activeTab != MainTab.HOME) {
-                    navigateTab(MainTab.HOME)
-                }
-                searchJob?.cancel()
-                if (q.trim().isEmpty()) {
-                    state = state.copy(
-                        remoteSearchResults = emptyList(),
-                        searchSourceFilter = null,
-                        isSearching = false
-                    )
-                    notifyActiveFragment()
-                } else {
-                    searchJob = lifecycleScope.launch {
-                        delay(350L)
-                        runLiveSearch(q.trim())
-                    }
-                }
-            }
-        })
-        binding.editSearch.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                val q = binding.editSearch.text?.toString()?.trim().orEmpty()
-                if (q.isNotEmpty()) {
-                    if (state.activeTab != MainTab.HOME) navigateTab(MainTab.HOME)
-                    searchJob?.cancel()
-                    lifecycleScope.launch { runLiveSearch(q) }
-                }
-                true
-            } else false
-        }
-
         setupSourceSpinner()
     }
 
@@ -481,7 +459,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.imgHeaderSourceChevron.imageTintList = ThemeManager.tintColorState(p.textMuted)
         val countLabel = formatSourceCountLabel(enabled.size, state.sources.size)
         binding.txtHeaderSourceCount.text = countLabel
-        binding.txtSearchSourceCount.text = countLabel
+        searchOverlayBinding?.txtSearchSourceCount?.text = countLabel
         if (isSourcePickerOpen) {
             renderSourcePickerContent()
         }
@@ -508,11 +486,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         hdrLp.topMargin = ThemeManager.dp(this, 8f) + insetTopPx
         binding.headerContainer.layoutParams = hdrLp
 
-        val searchOvLp = binding.floatingSearchContainer.layoutParams as FrameLayout.LayoutParams
-        searchOvLp.leftMargin = (if (isTv) tvRailOffset else sideMargin) + insetLeftPx
-        searchOvLp.rightMargin = sideMargin + insetRightPx
-        searchOvLp.topMargin = ThemeManager.dp(this, 8f) + insetTopPx
-        binding.floatingSearchContainer.layoutParams = searchOvLp
+        searchOverlayBinding?.let { applySearchOverlayOffsets(it) }
 
         val sourcePillLp = binding.btnCollapsedSource.layoutParams as FrameLayout.LayoutParams
         sourcePillLp.topMargin = ThemeManager.dp(this, 10f) + insetTopPx
@@ -556,25 +530,13 @@ class MainActivity : AppCompatActivity(), AppHost {
 
         binding.headerContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
         binding.btnBrandHome.background = ThemeManager.navTabDrawable(this, p, active = false, 16f, liteRender = isLite)
-        binding.txtHeaderBrand.text = "Hoạt Hình"
+        binding.txtHeaderBrand.text = getString(R.string.app_brand_title)
         binding.txtHeaderBrand.setTextColor(p.accentFrom)
-        binding.txtHeaderBadge.text = "3D"
+        binding.txtHeaderBadge.text = getString(R.string.app_brand_badge)
         binding.txtHeaderBadge.background = ThemeManager.accentGradientDrawable(this, p, 8f)
         binding.txtHeaderSub.visibility = View.GONE
 
-        binding.floatingSearchContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
-        binding.searchBarBox.background = ThemeManager.glassPanelDrawable(this, p, 16f, isCard = true, liteRender = isLite)
-        binding.imgSearchIcon.imageTintList = ThemeManager.tintColorState(p.textMuted)
-        binding.editSearch.setTextColor(p.textMain)
-        binding.editSearch.setHintTextColor(p.textMuted)
-        binding.btnVoiceSearch.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.btnVoiceSearch.background = ThemeManager.navTabDrawable(this, p, active = false, 10f, liteRender = isLite)
-        binding.txtSearchSourceCount.setTextColor(p.accentFrom)
-        binding.btnClearSearch.setTextColor(p.textMuted)
-        binding.btnClearSearch.background = ThemeManager.navTabDrawable(this, p, active = false, 10f)
-        binding.btnCloseSearchOverlay.setTextColor(p.accentFrom)
-        binding.btnCloseSearchOverlay.background = ThemeManager.pillDrawable(this, p, active = false, 14f)
-        renderSearchSuggestions()
+        searchOverlayBinding?.let { styleSearchOverlayTheme(it) }
 
         binding.btnQuickTheme.background = ThemeManager.pillDrawable(this, p, active = false, 17f)
         binding.imgQuickThemeIcon.setImageResource(if (p.isDark) R.drawable.ic_theme_moon else R.drawable.ic_theme_sun)
@@ -749,62 +711,64 @@ class MainActivity : AppCompatActivity(), AppHost {
         if (isGenrePickerOpen) closeGenrePickerOverlay()
         isSearchOverlayOpen = true
         setBackgroundChromeFocusBlocked(true)
-        renderSearchSuggestions()
-        binding.searchSuggestionsPanel.visibility =
-            if (binding.editSearch.text.isNullOrBlank()) View.VISIBLE else View.GONE
-        binding.floatingSearchContainer.animate().cancel()
+        val sb = ensureSearchOverlayBinding()
+        styleSearchOverlayTheme(sb)
+        sb.searchSuggestionsPanel.visibility =
+            if (sb.editSearch.text.isNullOrBlank()) View.VISIBLE else View.GONE
+        sb.floatingSearchContainer.animate().cancel()
         val dur = animDuration(180L)
         if (dur == 0L) {
-            binding.floatingSearchContainer.apply {
+            sb.floatingSearchContainer.apply {
                 visibility = View.VISIBLE
                 alpha = 1f
                 translationY = 0f
             }
         } else {
-            binding.floatingSearchContainer.apply {
+            sb.floatingSearchContainer.apply {
                 visibility = View.VISIBLE
                 alpha = 0f
                 translationY = -ThemeManager.dp(this@MainActivity, 14f).toFloat()
                 animate().alpha(1f).translationY(0f).setDuration(dur).start()
             }
         }
-        binding.editSearch.post {
-            binding.editSearch.requestFocus()
-            binding.editSearch.setSelection(binding.editSearch.text?.length ?: 0)
+        sb.editSearch.post {
+            sb.editSearch.requestFocus()
+            sb.editSearch.setSelection(sb.editSearch.text?.length ?: 0)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(binding.editSearch, InputMethodManager.SHOW_IMPLICIT)
+            imm?.showSoftInput(sb.editSearch, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
     private fun closeSearchOverlay() {
-        if (!isSearchOverlayOpen && !binding.editSearch.hasFocus() &&
-            binding.floatingSearchContainer.visibility != View.VISIBLE
+        val sb = searchOverlayBinding ?: return
+        if (!isSearchOverlayOpen && !sb.editSearch.hasFocus() &&
+            sb.floatingSearchContainer.visibility != View.VISIBLE
         ) {
             return
         }
         isSearchOverlayOpen = false
         releaseBackgroundFocusIfClear()
-        binding.editSearch.clearFocus()
+        sb.editSearch.clearFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(binding.editSearch.windowToken, 0)
-        binding.floatingSearchContainer.animate().cancel()
+        imm?.hideSoftInputFromWindow(sb.editSearch.windowToken, 0)
+        sb.floatingSearchContainer.animate().cancel()
         val dur = animDuration(160L)
         if (dur == 0L) {
-            binding.floatingSearchContainer.visibility = View.GONE
-            binding.floatingSearchContainer.alpha = 1f
-            binding.floatingSearchContainer.translationY = 0f
+            sb.floatingSearchContainer.visibility = View.GONE
+            sb.floatingSearchContainer.alpha = 1f
+            sb.floatingSearchContainer.translationY = 0f
             if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
                 binding.tvRailSearch.requestFocus()
             }
             return
         }
-        binding.floatingSearchContainer.animate()
+        sb.floatingSearchContainer.animate()
             .alpha(0f)
             .translationY(-ThemeManager.dp(this, 14f).toFloat())
             .setDuration(dur)
             .withEndAction {
                 if (!isSearchOverlayOpen) {
-                    binding.floatingSearchContainer.visibility = View.GONE
+                    sb.floatingSearchContainer.visibility = View.GONE
                     if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
                         binding.tvRailSearch.requestFocus()
                     }
@@ -814,14 +778,15 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun renderSearchSuggestions() {
+        val sb = searchOverlayBinding ?: return
         val p = getPalette()
-        binding.txtSearchHotHeader.setTextColor(p.accentFrom)
-        binding.txtSearchHistoryHeader.setTextColor(p.accentFrom)
-        binding.btnClearSearchHistory.setTextColor(p.textMuted)
-        binding.btnClearSearchHistory.background = ThemeManager.pillDrawable(this, p, active = false, 10f)
+        sb.txtSearchHotHeader.setTextColor(p.accentFrom)
+        sb.txtSearchHistoryHeader.setTextColor(p.accentFrom)
+        sb.btnClearSearchHistory.setTextColor(p.textMuted)
+        sb.btnClearSearchHistory.background = ThemeManager.pillDrawable(this, p, active = false, 10f)
 
         // 1. Hot keywords chips
-        binding.searchHotChipsContainer.removeAllViews()
+        sb.searchHotChipsContainer.removeAllViews()
         val chipMargin = ThemeManager.dp(this, 3f)
         for (kw in HOT_KEYWORDS) {
             val chip = TextView(this).apply {
@@ -839,26 +804,23 @@ class MainActivity : AppCompatActivity(), AppHost {
                     setMargins(chipMargin, 0, chipMargin, 0)
                 }
                 setOnClickListener {
-                    binding.editSearch.setText(kw)
-                    binding.editSearch.setSelection(kw.length)
-                    PrefsStore.addSearchHistory(kw)
-                    if (state.activeTab != MainTab.HOME) navigateTab(MainTab.HOME)
-                    searchJob?.cancel()
-                    searchJob = lifecycleScope.launch { runLiveSearch(kw) }
+                    sb.editSearch.setText(kw)
+                    sb.editSearch.setSelection(kw.length)
+                    viewModel.submitSearchNow(kw)
                 }
             }
-            binding.searchHotChipsContainer.addView(chip)
+            sb.searchHotChipsContainer.addView(chip)
         }
 
         // 2. Search History chips
         val history = PrefsStore.getSearchHistory()
-        binding.searchHistoryChipsContainer.removeAllViews()
+        sb.searchHistoryChipsContainer.removeAllViews()
         if (history.isEmpty()) {
-            binding.searchHistoryHeaderBox.visibility = View.GONE
-            binding.searchHistoryChipsScroll.visibility = View.GONE
+            sb.searchHistoryHeaderBox.visibility = View.GONE
+            sb.searchHistoryChipsScroll.visibility = View.GONE
         } else {
-            binding.searchHistoryHeaderBox.visibility = View.VISIBLE
-            binding.searchHistoryChipsScroll.visibility = View.VISIBLE
+            sb.searchHistoryHeaderBox.visibility = View.VISIBLE
+            sb.searchHistoryChipsScroll.visibility = View.VISIBLE
             for (hItem in history) {
                 val chipBox = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -894,18 +856,15 @@ class MainActivity : AppCompatActivity(), AppHost {
                 chipBox.addView(txtLabel)
                 chipBox.addView(btnDel)
                 chipBox.setOnClickListener {
-                    binding.editSearch.setText(hItem)
-                    binding.editSearch.setSelection(hItem.length)
-                    PrefsStore.addSearchHistory(hItem)
-                    if (state.activeTab != MainTab.HOME) navigateTab(MainTab.HOME)
-                    searchJob?.cancel()
-                    lifecycleScope.launch { runLiveSearch(hItem) }
+                    sb.editSearch.setText(hItem)
+                    sb.editSearch.setSelection(hItem.length)
+                    viewModel.submitSearchNow(hItem)
                 }
-                binding.searchHistoryChipsContainer.addView(chipBox)
+                sb.searchHistoryChipsContainer.addView(chipBox)
             }
         }
 
-        binding.btnClearSearchHistory.setOnClickListener {
+        sb.btnClearSearchHistory.setOnClickListener {
             PrefsStore.clearSearchHistory()
             renderSearchSuggestions()
         }
@@ -914,7 +873,8 @@ class MainActivity : AppCompatActivity(), AppHost {
     override fun onMainContentScroll(dy: Int, scrollY: Int) {
         val collapseAt = ThemeManager.dp(this, 36f)
         val topResetAt = ThemeManager.dp(this, 12f)
-        if (isSearchOverlayOpen || binding.editSearch.hasFocus()) {
+        val searchFocused = searchOverlayBinding?.editSearch?.hasFocus() == true
+        if (isSearchOverlayOpen || searchFocused) {
             if (kotlin.math.abs(dy) > 4 || scrollY > collapseAt) {
                 closeSearchOverlay()
                 setChromeCollapsed(true)
@@ -930,7 +890,7 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     private fun setChromeCollapsed(collapsed: Boolean) {
         if (state.resolvedDevice == ResolvedDeviceProfile.TV) return
-        if (collapsed && (isSearchOverlayOpen || binding.editSearch.hasFocus())) return
+        if (collapsed && (isSearchOverlayOpen || searchOverlayBinding?.editSearch?.hasFocus() == true)) return
         if (isChromeCollapsed == collapsed) return
         isChromeCollapsed = collapsed
 
@@ -1054,22 +1014,23 @@ class MainActivity : AppCompatActivity(), AppHost {
         isSourcePickerOpen = true
         setBackgroundChromeFocusBlocked(true)
 
+        val sp = ensureSourcePickerBinding()
         val p = getPalette()
         val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
-        binding.sourcePickerScrim.setBackgroundColor(
+        sp.sourcePickerScrim.setBackgroundColor(
             Color.argb(if (p.isDark) 88 else 42, 10, 15, 28)
         )
-        binding.floatingSourcePickerContainer.background =
+        sp.floatingSourcePickerContainer.background =
             ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite)
-        binding.txtSourcePickerTitle.setTextColor(p.textMain)
-        binding.txtSourcePickerCount.background = ThemeManager.navTabDrawable(this, p, active = true, 10f, liteRender = isLite)
-        binding.txtSourcePickerCount.setTextColor(p.accentFrom)
-        binding.btnCloseSourcePicker.background = ThemeManager.pillDrawable(this, p, active = false, 12f, liteRender = isLite)
-        binding.btnCloseSourcePicker.setTextColor(p.textMain)
+        sp.txtSourcePickerTitle.setTextColor(p.textMain)
+        sp.txtSourcePickerCount.background = ThemeManager.navTabDrawable(this, p, active = true, 10f, liteRender = isLite)
+        sp.txtSourcePickerCount.setTextColor(p.accentFrom)
+        sp.btnCloseSourcePicker.background = ThemeManager.pillDrawable(this, p, active = false, 12f, liteRender = isLite)
+        sp.btnCloseSourcePicker.setTextColor(p.textMain)
 
         val dm = resources.displayMetrics
-        val lp = binding.floatingSourcePickerContainer.layoutParams as FrameLayout.LayoutParams
+        val lp = sp.floatingSourcePickerContainer.layoutParams as FrameLayout.LayoutParams
         val maxAvailW = (dm.widthPixels - ThemeManager.dp(this, 24f)).coerceAtLeast(ThemeManager.dp(this, 240f))
         if (isTv) {
             lp.width = minOf(ThemeManager.dp(this, 440f), maxAvailW)
@@ -1086,30 +1047,30 @@ class MainActivity : AppCompatActivity(), AppHost {
                 maxOf(chromeTopPx, insetTopPx + ThemeManager.dp(this, 74f))
             }
         }
-        binding.floatingSourcePickerContainer.layoutParams = lp
+        sp.floatingSourcePickerContainer.layoutParams = lp
 
         val maxListH = minOf((dm.heightPixels * 0.56f).toInt(), ThemeManager.dp(this, 360f))
-        val scrollLp = binding.sourcePickerScrollView.layoutParams
+        val scrollLp = sp.sourcePickerScrollView.layoutParams
         if (enabled.size > 5) {
             scrollLp.height = maxListH
         } else {
             scrollLp.height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
-        binding.sourcePickerScrollView.layoutParams = scrollLp
+        sp.sourcePickerScrollView.layoutParams = scrollLp
 
         val focusTarget = renderSourcePickerContent()
-        binding.floatingSourcePickerOverlay.visibility = View.VISIBLE
-        binding.floatingSourcePickerContainer.animate().cancel()
+        sp.floatingSourcePickerOverlay.visibility = View.VISIBLE
+        sp.floatingSourcePickerContainer.animate().cancel()
         val dur = animDuration(175L)
         if (dur == 0L) {
-            binding.floatingSourcePickerOverlay.alpha = 1f
-            binding.floatingSourcePickerContainer.apply {
+            sp.floatingSourcePickerOverlay.alpha = 1f
+            sp.floatingSourcePickerContainer.apply {
                 alpha = 1f; scaleX = 1f; scaleY = 1f; translationY = 0f
             }
         } else {
-            binding.floatingSourcePickerOverlay.alpha = 0f
-            binding.floatingSourcePickerOverlay.animate().alpha(1f).setDuration(dur).start()
-            binding.floatingSourcePickerContainer.apply {
+            sp.floatingSourcePickerOverlay.alpha = 0f
+            sp.floatingSourcePickerOverlay.animate().alpha(1f).setDuration(dur).start()
+            sp.floatingSourcePickerContainer.apply {
                 pivotX = if (isTv) lp.width * 0.5f else lp.width.toFloat()
                 pivotY = if (isTv) ThemeManager.dp(this@MainActivity, 90f).toFloat() else 0f
                 alpha = 0f
@@ -1123,12 +1084,13 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun renderSourcePickerContent(): View? {
+        val sp = sourcePickerBinding ?: return null
         val enabled = state.sources.filter { it.enabled }
         val p = getPalette()
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         val countLabel = formatSourceCountLabel(enabled.size, state.sources.size)
-        binding.txtSourcePickerCount.text = countLabel
-        binding.sourcePickerListContainer.removeAllViews()
+        sp.txtSourcePickerCount.text = countLabel
+        sp.sourcePickerListContainer.removeAllViews()
         var activeRowView: View? = null
 
         val rowViews = ArrayList<LinearLayout>(enabled.size)
@@ -1199,7 +1161,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             if (selected) activeRowView = row
 
             rowViews.add(row)
-            binding.sourcePickerListContainer.addView(
+            sp.sourcePickerListContainer.addView(
                 row,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1208,7 +1170,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             )
         }
 
-        binding.sourcePickerFooterRow.removeAllViews()
+        sp.sourcePickerFooterRow.removeAllViews()
         val footerButtons = mutableListOf<TextView>()
         if (isChromeCollapsed) {
             val openBarBtn = TextView(this).apply {
@@ -1228,7 +1190,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                 }
             }
             footerButtons.add(openBarBtn)
-            binding.sourcePickerFooterRow.addView(
+            sp.sourcePickerFooterRow.addView(
                 openBarBtn,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = ThemeManager.dp(this@MainActivity, 6f)
@@ -1253,18 +1215,18 @@ class MainActivity : AppCompatActivity(), AppHost {
             }
         }
         footerButtons.add(manageSourcesBtn)
-        binding.sourcePickerFooterRow.addView(
+        sp.sourcePickerFooterRow.addView(
             manageSourcesBtn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
         // Ràng buộc D-Pad 4 hướng bên trong hộp Chọn nguồn phim (tránh trôi focus ra ngoài trên MiTV4)
-        val closeId = binding.btnCloseSourcePicker.id
+        val closeId = sp.btnCloseSourcePicker.id
         val firstRowId = rowViews.firstOrNull()?.id ?: footerButtons.first().id
         val lastRowId = rowViews.lastOrNull()?.id ?: closeId
         val firstFooterId = footerButtons.first().id
 
-        binding.btnCloseSourcePicker.apply {
+        sp.btnCloseSourcePicker.apply {
             nextFocusUpId = closeId
             nextFocusLeftId = closeId
             nextFocusRightId = closeId
@@ -1287,7 +1249,8 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun closeSourcePickerOverlay() {
-        if (!isSourcePickerOpen && binding.floatingSourcePickerOverlay.visibility != View.VISIBLE) return
+        val sp = sourcePickerBinding ?: return
+        if (!isSourcePickerOpen && sp.floatingSourcePickerOverlay.visibility != View.VISIBLE) return
         isSourcePickerOpen = false
         releaseBackgroundFocusIfClear()
         val restoreView = lastSourceTriggerView
@@ -1301,31 +1264,31 @@ class MainActivity : AppCompatActivity(), AppHost {
             }
         }
         val dur = animDuration(135L)
-        binding.floatingSourcePickerOverlay.animate().cancel()
-        binding.floatingSourcePickerContainer.animate().cancel()
+        sp.floatingSourcePickerOverlay.animate().cancel()
+        sp.floatingSourcePickerContainer.animate().cancel()
         if (dur == 0L) {
-            binding.floatingSourcePickerOverlay.visibility = View.GONE
-            binding.floatingSourcePickerOverlay.alpha = 1f
-            binding.floatingSourcePickerContainer.apply {
+            sp.floatingSourcePickerOverlay.visibility = View.GONE
+            sp.floatingSourcePickerOverlay.alpha = 1f
+            sp.floatingSourcePickerContainer.apply {
                 alpha = 1f; scaleX = 1f; scaleY = 1f; translationY = 0f
             }
             restoreFocus()
             return
         }
-        binding.floatingSourcePickerContainer.animate()
+        sp.floatingSourcePickerContainer.animate()
             .alpha(0f)
             .scaleX(0.90f)
             .scaleY(0.90f)
             .setDuration(dur)
             .start()
-        binding.floatingSourcePickerOverlay.animate()
+        sp.floatingSourcePickerOverlay.animate()
             .alpha(0f)
             .setDuration(dur)
             .withEndAction {
                 if (!isSourcePickerOpen) {
-                    binding.floatingSourcePickerOverlay.visibility = View.GONE
-                    binding.floatingSourcePickerOverlay.alpha = 1f
-                    binding.floatingSourcePickerContainer.apply {
+                    sp.floatingSourcePickerOverlay.visibility = View.GONE
+                    sp.floatingSourcePickerOverlay.alpha = 1f
+                    sp.floatingSourcePickerContainer.apply {
                         alpha = 1f; scaleX = 1f; scaleY = 1f; translationY = 0f
                     }
                     restoreFocus()
@@ -1368,155 +1331,15 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun syncRealtimeTrendingNow(sourceId: String) {
-        realtimeTrendingJob?.cancel()
-        realtimeTrendingJob = lifecycleScope.launch {
-            lastRealtimeSyncMs = System.currentTimeMillis()
-            val activeSelected = state.selectedGenre
-            val genreObj = if (activeSelected != "Tất cả") {
-                state.genres.firstOrNull { it.id == activeSelected }
-            } else null
-
-            val (freshTop10, freshCats, freshGenreRes) = coroutineScope {
-                val topDef = async {
-                    runCatching { MovieRepository.fetchRealtimeTrendingTop10(sourceId) }.getOrDefault(emptyList())
-                }
-                val catDef = async {
-                    runCatching { MovieRepository.fetchCategoriesForSource(sourceId, forceRefresh = true) }.getOrDefault(emptyList())
-                }
-                val genreDef = async {
-                    if (genreObj != null) {
-                        runCatching {
-                            MovieRepository.fetchGenrePage(sourceId, genreObj, 1, 30, forceRefresh = true)
-                        }.getOrNull()
-                    } else null
-                }
-                Triple(topDef.await(), catDef.await(), genreDef.await())
-            }
-            var changed = false
-            val nowMs = System.currentTimeMillis()
-            if (freshTop10.isNotEmpty() && freshTop10 != state.trendingTop10) {
-                state = state.copy(trendingTop10 = freshTop10)
-                changed = true
-            }
-            if (freshCats.isNotEmpty()) {
-                val catsChanged = freshCats != state.genres
-                state = state.copy(genres = freshCats, genresLastSyncAtMs = nowMs)
-                if (catsChanged) changed = true
-            }
-            if (freshGenreRes != null && freshGenreRes.movies.isNotEmpty() && state.selectedGenre == activeSelected && state.genrePage == 1) {
-                if (freshGenreRes.movies != state.activeGenreMovies) {
-                    state = state.copy(
-                        activeGenreMovies = freshGenreRes.movies,
-                        genreTotalPages = maxOf(state.genreTotalPages, freshGenreRes.totalPages)
-                    )
-                    changed = true
-                }
-            }
+        viewModel.syncRealtimeTrendingNow(sourceId) {
             if (isGenrePickerOpen) {
                 renderGenrePickerContent()
-            }
-            if (changed && state.activeTab == MainTab.HOME) {
-                notifyActiveFragment()
             }
         }
     }
 
     private fun loadLiveDonghuaFeed(sourceId: String, retryAttempt: Int = 0, silentOnSuccess: Boolean = false) {
-        loadMoreJob?.cancel()
-        state = state.copy(isLoadingFeed = true, isLoadingMore = false)
-        notifyActiveFragment()
-        lifecycleScope.launch {
-            try {
-                val (pageRes, catsTask, top10Task) = coroutineScope {
-                    val mDef = async { MovieRepository.fetchDonghuaPage(1, 30, sourceId, bypassCache = true) }
-                    val cDef = async { MovieRepository.fetchCategoriesForSource(sourceId, forceRefresh = true) }
-                    val tDef = async { MovieRepository.fetchRealtimeTrendingTop10(sourceId) }
-                    Triple(mDef.await(), cDef.await(), tDef.await())
-                }
-                val genres = catsTask.ifEmpty { InitialData.GENRES_DATA }
-                val moviesTask = pageRes.movies
-
-                val mergedCatalog = if (moviesTask.isNotEmpty()) {
-                    val customOnly = PrefsStore.getCustomMovies().filter {
-                        !MovieRepository.isDeadOrBlankPoster(it.poster) || !it.customWebUrl.isNullOrBlank()
-                    }
-                    MovieRepository.mergeCatalogPages(customOnly, moviesTask)
-                } else state.allMovies
-
-                val nowMs = System.currentTimeMillis()
-                lastRealtimeSyncMs = nowMs
-                state = state.copy(
-                    genres = genres,
-                    genresLastSyncAtMs = nowMs,
-                    allMovies = mergedCatalog,
-                    trendingTop10 = if (top10Task.isNotEmpty()) top10Task else state.trendingTop10,
-                    activeGenreMovies = null,
-                    catalogPage = pageRes.page,
-                    catalogTotalPages = pageRes.totalPages,
-                    genrePage = 1,
-                    genreTotalPages = 1,
-                    isLoadingFeed = false,
-                    isLoadingMore = false
-                )
-                notifyActiveFragment()
-
-                val srcLabel = state.sources.firstOrNull { it.id == sourceId }?.name ?: sourceId
-                if (moviesTask.isNotEmpty()) {
-                    if (!silentOnSuccess) {
-                        showToast("Đã nạp ${moviesTask.size} phim từ nguồn $srcLabel")
-                    }
-
-                    val favs = PrefsStore.getFavorites()
-                    if (favs.isNotEmpty()) {
-                        val pool = mergedCatalog + top10Task + state.favoriteMoviesMap.values
-                        val backfilled = PrefsStore.backfillFavoriteMovies(pool)
-                        val favCheck = MovieRepository.checkFavoritesNewEpisodes(favs, pool, 3)
-                        state = state.copy(
-                            favoriteMoviesMap = backfilled,
-                            favoriteMetaMap = favCheck.metaMap
-                        )
-                        if (favCheck.newlyUpdatedTitles.isNotEmpty()) {
-                            showToast("Yêu thích có tập mới: ${favCheck.newlyUpdatedTitles.take(2).joinToString(", ")}")
-                        }
-                        notifyActiveFragment()
-                    }
-                } else if (retryAttempt == 0 && state.activeSourceId == sourceId) {
-                    delay(3500L)
-                    if (state.activeSourceId == sourceId && !state.isLoadingFeed) {
-                        loadLiveDonghuaFeed(sourceId, retryAttempt = 1, silentOnSuccess = silentOnSuccess)
-                    }
-                } else {
-                    showToast("Chưa kết nối được nguồn $srcLabel — vui lòng kiểm tra lại kết nối mạng")
-                }
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                com.hoathinh3d.donghua.core.AppDiagnostics.log("Feed", "Lỗi nạp feed ($sourceId): ${t.javaClass.simpleName}: ${t.message}")
-                state = state.copy(isLoadingFeed = false, isLoadingMore = false)
-                notifyActiveFragment()
-            }
-        }
-    }
-
-    private suspend fun runLiveSearch(query: String) {
-        val trimmed = query.trim()
-        if (trimmed.isNotEmpty()) {
-            PrefsStore.addSearchHistory(trimmed)
-        }
-        state = state.copy(isSearching = true)
-        notifyActiveFragment()
-        try {
-            val results = MovieRepository.searchDonghua(query)
-            val mergedCatalog = MovieRepository.mergeCatalogPages(state.allMovies, results)
-            state = state.copy(
-                remoteSearchResults = results,
-                allMovies = mergedCatalog,
-                isSearching = false
-            )
-        } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            state = state.copy(isSearching = false)
-        }
-        notifyActiveFragment()
+        viewModel.loadLiveDonghuaFeed(sourceId, retryAttempt, silentOnSuccess) { msg -> showToast(msg) }
     }
 
     // =====================================================
@@ -1544,46 +1367,7 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun selectGenre(genreId: String) {
         if (isGenrePickerOpen) closeGenrePickerOverlay()
-        state = state.copy(selectedGenre = genreId, isLoadingMore = false)
-        genreJob?.cancel()
-        loadMoreJob?.cancel()
-        if (genreId == "Tất cả") {
-            state = state.copy(
-                activeGenreMovies = null,
-                isLoadingGenre = false,
-                genrePage = 1,
-                genreTotalPages = 1
-            )
-            notifyActiveFragment()
-            return
-        }
-        val genreObj = state.genres.firstOrNull { it.id == genreId }
-        val hasRemoteSpec = genreObj != null && (
-            genreObj.sourceSlug != null || genreObj.wpCategoryId != null ||
-                genreObj.wpStatusId != null || genreObj.yanCategoryId != null || genreObj.yanStatusId != null
-            )
-        if (!hasRemoteSpec) {
-            state = state.copy(
-                activeGenreMovies = null,
-                isLoadingGenre = false,
-                genrePage = 1,
-                genreTotalPages = 1
-            )
-            notifyActiveFragment()
-            return
-        }
-        state = state.copy(isLoadingGenre = true, activeGenreMovies = null, genrePage = 1, genreTotalPages = 1)
-        notifyActiveFragment()
-        genreJob = lifecycleScope.launch {
-            val pageRes = MovieRepository.fetchGenrePage(state.activeSourceId, genreObj, 1, 30, forceRefresh = true)
-            state = state.copy(
-                activeGenreMovies = pageRes.movies,
-                genrePage = pageRes.page,
-                genreTotalPages = pageRes.totalPages,
-                isLoadingGenre = false
-            )
-            notifyActiveFragment()
-        }
+        viewModel.selectGenre(genreId)
     }
 
     override fun openGenrePickerOverlay() {
@@ -1596,20 +1380,21 @@ class MainActivity : AppCompatActivity(), AppHost {
         isGenrePickerOpen = true
         setBackgroundChromeFocusBlocked(true)
 
+        val gp = ensureGenrePickerBinding()
         val p = getPalette()
         val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
-        binding.genrePickerScrim.setBackgroundColor(
+        gp.genrePickerScrim.setBackgroundColor(
             Color.argb(if (p.isDark) 88 else 42, 10, 15, 28)
         )
-        binding.floatingGenrePickerContainer.background =
+        gp.floatingGenrePickerContainer.background =
             ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite)
-        binding.txtGenrePickerTitle.setTextColor(p.textMain)
-        binding.txtGenrePickerSyncStatus.setTextColor(p.accentFrom)
-        binding.btnSyncGenresNow.background = ThemeManager.pillDrawable(this, p, active = false, radiusDp = 12f, liteRender = isLite)
-        binding.btnSyncGenresNow.setTextColor(p.accentFrom)
-        binding.btnCloseGenrePicker.background = ThemeManager.pillDrawable(this, p, active = false, radiusDp = 12f, liteRender = isLite)
-        binding.btnCloseGenrePicker.setTextColor(p.textMain)
+        gp.txtGenrePickerTitle.setTextColor(p.textMain)
+        gp.txtGenrePickerSyncStatus.setTextColor(p.accentFrom)
+        gp.btnSyncGenresNow.background = ThemeManager.pillDrawable(this, p, active = false, radiusDp = 12f, liteRender = isLite)
+        gp.btnSyncGenresNow.setTextColor(p.accentFrom)
+        gp.btnCloseGenrePicker.background = ThemeManager.pillDrawable(this, p, active = false, radiusDp = 12f, liteRender = isLite)
+        gp.btnCloseGenrePicker.setTextColor(p.textMain)
 
         val dm = resources.displayMetrics
         val maxAvailW = (dm.widthPixels - ThemeManager.dp(this, 24f)).coerceAtLeast(ThemeManager.dp(this, 260f))
@@ -1619,28 +1404,28 @@ class MainActivity : AppCompatActivity(), AppHost {
             ResolvedDeviceProfile.TV -> minOf(ThemeManager.dp(this, 600f), maxAvailW)
         }
         val maxH = (dm.heightPixels * 0.78f).toInt()
-        val lp = binding.floatingGenrePickerContainer.layoutParams as FrameLayout.LayoutParams
+        val lp = gp.floatingGenrePickerContainer.layoutParams as FrameLayout.LayoutParams
         lp.width = targetW
         lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
         lp.gravity = android.view.Gravity.CENTER
-        binding.floatingGenrePickerContainer.layoutParams = lp
-        (binding.genrePickerGridContainer.parent as? android.widget.ScrollView)?.let { sv ->
+        gp.floatingGenrePickerContainer.layoutParams = lp
+        (gp.genrePickerGridContainer.parent as? android.widget.ScrollView)?.let { sv ->
             sv.layoutParams = sv.layoutParams.apply {
                 height = minOf(maxH, ThemeManager.dp(this@MainActivity, 440f))
             }
         }
 
         val focusTarget = renderGenrePickerContent()
-        binding.floatingGenrePickerOverlay.visibility = View.VISIBLE
-        binding.floatingGenrePickerContainer.animate().cancel()
+        gp.floatingGenrePickerOverlay.visibility = View.VISIBLE
+        gp.floatingGenrePickerContainer.animate().cancel()
         val dur = animDuration(165L)
         if (dur == 0L) {
-            binding.floatingGenrePickerOverlay.alpha = 1f
-            binding.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
+            gp.floatingGenrePickerOverlay.alpha = 1f
+            gp.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
         } else {
-            binding.floatingGenrePickerOverlay.alpha = 0f
-            binding.floatingGenrePickerOverlay.animate().alpha(1f).setDuration(dur).start()
-            binding.floatingGenrePickerContainer.apply {
+            gp.floatingGenrePickerOverlay.alpha = 0f
+            gp.floatingGenrePickerOverlay.animate().alpha(1f).setDuration(dur).start()
+            gp.floatingGenrePickerContainer.apply {
                 alpha = 0f
                 scaleX = 0.92f
                 scaleY = 0.92f
@@ -1653,6 +1438,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun renderGenrePickerContent(): View? {
+        val gp = genrePickerBinding ?: return null
         val p = getPalette()
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         val srcName = state.sources.firstOrNull { it.id == state.activeSourceId }?.name ?: state.activeSourceId
@@ -1661,7 +1447,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         } else {
             "Đang kết nối"
         }
-        binding.txtGenrePickerSyncStatus.text = "🟢 Đồng bộ từ $srcName • $syncTimeStr"
+        gp.txtGenrePickerSyncStatus.text = "🟢 Đồng bộ từ $srcName • $syncTimeStr"
 
         val cols = when (state.resolvedDevice) {
             ResolvedDeviceProfile.MOBILE -> 2
@@ -1669,10 +1455,10 @@ class MainActivity : AppCompatActivity(), AppHost {
             ResolvedDeviceProfile.TV -> 4
         }
         val gap = ThemeManager.dp(this, 7f)
-        val container = binding.genrePickerGridContainer
+        val container = gp.genrePickerGridContainer
         container.removeAllViews()
 
-        val list = state.genres.ifEmpty { InitialData.GENRES_DATA }
+        val list = state.genres.ifEmpty { com.hoathinh3d.donghua.data.model.InitialData.GENRES_DATA }
         var focusTarget: View? = null
         val rowsList = list.chunked(cols)
         val cellGrid = ArrayList<List<TextView?>>(rowsList.size)
@@ -1735,16 +1521,16 @@ class MainActivity : AppCompatActivity(), AppHost {
         }
 
         // Gắn D-Pad 4 hướng bên trong bảng Thể loại phim (MiTV4)
-        val syncId = binding.btnSyncGenresNow.id
-        val closeId = binding.btnCloseGenrePicker.id
+        val syncId = gp.btnSyncGenresNow.id
+        val closeId = gp.btnCloseGenrePicker.id
         val firstCellId = cellGrid.firstOrNull()?.firstOrNull()?.id ?: syncId
-        binding.btnSyncGenresNow.apply {
+        gp.btnSyncGenresNow.apply {
             nextFocusUpId = syncId
             nextFocusLeftId = syncId
             nextFocusRightId = closeId
             nextFocusDownId = firstCellId
         }
-        binding.btnCloseGenrePicker.apply {
+        gp.btnCloseGenrePicker.apply {
             nextFocusUpId = closeId
             nextFocusLeftId = syncId
             nextFocusRightId = closeId
@@ -1756,9 +1542,9 @@ class MainActivity : AppCompatActivity(), AppHost {
                     val leftCell = (cIdx - 1 downTo 0).firstNotNullOfOrNull { rowCells.getOrNull(it) } ?: cell
                     val rightCell = (cIdx + 1 until cols).firstNotNullOfOrNull { rowCells.getOrNull(it) } ?: cell
                     val upCell = if (rIdx == 0) {
-                        if (cIdx >= cols / 2) binding.btnCloseGenrePicker else binding.btnSyncGenresNow
+                        if (cIdx >= cols / 2) gp.btnCloseGenrePicker else gp.btnSyncGenresNow
                     } else {
-                        cellGrid[rIdx - 1].getOrNull(cIdx) ?: cellGrid[rIdx - 1].filterNotNull().lastOrNull() ?: binding.btnSyncGenresNow
+                        cellGrid[rIdx - 1].getOrNull(cIdx) ?: cellGrid[rIdx - 1].filterNotNull().lastOrNull() ?: gp.btnSyncGenresNow
                     }
                     val downCell = if (rIdx == cellGrid.lastIndex) {
                         cell
@@ -1776,28 +1562,29 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     private fun closeGenrePickerOverlay() {
-        if (!isGenrePickerOpen && binding.floatingGenrePickerOverlay.visibility != View.VISIBLE) return
+        val gp = genrePickerBinding ?: return
+        if (!isGenrePickerOpen && gp.floatingGenrePickerOverlay.visibility != View.VISIBLE) return
         isGenrePickerOpen = false
         releaseBackgroundFocusIfClear()
         val dur = animDuration(130L)
-        binding.floatingGenrePickerOverlay.animate().cancel()
-        binding.floatingGenrePickerContainer.animate().cancel()
+        gp.floatingGenrePickerOverlay.animate().cancel()
+        gp.floatingGenrePickerContainer.animate().cancel()
         if (dur == 0L) {
-            binding.floatingGenrePickerOverlay.visibility = View.GONE
-            binding.floatingGenrePickerOverlay.alpha = 1f
-            binding.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
+            gp.floatingGenrePickerOverlay.visibility = View.GONE
+            gp.floatingGenrePickerOverlay.alpha = 1f
+            gp.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
             return
         }
-        binding.floatingGenrePickerContainer.animate()
+        gp.floatingGenrePickerContainer.animate()
             .alpha(0f).scaleX(0.92f).scaleY(0.92f).setDuration(dur).start()
-        binding.floatingGenrePickerOverlay.animate()
+        gp.floatingGenrePickerOverlay.animate()
             .alpha(0f)
             .setDuration(dur)
             .withEndAction {
                 if (!isGenrePickerOpen) {
-                    binding.floatingGenrePickerOverlay.visibility = View.GONE
-                    binding.floatingGenrePickerOverlay.alpha = 1f
-                    binding.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
+                    gp.floatingGenrePickerOverlay.visibility = View.GONE
+                    gp.floatingGenrePickerOverlay.alpha = 1f
+                    gp.floatingGenrePickerContainer.apply { alpha = 1f; scaleX = 1f; scaleY = 1f }
                 }
             }
             .start()
@@ -1805,251 +1592,44 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun syncWebGenresNow() {
         val srcName = state.sources.firstOrNull { it.id == state.activeSourceId }?.name ?: state.activeSourceId
-        binding.txtGenrePickerSyncStatus.text = "⏳ Đang đồng bộ từ $srcName..."
-        lifecycleScope.launch {
-            val freshCats = runCatching {
-                MovieRepository.fetchCategoriesForSource(state.activeSourceId, forceRefresh = true)
-            }.getOrDefault(emptyList())
-            if (freshCats.isNotEmpty()) {
-                state = state.copy(genres = freshCats, genresLastSyncAtMs = System.currentTimeMillis())
-                notifyActiveFragment()
-            }
-            val selectedObj = state.genres.firstOrNull { it.id == state.selectedGenre }
-            if (state.selectedGenre != "Tất cả" && selectedObj != null) {
-                val freshPage = runCatching {
-                    MovieRepository.fetchGenrePage(state.activeSourceId, selectedObj, 1, 30, forceRefresh = true)
-                }.getOrNull()
-                if (freshPage != null && freshPage.movies.isNotEmpty()) {
-                    state = state.copy(
-                        activeGenreMovies = freshPage.movies,
-                        genrePage = freshPage.page,
-                        genreTotalPages = freshPage.totalPages
-                    )
-                    notifyActiveFragment()
-                }
-            }
+        genrePickerBinding?.txtGenrePickerSyncStatus?.text = "⏳ Đang đồng bộ từ $srcName..."
+        viewModel.syncWebGenresNow { syncedName ->
             if (isGenrePickerOpen) renderGenrePickerContent()
-            showToast("Đã đồng bộ thể loại & phim mới từ $srcName")
+            showToast("Đã đồng bộ thể loại & phim mới từ $syncedName")
         }
     }
 
     override fun setCatalogStatusFilter(filter: CatalogStatusFilter) {
-        if (state.catalogStatusFilter == filter) return
-        statusFilterJob?.cancel()
-        if (filter == CatalogStatusFilter.ALL) {
-            state = state.copy(
-                catalogStatusFilter = CatalogStatusFilter.ALL,
-                statusCatalogMovies = null,
-                statusPage = 1,
-                statusTotalPages = 1,
-                isLoadingGenre = false
-            )
-            notifyActiveFragment()
-            return
-        }
-        state = state.copy(
-            catalogStatusFilter = filter,
-            statusCatalogMovies = null,
-            statusPage = 1,
-            statusTotalPages = 1,
-            isLoadingGenre = state.selectedGenre == "Tất cả"
-        )
-        notifyActiveFragment()
-        if (state.selectedGenre != "Tất cả") return
-
-        val snapshotSource = state.activeSourceId
-        statusFilterJob = lifecycleScope.launch {
-            try {
-                val res = MovieRepository.fetchStatusCatalogPage(snapshotSource, filter, page = 1)
-                if (state.activeSourceId != snapshotSource ||
-                    state.catalogStatusFilter != filter ||
-                    state.selectedGenre != "Tất cả"
-                ) {
-                    return@launch
-                }
-                state = state.copy(
-                    statusCatalogMovies = if (res.movies.isNotEmpty()) res.movies else null,
-                    statusPage = if (res.movies.isNotEmpty()) res.page else 1,
-                    statusTotalPages = if (res.movies.isNotEmpty()) res.totalPages else 1,
-                    isLoadingGenre = false
-                )
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                state = state.copy(isLoadingGenre = false)
-            }
-            notifyActiveFragment()
-        }
+        viewModel.setCatalogStatusFilter(filter)
     }
 
     override fun setCatalogAudioFilter(filter: CatalogAudioFilter) {
-        if (state.catalogAudioFilter == filter) return
-        state = state.copy(catalogAudioFilter = filter)
-        notifyActiveFragment()
+        viewModel.setCatalogAudioFilter(filter)
     }
 
     override fun setCatalogSortMode(mode: CatalogSortMode) {
-        if (state.catalogSortMode == mode) return
-        state = state.copy(catalogSortMode = mode)
-        notifyActiveFragment()
+        viewModel.setCatalogSortMode(mode)
     }
 
     override fun resetHomeLatestFilter() {
-        statusFilterJob?.cancel()
-        if (state.catalogStatusFilter == CatalogStatusFilter.ALL &&
-            state.catalogAudioFilter == CatalogAudioFilter.ALL &&
-            state.catalogSortMode == CatalogSortMode.DEFAULT &&
-            state.statusCatalogMovies == null &&
-            !state.isLoadingGenre
-        ) {
-            return
-        }
-        state = state.copy(
-            catalogStatusFilter = CatalogStatusFilter.ALL,
-            catalogAudioFilter = CatalogAudioFilter.ALL,
-            catalogSortMode = CatalogSortMode.DEFAULT,
-            statusCatalogMovies = null,
-            statusPage = 1,
-            statusTotalPages = 1,
-            isLoadingGenre = false
-        )
-        notifyActiveFragment()
+        viewModel.resetHomeLatestFilter()
     }
 
     override fun resetCatalogFilters() {
-        statusFilterJob?.cancel()
-        val genreChanged = state.selectedGenre != "Tất cả"
-        state = state.copy(
-            catalogStatusFilter = CatalogStatusFilter.ALL,
-            catalogAudioFilter = CatalogAudioFilter.ALL,
-            catalogSortMode = CatalogSortMode.DEFAULT,
-            statusCatalogMovies = null,
-            statusPage = 1,
-            statusTotalPages = 1,
-            searchSourceFilter = null,
-            isLoadingGenre = false
-        )
-        if (genreChanged) {
-            selectGenre("Tất cả")
-        } else {
-            notifyActiveFragment()
-        }
+        viewModel.resetCatalogFilters()
     }
 
     override fun setSearchSourceFilter(sourceName: String?) {
-        val next = sourceName?.takeIf { it.isNotBlank() }
-        if (state.searchSourceFilter == next) return
-        state = state.copy(searchSourceFilter = next)
-        notifyActiveFragment()
+        viewModel.setSearchSourceFilter(sourceName)
     }
 
     override fun loadMoreCatalog() {
-        if (state.isLoadingFeed || state.isLoadingGenre || state.isLoadingMore || state.isSearching) return
-        if (!state.hasMoreCatalogPages) return
-
-        val snapshotSourceId = state.activeSourceId
-        val snapshotGenre = state.selectedGenre
-        val snapshotStatus = state.catalogStatusFilter
-        val useStatusCatalog = snapshotGenre == "Tất cả" &&
-            snapshotStatus != CatalogStatusFilter.ALL &&
-            state.statusCatalogMovies != null
-        val nextPage = state.activeCatalogPage + 1
-
-        state = state.copy(isLoadingMore = true)
-        notifyActiveFragment()
-
-        loadMoreJob?.cancel()
-        loadMoreJob = lifecycleScope.launch {
-            try {
-                if (useStatusCatalog) {
-                    val pageRes = MovieRepository.fetchStatusCatalogPage(snapshotSourceId, snapshotStatus, nextPage)
-                    if (state.activeSourceId != snapshotSourceId ||
-                        state.selectedGenre != snapshotGenre ||
-                        state.catalogStatusFilter != snapshotStatus
-                    ) {
-                        return@launch
-                    }
-                    val merged = MovieRepository.mergeCatalogPages(state.statusCatalogMovies.orEmpty(), pageRes.movies)
-                    val newTotalPages = if (pageRes.movies.isNotEmpty()) {
-                        maxOf(state.statusTotalPages, pageRes.totalPages)
-                    } else {
-                        state.statusPage
-                    }
-                    state = state.copy(
-                        statusCatalogMovies = merged,
-                        statusPage = if (pageRes.movies.isNotEmpty()) nextPage else state.statusPage,
-                        statusTotalPages = newTotalPages,
-                        isLoadingMore = false
-                    )
-                } else if (snapshotGenre == "Tất cả") {
-                    val pageRes = MovieRepository.fetchDonghuaPage(nextPage, 30, snapshotSourceId)
-                    if (state.activeSourceId != snapshotSourceId || state.selectedGenre != snapshotGenre) return@launch
-                    val merged = MovieRepository.mergeCatalogPages(state.allMovies, pageRes.movies)
-                    val newTotalPages = if (pageRes.movies.isNotEmpty()) {
-                        maxOf(state.catalogTotalPages, pageRes.totalPages)
-                    } else {
-                        state.catalogPage
-                    }
-                    state = state.copy(
-                        allMovies = merged,
-                        catalogPage = if (pageRes.movies.isNotEmpty()) nextPage else state.catalogPage,
-                        catalogTotalPages = newTotalPages,
-                        isLoadingMore = false
-                    )
-                } else {
-                    val genreObj = state.genres.firstOrNull { it.id == snapshotGenre }
-                    if (genreObj == null) {
-                        state = state.copy(isLoadingMore = false)
-                        notifyActiveFragment()
-                        return@launch
-                    }
-                    val pageRes = MovieRepository.fetchGenrePage(snapshotSourceId, genreObj, nextPage, 30)
-                    if (state.activeSourceId != snapshotSourceId || state.selectedGenre != snapshotGenre) return@launch
-                    val merged = MovieRepository.mergeCatalogPages(state.activeGenreMovies.orEmpty(), pageRes.movies)
-                    val newTotalPages = if (pageRes.movies.isNotEmpty()) {
-                        maxOf(state.genreTotalPages, pageRes.totalPages)
-                    } else {
-                        state.genrePage
-                    }
-                    state = state.copy(
-                        activeGenreMovies = merged,
-                        genrePage = if (pageRes.movies.isNotEmpty()) nextPage else state.genrePage,
-                        genreTotalPages = newTotalPages,
-                        isLoadingMore = false
-                    )
-                }
-            } catch (_: Exception) {
-                state = state.copy(isLoadingMore = false)
-            }
-            notifyActiveFragment()
-        }
+        viewModel.loadMoreCatalog()
     }
 
     override fun selectSource(sourceId: String) {
-        genreJob?.cancel()
-        loadMoreJob?.cancel()
-        statusFilterJob?.cancel()
-        state = state.copy(
-            activeSourceId = sourceId,
-            selectedGenre = "Tất cả",
-            activeGenreMovies = null,
-            statusCatalogMovies = null,
-            catalogStatusFilter = CatalogStatusFilter.ALL,
-            catalogAudioFilter = CatalogAudioFilter.ALL,
-            catalogSortMode = CatalogSortMode.DEFAULT,
-            catalogPage = 1,
-            catalogTotalPages = 1,
-            statusPage = 1,
-            statusTotalPages = 1,
-            genrePage = 1,
-            genreTotalPages = 1,
-            isLoadingGenre = false,
-            isLoadingMore = false
-        )
         updateSettings { it.copy(preferredSource = sourceId) }
-        setupSourceSpinner()
-        val srcName = state.sources.firstOrNull { it.id == sourceId }?.name ?: sourceId
-        showToast("Đã kết nối nguồn ưu tiên: $srcName")
-        loadLiveDonghuaFeed(sourceId)
+        viewModel.selectSource(sourceId) { msg -> showToast(msg) }
     }
 
     override fun openMovieDetail(movie: DonghuaMovie) {
@@ -2060,103 +1640,17 @@ class MainActivity : AppCompatActivity(), AppHost {
         startActivity(PlayerActivity.createIntent(this, movie, episode, serverIdx, resumeTimeSec))
     }
 
-    override fun resolveMovieForProgress(progress: WatchProgress): DonghuaMovie {
-        state.allMovies.firstOrNull { it.id == progress.donghuaId }?.let { return it }
-        val normTitle = VietnameseSearch.removeVietnameseTones(progress.title)
-        state.allMovies.firstOrNull {
-            it.title.equals(progress.title, ignoreCase = true) ||
-                (normTitle.isNotBlank() && VietnameseSearch.removeVietnameseTones(it.title) == normTitle)
-        }?.let { return it }
-        val safePoster = if (MovieRepository.isDeadOrBlankPoster(progress.poster)) "" else progress.poster
-        val guessedSlug = when {
-            progress.donghuaId.startsWith("yannow_") -> progress.donghuaId.removePrefix("yannow_")
-            progress.donghuaId.startsWith("yan_") -> progress.donghuaId.removePrefix("yan_")
-            else -> VietnameseSearch.removeVietnameseTones(progress.title).replace(Regex("[^a-z0-9]+"), "-").trim('-')
-        }
-        return DonghuaMovie(
-            id = progress.donghuaId,
-            slug = guessedSlug.ifBlank { null },
-            title = progress.title.ifBlank { "HoatHinh3D" },
-            originalTitle = "${progress.server} • ${progress.audio}",
-            studio = progress.server.ifBlank { "HoatHinh3D" },
-            latestEp = progress.episode.coerceAtLeast(1),
-            totalEp = progress.episode.coerceAtLeast(1),
-            rating = 9.7,
-            views = "Đã xem",
-            viewsNum = 1.0,
-            quality = "1080p",
-            audioModes = listOf(progress.audio.ifBlank { "Thuyết Minh" }),
-            sources = listOf(state.activeSourceId),
-            genres = listOf("Tu Tiên"),
-            scheduleDay = "Hàng ngày",
-            scheduleTime = "10:00",
-            poster = safePoster,
-            thumb = safePoster,
-            streamIndex = 0
-        )
-    }
-
-    private fun resolveMovieSnapshotById(movieId: String): DonghuaMovie? {
-        val pool = state.allMovies +
-            state.trendingTop10 +
-            state.activeGenreMovies.orEmpty() +
-            state.remoteSearchResults
-        return pool.firstOrNull { it.id == movieId || it.slug == movieId }
-            ?: state.favoriteMoviesMap[movieId]
-            ?: state.watchHistory[movieId]?.let { resolveMovieForProgress(it) }
-    }
+    override fun resolveMovieForProgress(progress: WatchProgress): DonghuaMovie =
+        viewModel.resolveMovieForProgress(progress)
 
     override fun toggleFavorite(movieId: String) {
-        val snapshot = resolveMovieSnapshotById(movieId)
-        val isFav = PrefsStore.toggleFavorite(movieId, snapshot)
-        val favs = PrefsStore.getFavorites()
-        val favMap = PrefsStore.getFavoriteMoviesMap()
-        var metaMap = state.favoriteMetaMap
-        if (isFav) {
-            metaMap = PrefsStore.markFavoriteEpisodeSeen(movieId, snapshot?.latestEp ?: 1)
-        }
-        state = state.copy(favorites = favs, favoriteMoviesMap = favMap, favoriteMetaMap = metaMap)
-        maybeAutoCloudSync()
+        val isFav = viewModel.toggleFavorite(movieId)
         updateBottomNavUi()
-        notifyActiveFragment()
-        showToast(if (isFav) "Đã thêm vào Yêu thích ❤️" else "Đã xóa khỏi Yêu thích")
+        showToast(getString(if (isFav) R.string.detail_added_favorite_toast else R.string.detail_removed_favorite_toast))
     }
 
     override fun checkFavoritesNewEpisodes() {
-        if (state.favorites.isEmpty()) return
-        state = state.copy(isCheckingFavUpdates = true)
-        notifyActiveFragment()
-        lifecycleScope.launch {
-            try {
-                val knownPool = state.allMovies +
-                    state.trendingTop10 +
-                    state.activeGenreMovies.orEmpty() +
-                    state.remoteSearchResults +
-                    state.favoriteMoviesMap.values
-                val res = MovieRepository.checkFavoritesNewEpisodes(state.favorites, knownPool, 6)
-                val updatedMap = state.allMovies.map { m ->
-                    res.updatedMovies.firstOrNull { it.id == m.id } ?: m
-                }
-                state = state.copy(
-                    favoriteMetaMap = res.metaMap,
-                    favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
-                    allMovies = updatedMap,
-                    isCheckingFavUpdates = false
-                )
-                val totalNew = res.metaMap.values.sumOf { it.newEpCount }
-                when {
-                    res.newlyUpdatedTitles.isNotEmpty() ->
-                        showToast("Có tập mới: ${res.newlyUpdatedTitles.take(2).joinToString(", ")}")
-                    totalNew > 0 ->
-                        showToast("Mục Yêu thích đang có $totalNew tập mới chưa xem!")
-                    else ->
-                        showToast("Tất cả phim yêu thích đã cập nhật mới nhất!")
-                }
-            } catch (_: Exception) {
-                state = state.copy(isCheckingFavUpdates = false)
-            }
-            notifyActiveFragment()
-        }
+        viewModel.checkFavoritesNewEpisodes { msg -> showToast(msg) }
     }
 
     override fun playOfflineRecord(record: OfflineEpisodeRecord) {
@@ -2196,37 +1690,23 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun removeOfflineRecord(key: String) {
         HlsOfflineManager.removeOfflineEpisode(this, key)
-        state = state.copy(offlineEpisodes = PrefsStore.getOfflineEpisodes())
-        notifyActiveFragment()
+        viewModel.updateState { it.copy(offlineEpisodes = PrefsStore.getOfflineEpisodes()) }
         showToast("Đã xóa bản lưu offline")
     }
 
     override fun removeHistoryItem(donghuaId: String) {
-        PrefsStore.removeHistoryItem(donghuaId)
-        state = state.copy(watchHistory = PrefsStore.getHistory())
-        maybeAutoCloudSync()
-        notifyActiveFragment()
+        viewModel.removeHistoryItem(donghuaId)
         showToast("Đã xóa phim khỏi lịch sử xem")
     }
 
     override fun clearHistory() {
-        PrefsStore.clearHistory()
-        state = state.copy(watchHistory = emptyMap())
-        maybeAutoCloudSync()
-        notifyActiveFragment()
+        viewModel.clearHistory()
         showToast("Đã xóa toàn bộ lịch sử xem")
     }
 
     override fun clearSearch() {
-        searchJob?.cancel()
-        binding.editSearch.setText("")
-        state = state.copy(
-            searchQuery = "",
-            remoteSearchResults = emptyList(),
-            searchSourceFilter = null,
-            isSearching = false
-        )
-        notifyActiveFragment()
+        searchOverlayBinding?.editSearch?.setText("")
+        viewModel.clearSearch()
     }
 
     private fun toggleQuickDarkMode() {
@@ -2330,75 +1810,32 @@ class MainActivity : AppCompatActivity(), AppHost {
         exitBtn.post { exitBtn.requestFocus() }
     }
 
-    private fun maybeAutoCloudSync() {
-        val u = state.user ?: return
-        if (!state.settings.cloudAutoSync) return
-        val ts = PrefsStore.saveCloudSnapshot()
-        val synced = u.copy(lastSync = ts)
-        PrefsStore.saveUser(synced)
-        state = state.copy(user = synced)
-    }
-
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val next = PrefsStore.saveSettings(transform(state.settings))
-        val nextDevice = DeviceProfileResolver.resolve(this, next.deviceMode)
-        state = state.copy(settings = next, resolvedDevice = nextDevice)
-        maybeAutoCloudSync()
+        viewModel.updateSettings({ DeviceProfileResolver.resolve(this, it) }, transform)
         applyThemeAndDeviceLayout()
         notifyActiveFragment()
     }
 
     override fun refreshSources() {
-        val updatedSources = PrefsStore.getSources()
-        val activeStillEnabled = updatedSources.any { it.id == state.activeSourceId && it.enabled }
-        state = state.copy(sources = updatedSources)
-        maybeAutoCloudSync()
-        if (!activeStillEnabled) {
-            val fallbackSrc = updatedSources.firstOrNull { it.enabled }?.id
-            if (fallbackSrc != null && fallbackSrc != state.activeSourceId) {
-                selectSource(fallbackSrc)
-                return
-            }
+        val fallbackSrc = viewModel.refreshSources()
+        if (fallbackSrc != null) {
+            selectSource(fallbackSrc)
+            return
         }
         setupSourceSpinner()
-        notifyActiveFragment()
     }
 
     override fun refreshCustomMovies() {
-        val custom = PrefsStore.getCustomMovies()
-        val merged = MovieRepository.mergeCatalogPages(custom, state.allMovies)
-        state = state.copy(allMovies = merged)
-        maybeAutoCloudSync()
-        notifyActiveFragment()
+        viewModel.refreshCustomMovies()
     }
 
     override fun reloadAllPersistedState() {
-        val loadedSources = PrefsStore.getSources()
-        val savedSettings = PrefsStore.getSettings()
-        val preferredOk = loadedSources.firstOrNull { it.id == savedSettings.preferredSource && it.enabled }
-        val targetSource = preferredOk?.id
-            ?: loadedSources.firstOrNull { it.enabled }?.id
-            ?: state.activeSourceId
-        val sourceChanged = targetSource != state.activeSourceId
-
-        state = state.copy(
-            sources = loadedSources,
-            activeSourceId = targetSource,
-            settings = savedSettings,
-            favorites = PrefsStore.getFavorites(),
-            favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
-            favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-            offlineEpisodes = PrefsStore.getOfflineEpisodes(),
-            watchHistory = PrefsStore.getHistory(),
-            allMovies = MovieRepository.mergeCatalogPages(PrefsStore.getCustomMovies(), state.allMovies),
-            user = PrefsStore.getUser(),
-            resolvedDevice = DeviceProfileResolver.resolve(this, savedSettings.deviceMode)
-        )
+        val sourceChanged = viewModel.reloadAllPersistedState { DeviceProfileResolver.resolve(this, it) }
         applyThemeAndDeviceLayout()
         updateBottomNavUi()
         notifyActiveFragment()
         if (sourceChanged) {
-            loadLiveDonghuaFeed(targetSource)
+            loadLiveDonghuaFeed(state.activeSourceId)
         }
     }
 
@@ -2408,8 +1845,7 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun updateUser(user: UserProfile?) {
         PrefsStore.saveUser(user)
-        state = state.copy(user = user)
-        notifyActiveFragment()
+        viewModel.updateState { it.copy(user = user) }
     }
 
     override fun openGoogleLoginDialog() {
@@ -2456,8 +1892,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                 val ts = PrefsStore.saveCloudSnapshot()
                 val synced = newUser.copy(lastSync = ts)
                 PrefsStore.saveUser(synced)
-                state = state.copy(user = synced)
-                notifyActiveFragment()
+                viewModel.updateState { it.copy(user = synced) }
                 showToast("Đã liên kết Email ${synced.email} & sao lưu dữ liệu!")
             }
             .show()
@@ -2638,24 +2073,18 @@ class MainActivity : AppCompatActivity(), AppHost {
             }
             return
         }
-        state = state.copy(
-            activeTab = tab,
-            isSettingsDetailOpen = if (tab == MainTab.SETTINGS) false else state.isSettingsDetailOpen
-        )
+        viewModel.navigateTab(tab)
         setChromeCollapsed(false)
         updateBottomNavUi()
         showTabFragment(tab)
     }
 
     override fun setSettingsSubtab(subtab: SettingsSubtab) {
-        state = state.copy(settingsSubtab = subtab, isSettingsDetailOpen = true)
-        notifyActiveFragment()
+        viewModel.setSettingsSubtab(subtab)
     }
 
     override fun closeSettingsDetail() {
-        if (!state.isSettingsDetailOpen) return
-        state = state.copy(isSettingsDetailOpen = false)
-        notifyActiveFragment()
+        viewModel.closeSettingsDetail()
     }
 
     override fun openSamplePlayer() {
@@ -2682,11 +2111,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     override fun onDestroy() {
-        searchJob?.cancel()
-        genreJob?.cancel()
-        statusFilterJob?.cancel()
-        loadMoreJob?.cancel()
-        realtimeTrendingJob?.cancel()
+        PrefsStore.flushPendingWrites()
         mainHandler.removeCallbacksAndMessages(null)
         LanSyncManager.stopLanSyncServer()
         if (isFinishing && state.settings.autoClearCacheOnExit) {

@@ -16,18 +16,22 @@ import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.jsoup.Jsoup
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 
 object YanHh3dScraper {
     const val YAN_BASE = "https://yanhh3d.ee"
     private const val CACHE_TTL_MS = 2L * 60L * 60L * 1000L
 
     private val wpCache = BoundedLruCache<String, Any>(48)
-    private val categoryMaps = ConcurrentHashMap<String, Map<Int, String>>()
+    private val categoryMaps = BoundedLruCache<String, Map<Int, String>>(12)
 
     init {
         AppCacheRegistry.register { clearAll ->
-            if (clearAll) wpCache.clear() else wpCache.trimToFraction(0.5f)
+            if (clearAll) {
+                wpCache.clear()
+                categoryMaps.clear()
+            } else {
+                wpCache.trimToFraction(0.5f)
+            }
         }
     }
 
@@ -394,7 +398,7 @@ object YanHh3dScraper {
             getCache<YanTaxonomyResult>(cacheKey)?.let { return it }
         }
 
-        val catMap = LinkedHashMap<Int, String>(categoryMaps[baseUrl] ?: defaultCatMap())
+        val catMap = LinkedHashMap<Int, String>(categoryMaps.get(baseUrl) ?: defaultCatMap())
         return try {
             coroutineScope {
                 val catsDeferred = async {
@@ -473,7 +477,7 @@ object YanHh3dScraper {
                     }
                 }
 
-                categoryMaps[baseUrl] = catMap
+                categoryMaps.put(baseUrl, catMap, CACHE_TTL_MS)
 
                 val genres = buildList {
                     add(
@@ -652,7 +656,7 @@ object YanHh3dScraper {
             getCache<WpMoviesPage>(cacheKey)?.let { return it }
         }
 
-        val catMap = categoryMaps[baseUrl] ?: defaultCatMap()
+        val catMap = categoryMaps.get(baseUrl) ?: defaultCatMap()
         val qs = buildString {
             append("page=").append(page)
             append("&per_page=").append(perPage)

@@ -33,7 +33,6 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.net.URI
 import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -181,29 +180,40 @@ object HlsCacheProvider {
     @Volatile
     private var simpleCache: SimpleCache? = null
     private val prefetchedStreams: MutableSet<String> = Collections.synchronizedSet(HashSet())
-    private val hostHeadersMap = ConcurrentHashMap<String, Map<String, String>>()
+    private val hostHeadersMap = com.hoathinh3d.donghua.core.BoundedLruCache<String, Map<String, String>>(64)
+
+    init {
+        com.hoathinh3d.donghua.core.AppCacheRegistry.register { clearAll ->
+            if (clearAll) {
+                hostHeadersMap.clear()
+                prefetchedStreams.clear()
+            } else {
+                hostHeadersMap.trimToFraction(0.5f)
+            }
+        }
+    }
 
     fun registerStreamHeaders(streamUrl: String, headers: Map<String, String>) {
         if (streamUrl.isBlank() || headers.isEmpty()) return
         val host = runCatching { URI(streamUrl).host?.lowercase() }.getOrNull().orEmpty()
         if (host.isBlank()) return
         val copy = LinkedHashMap(headers)
-        hostHeadersMap[host] = copy
+        hostHeadersMap.put(host, copy, ttlMs = 30L * 60L * 1000L)
         val parts = host.split('.').filter { it.isNotBlank() }
         if (parts.size >= 2) {
             val rootSuffix = ".${parts[parts.size - 2]}.${parts[parts.size - 1]}"
-            hostHeadersMap[rootSuffix] = copy
+            hostHeadersMap.put(rootSuffix, copy, ttlMs = 30L * 60L * 1000L)
         }
     }
 
     fun resolveHeadersForUrl(url: String): Map<String, String> {
         val host = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
         if (host.isBlank()) return emptyMap()
-        hostHeadersMap[host]?.let { return it }
+        hostHeadersMap.get(host)?.let { return it }
         val parts = host.split('.').filter { it.isNotBlank() }
         if (parts.size >= 2) {
             val rootSuffix = ".${parts[parts.size - 2]}.${parts[parts.size - 1]}"
-            hostHeadersMap[rootSuffix]?.let { return it }
+            hostHeadersMap.get(rootSuffix)?.let { return it }
         }
         return emptyMap()
     }

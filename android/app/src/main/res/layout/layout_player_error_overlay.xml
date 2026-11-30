@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/errorOverlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#EE070A12"
+    android:clickable="true"
+    android:elevation="14dp"
+    android:focusable="false"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="24dp"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/txtErrorTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/player_error_title"
+        android:textAlignment="center"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/txtErrorSubtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:maxWidth="460dp"
+        android:text="@string/player_error_subtitle"
+        android:textAlignment="center"
+        android:textColor="#94A3B8"
+        android:textSize="12.5sp" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnRetryStream"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_cs_pill_dark"
+            android:focusable="true"
+            android:minHeight="0dp"
+            android:nextFocusRight="@+id/btnCloseError"
+            android:paddingHorizontal="16dp"
+            android:text="@string/action_retry"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12.5sp" />
+
+        <Button
+            android:id="@+id/btnCloseError"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_cs_pill_danger"
+            android:focusable="true"
+            android:minHeight="0dp"
+            android:nextFocusLeft="@+id/btnRetryStream"
+            android:paddingHorizontal="16dp"
+            android:text="@string/action_close"
+            android:textAllCaps="false"
+            android:textColor="#FECDD3"
+            android:textSize="12.5sp" />
+    </LinearLayout>
+</LinearLayout>

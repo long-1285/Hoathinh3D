@@ -103,7 +103,7 @@
                             android:ellipsize="end"
                             android:letterSpacing="-0.02"
                             android:maxLines="1"
-                            android:text="Hoạt Hình"
+                            android:text="@string/app_brand_title"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -114,7 +114,7 @@
                             android:layout_marginStart="5dp"
                             android:paddingHorizontal="5dp"
                             android:paddingVertical="1.5dp"
-                            android:text="3D"
+                            android:text="@string/app_brand_badge"
                             android:textColor="#FFFFFF"
                             android:textSize="7.5sp"
                             android:textStyle="bold" />
@@ -208,187 +208,16 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Floating Liquid Glass Search Overlay (chỉ mở khi chọn Tìm kiếm) -->
-    <LinearLayout
-        android:id="@+id/floatingSearchContainer"
+    <!-- Floating Liquid Glass Search Overlay (ViewStub - chỉ inflate khi mở Tìm kiếm) -->
+    <ViewStub
+        android:id="@+id/stubSearchOverlay"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:layout_marginHorizontal="12dp"
         android:layout_marginTop="8dp"
-        android:elevation="18dp"
-        android:orientation="vertical"
-        android:padding="8dp"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:id="@+id/searchTopBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/searchBarBox"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:addStatesFromChildren="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="12dp">
-
-                <ImageView
-                    android:id="@+id/imgSearchIcon"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:contentDescription="Tìm kiếm"
-                    android:src="@drawable/ic_lg_search" />
-
-                <EditText
-                    android:id="@+id/editSearch"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginHorizontal="8dp"
-                    android:layout_weight="1"
-                    android:background="@android:color/transparent"
-                    android:focusable="true"
-                    android:hint="Tìm tiếng Việt (Đấu Phá, dau pha, dptk...)..."
-                    android:imeOptions="actionSearch"
-                    android:inputType="text"
-                    android:maxLines="1"
-                    android:nextFocusRight="@+id/btnVoiceSearch"
-                    android:textSize="13sp" />
-
-                <ImageView
-                    android:id="@+id/btnVoiceSearch"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:layout_marginEnd="4dp"
-                    android:clickable="true"
-                    android:contentDescription="Tìm kiếm bằng giọng nói"
-                    android:focusable="true"
-                    android:nextFocusLeft="@+id/editSearch"
-                    android:nextFocusRight="@+id/btnCloseSearchOverlay"
-                    android:padding="5dp"
-                    android:src="@drawable/ic_lg_mic" />
-
-                <TextView
-                    android:id="@+id/txtSearchSourceCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="3dp"
-                    android:text="2 Nguồn"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnClearSearch"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:layout_marginStart="6dp"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:text="✕"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/btnCloseSearchOverlay"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Đóng"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Search Suggestions Panel (Từ Khóa Hot + Lịch Sử Tìm Kiếm Gần Đây) -->
-        <LinearLayout
-            android:id="@+id/searchSuggestionsPanel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="4dp"
-            android:paddingBottom="4dp"
-            android:visibility="visible">
-
-            <TextView
-                android:id="@+id/txtSearchHotHeader"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginBottom="6dp"
-                android:text="TỪ KHÓA THỊNH HÀNH"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <HorizontalScrollView
-                android:id="@+id/searchHotChipsScroll"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:overScrollMode="never"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/searchHotChipsContainer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
-
-            <LinearLayout
-                android:id="@+id/searchHistoryHeaderBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:layout_marginBottom="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/txtSearchHistoryHeader"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:text="TÌM KIẾM GẦN ĐÂY"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnClearSearchHistory"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:focusable="true"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="2dp"
-                    android:text="Xóa lịch sử"
-                    android:textSize="10.5sp" />
-            </LinearLayout>
-
-            <HorizontalScrollView
-                android:id="@+id/searchHistoryChipsScroll"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:overScrollMode="never"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/searchHistoryChipsContainer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
-        </LinearLayout>
-    </LinearLayout>
+        android:inflatedId="@+id/floatingSearchContainer"
+        android:layout="@layout/layout_main_search_overlay" />
 
     <!-- Floating Collapsed Top-Right Source Selector Pill (hiện khi lướt chọn trên màn hình chính) -->
     <FrameLayout
@@ -447,7 +276,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Khám phá"
+                android:text="@string/nav_home"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -476,7 +305,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Lịch chiếu"
+                android:text="@string/nav_schedule"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -504,7 +333,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Lịch sử"
+                android:text="@string/nav_history"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -532,7 +361,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Yêu thích"
+                android:text="@string/nav_favorites"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -560,7 +389,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Cài đặt"
+                android:text="@string/nav_settings"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -593,7 +422,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Tìm kiếm"
+                android:text="@string/search_label"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -621,7 +450,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
-                android:text="Đổi nguồn"
+                android:text="@string/tv_switch_source"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -694,7 +523,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Khám phá"
+                android:text="@string/nav_home"
                 android:textSize="10sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -725,7 +554,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Lịch chiếu"
+                android:text="@string/nav_schedule"
                 android:textSize="10sp" />
         </LinearLayout>
 
@@ -755,7 +584,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Lịch sử"
+                android:text="@string/nav_history"
                 android:textSize="10sp" />
         </LinearLayout>
 
@@ -785,7 +614,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Yêu thích"
+                android:text="@string/nav_favorites"
                 android:textSize="10sp" />
         </LinearLayout>
 
@@ -815,7 +644,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Cài đặt"
+                android:text="@string/nav_settings"
                 android:textSize="10sp" />
         </LinearLayout>
 
@@ -860,189 +689,21 @@
             android:src="@drawable/ic_lg_search" />
     </FrameLayout>
 
-    <!-- Floating Translucent Liquid Glass Source Selector Overlay -->
-    <FrameLayout
-        android:id="@+id/floatingSourcePickerOverlay"
+    <!-- Floating Translucent Liquid Glass Source Selector Overlay (ViewStub) -->
+    <ViewStub
+        android:id="@+id/stubSourcePicker"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:elevation="20dp"
-        android:visibility="gone">
+        android:inflatedId="@+id/floatingSourcePickerOverlay"
+        android:layout="@layout/layout_main_source_picker" />
 
-        <View
-            android:id="@+id/sourcePickerScrim"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clickable="true"
-            android:focusable="false" />
-
-        <LinearLayout
-            android:id="@+id/floatingSourcePickerContainer"
-            android:layout_width="310dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="74dp"
-            android:layout_marginEnd="12dp"
-            android:clickable="true"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/txtSourcePickerTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Chọn nguồn phim"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/txtSourcePickerCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="3dp"
-                    android:text="2 nguồn"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnCloseSourcePicker"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:clickable="true"
-                    android:contentDescription="Đóng chọn nguồn"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:text="✕"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <ScrollView
-                android:id="@+id/sourcePickerScrollView"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:fadingEdgeLength="16dp"
-                android:overScrollMode="ifContentScrolls"
-                android:requiresFadingEdge="vertical"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/sourcePickerListContainer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
-            </ScrollView>
-
-            <LinearLayout
-                android:id="@+id/sourcePickerFooterRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </LinearLayout>
-    </FrameLayout>
-
-    <!-- Floating Translucent Liquid Glass Category ("Thể loại phim") Picker Overlay -->
-    <FrameLayout
-        android:id="@+id/floatingGenrePickerOverlay"
+    <!-- Floating Translucent Liquid Glass Category ("Thể loại phim") Picker Overlay (ViewStub) -->
+    <ViewStub
+        android:id="@+id/stubGenrePicker"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:elevation="21dp"
-        android:visibility="gone">
-
-        <View
-            android:id="@+id/genrePickerScrim"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clickable="true"
-            android:focusable="false" />
-
-        <LinearLayout
-            android:id="@+id/floatingGenrePickerContainer"
-            android:layout_width="360dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginVertical="28dp"
-            android:clickable="true"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/txtGenrePickerTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Thể loại phim"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnSyncGenresNow"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginEnd="6dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:paddingHorizontal="10dp"
-                    android:text="↻ Đồng bộ"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnCloseGenrePicker"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:contentDescription="Đóng thể loại phim"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:text="✕"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/txtGenrePickerSyncStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="🟢 Đồng bộ theo thời gian thực từ nguồn Web"
-                android:textSize="11sp" />
-
-            <ScrollView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:fadingEdgeLength="14dp"
-                android:overScrollMode="ifContentScrolls"
-                android:requiresFadingEdge="vertical"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/genrePickerGridContainer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
-            </ScrollView>
-        </LinearLayout>
-    </FrameLayout>
+        android:inflatedId="@+id/floatingGenrePickerOverlay"
+        android:layout="@layout/layout_main_genre_picker" />
 
     <!-- Floating Liquid Glass Toast Banner -->
     <TextView

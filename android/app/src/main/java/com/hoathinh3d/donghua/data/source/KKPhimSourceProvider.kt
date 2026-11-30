@@ -133,11 +133,12 @@ object KKPhimSourceProvider : MovieSourceProvider {
                 ?: CDN_IMAGE_BASE
             val arr = root.optJSONArray("items") ?: dataObj?.optJSONArray("items") ?: JSONArray()
             val items = ArrayList<MovieItem>(arr.length())
+            val seenSlugs = HashSet<String>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val slug = o.optString("slug").trim()
                 val title = o.optString("name").trim()
-                if (slug.isEmpty() || title.isEmpty()) continue
+                if (slug.isEmpty() || title.isEmpty() || !seenSlugs.add(slug.lowercase())) continue
                 val originTitle = o.optString("origin_name").trim().ifEmpty { title }
                 val poster = normalizeImageUrl(o.optString("poster_url"), cdnBase)
                     .ifEmpty { normalizeImageUrl(o.optString("thumb_url"), cdnBase) }

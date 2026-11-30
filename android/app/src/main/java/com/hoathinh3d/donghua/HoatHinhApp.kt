@@ -63,6 +63,9 @@ class HoatHinhApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val clearAll = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (clearAll) {
+            PrefsStore.flushPendingWrites()
+        }
         AppCacheRegistry.onTrimMemory(clearAll)
         runCatching {
             Glide.get(this).trimMemory(level)
@@ -80,6 +83,7 @@ class HoatHinhApp : Application() {
 
     override fun onTerminate() {
         super.onTerminate()
+        PrefsStore.flushPendingWrites()
         HlsCacheProvider.release()
     }
 

@@ -1,5 +1,7 @@
 package com.hoathinh3d.donghua.ui.detail
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -14,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
+import com.hoathinh3d.donghua.R
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
@@ -57,6 +60,9 @@ class MovieDetailActivity : AppCompatActivity() {
     private var pendingFocusTag: String? = null
     private var insetTopPx = 0
     private var insetBottomPx = 0
+    private var isDetailLoading = false
+    private var lastDetailSkeletonKey: String? = null
+    private var detailSkeletonAnimator: ObjectAnimator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,7 +125,10 @@ class MovieDetailActivity : AppCompatActivity() {
             renderUi()
             Toast.makeText(
                 this,
-                if (isFav) "Đã thêm vào Yêu thích ❤️" else "Đã xóa khỏi Yêu thích",
+                getString(
+                    if (isFav) R.string.detail_added_favorite_toast
+                    else R.string.detail_removed_favorite_toast
+                ),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -190,12 +199,18 @@ class MovieDetailActivity : AppCompatActivity() {
         if (movie.slug.isNullOrBlank() && movie.yanUrl.isNullOrBlank() && movie.customWebUrl.isNullOrBlank()) {
             return
         }
+        isDetailLoading = true
+        binding.txtDetailLoading.text = getString(R.string.detail_loading_episodes)
         binding.txtDetailLoading.visibility = View.VISIBLE
+        if (serverGroups.isEmpty()) {
+            renderUi()
+        }
         lifecycleScope.launch {
             val detail = runCatching {
                 MovieRepository.fetchMovieDetailFast(movie.slug.orEmpty(), movie) { fast ->
                     runOnUiThread {
                         if (serverGroups.isEmpty() && fast.serverGroups.isNotEmpty()) {
+                            isDetailLoading = false
                             serverGroups = fast.serverGroups
                             syncAudioAndServerSelection()
                             val freshPoster = fast.poster?.takeUnless { MovieRepository.isDeadOrBlankPoster(it) }
@@ -212,6 +227,7 @@ class MovieDetailActivity : AppCompatActivity() {
                     }
                 }
             }.getOrNull()
+            isDetailLoading = false
             binding.txtDetailLoading.visibility = View.GONE
             if (detail != null) {
                 if (detail.serverGroups.isNotEmpty()) {
@@ -232,6 +248,8 @@ class MovieDetailActivity : AppCompatActivity() {
                 }
                 renderUi()
                 prewarmTargetEpisodeStream()
+            } else {
+                renderUi()
             }
         }
     }
@@ -350,13 +368,20 @@ class MovieDetailActivity : AppCompatActivity() {
         }
 
         val isFav = PrefsStore.getFavorites().contains(movie.id)
-        binding.btnDetailFavorite.text = if (isFav) "♥ Đã thích" else "♡ Yêu thích"
+        binding.btnDetailFavorite.text = getString(if (isFav) R.string.detail_fav_added else R.string.detail_fav_add)
         binding.btnDetailFavorite.background = ThemeManager.pillDrawable(this, p, active = false, 14f)
         binding.btnDetailFavorite.setTextColor(if (isFav) Color.parseColor("#F43F5E") else p.textMain)
 
         val offlineMap = PrefsStore.getOfflineEpisodes()
         binding.detailInfoGlassPanel.background = ThemeManager.glassPanelDrawable(this, p, 20f, isCard = true)
         binding.detailEpisodesGlassPanel.background = ThemeManager.glassPanelDrawable(this, p, 20f, isCard = true)
+        if (isDetailLoading && serverGroups.isEmpty()) {
+            binding.episodeGridContainer.visibility = View.GONE
+            renderDetailSkeleton(p, isLite)
+        } else {
+            hideDetailSkeleton()
+            binding.episodeGridContainer.visibility = View.VISIBLE
+        }
         binding.txtDetailMetaInfo.text = "📅 ${movie.scheduleDay} • ${movie.scheduleTime} • ${movie.studio}"
         binding.txtDetailMetaInfo.setTextColor(p.textMuted)
         binding.txtDetailGenres.text = movie.genres.joinToString("  •  ")
@@ -624,6 +649,64 @@ class MovieDetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderDetailSkeleton(p: com.hoathinh3d.donghua.core.ThemePalette, isLite: Boolean) {
+        val container = binding.detailSkeletonContainer
+        val cols = binding.episodeGridContainer.columnCount.coerceIn(4, 8)
+        val rows = 2
+        val key = "${p.preset.wireValue}|${p.isDark}|$cols|$isLite"
+        container.visibility = View.VISIBLE
+        if (lastDetailSkeletonKey != key || container.childCount == 0) {
+            lastDetailSkeletonKey = key
+            container.removeAllViews()
+            val gap = ThemeManager.dp(this, 8f)
+            val pillH = ThemeManager.dp(this, 38f)
+            val fillColor = if (p.isDark) Color.argb(46, 255, 255, 255) else Color.argb(36, 15, 23, 42)
+            for (r in 0 until rows) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { if (r < rows - 1) bottomMargin = gap }
+                }
+                for (c in 0 until cols) {
+                    row.addView(View(this).apply {
+                        background = GradientDrawable().apply {
+                            cornerRadius = ThemeManager.dp(this@MovieDetailActivity, 12f).toFloat()
+                            setColor(fillColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, pillH, 1f).apply {
+                            if (c < cols - 1) marginEnd = gap
+                        }
+                    })
+                }
+                container.addView(row)
+            }
+        }
+        if (isLite) {
+            detailSkeletonAnimator?.cancel()
+            detailSkeletonAnimator = null
+            container.alpha = 1f
+        } else if (detailSkeletonAnimator?.isRunning != true) {
+            detailSkeletonAnimator?.cancel()
+            detailSkeletonAnimator = ObjectAnimator.ofFloat(container, View.ALPHA, 0.9f, 0.42f).apply {
+                duration = 750L
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                start()
+            }
+        }
+    }
+
+    private fun hideDetailSkeleton() {
+        detailSkeletonAnimator?.cancel()
+        detailSkeletonAnimator = null
+        if (binding.detailSkeletonContainer.visibility != View.GONE) {
+            binding.detailSkeletonContainer.visibility = View.GONE
+            binding.detailSkeletonContainer.alpha = 1f
+        }
+    }
+
     private fun openPlayer(episode: Int, serverIdx: Int, resumeTimeSec: Double = -1.0) {
         val resolvedServerIdx = MovieRepository.resolveServerIdxForEpisode(
             serverGroups = serverGroups,
@@ -634,5 +717,11 @@ class MovieDetailActivity : AppCompatActivity() {
             serverGroups = if (serverGroups.isNotEmpty()) serverGroups else movie.serverGroups
         )
         startActivity(PlayerActivity.createIntent(this, enriched, episode, resolvedServerIdx, resumeTimeSec))
+    }
+
+    override fun onDestroy() {
+        detailSkeletonAnimator?.cancel()
+        detailSkeletonAnimator = null
+        super.onDestroy()
     }
 }

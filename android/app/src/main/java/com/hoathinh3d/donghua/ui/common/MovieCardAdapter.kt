@@ -198,6 +198,9 @@ class MovieCardAdapter(
 
         val optUrl = MovieRepository.getOptimizedPosterUrl(movie.poster, if (reducedMotion) 280 else 400)
         val rawUrl = movie.poster.takeUnless { MovieRepository.isDeadOrBlankPoster(it) }.orEmpty()
+        val thumbFallbackUrl = movie.thumb
+            ?.takeUnless { MovieRepository.isDeadOrBlankPoster(it) || it == rawUrl || it == optUrl }
+            .orEmpty()
         val targetW = if (reducedMotion) 260 else 380
         val targetH = if (reducedMotion) 368 else 540
         val decodeFmt = if (reducedMotion) {
@@ -205,14 +208,19 @@ class MovieCardAdapter(
         } else {
             com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888
         }
-        if (optUrl.isBlank() && rawUrl.isBlank()) {
+        if (optUrl.isBlank() && rawUrl.isBlank() && thumbFallbackUrl.isBlank()) {
             Glide.with(b.imgPoster).clear(b.imgPoster)
             b.imgPoster.setImageResource(R.drawable.bg_poster_placeholder)
         } else {
-            val primaryUrl = optUrl.ifBlank { rawUrl }
-            val fallbackReq = if (rawUrl.isNotBlank() && rawUrl != primaryUrl) {
+            val primaryUrl = optUrl.ifBlank { rawUrl.ifBlank { thumbFallbackUrl } }
+            val secondaryUrl = when {
+                rawUrl.isNotBlank() && rawUrl != primaryUrl -> rawUrl
+                thumbFallbackUrl.isNotBlank() && thumbFallbackUrl != primaryUrl -> thumbFallbackUrl
+                else -> ""
+            }
+            val fallbackReq = if (secondaryUrl.isNotBlank()) {
                 Glide.with(b.imgPoster)
-                    .load(rawUrl)
+                    .load(secondaryUrl)
                     .override(targetW, targetH)
                     .format(decodeFmt)
                     .error(R.drawable.bg_poster_placeholder)

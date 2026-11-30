@@ -9,6 +9,7 @@ import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.CatalogQueryEngine
+import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCApiClient
 import com.hoathinh3d.donghua.data.source.HtmlStreamExtractor
@@ -631,5 +632,39 @@ class NguonCApiAndRepoTest {
         com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordSuccess("YanHH3D Now • Thuyết Minh (4K)", 120L)
         assertEquals(0, MovieRepository.selectPreferredServerIdx(servers, "Thuyết Minh"))
         com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+    }
+
+    @Test
+    fun kkphimValidVodPostersAllowed_and_audioSuffixDuplicatesMerged() {
+        // KKPhim valid /upload/vod/2026... poster URLs must NOT be marked as dead
+        assertFalse(MovieRepository.isDeadOrBlankPoster("https://phimimg.com/upload/vod/20260607-1/abc123.jpg"))
+        assertTrue(MovieRepository.isDeadOrBlankPoster("https://phimimg.com/upload/vod/20231128-1/dead.jpg"))
+
+        // KKPhim parser deduplicates identical slugs inside one API list
+        val dupJson = """
+            {
+              "items": [
+                {"name": "Đấu Phá", "slug": "dau-pha", "poster_url": "upload/vod/20260607-1/p1.jpg", "episode_current": "Tập 10"},
+                {"name": "Đấu Phá", "slug": "dau-pha", "poster_url": "upload/vod/20260607-1/p1.jpg", "episode_current": "Tập 11"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = KKPhimSourceProvider.parseMoviesListJson(dupJson)
+        assertEquals(1, parsed.items.size)
+        assertEquals("https://phimimg.com/upload/vod/20260607-1/p1.jpg", parsed.items.first().posterUrl)
+
+        // mergeMovieLists collapses same-title movies whose slug only differs by audio suffix
+        val subMovie = sampleMovie("sub", "Tiên Nghịch", latestEp = 50).copy(
+            slug = "tien-nghich-vietsub",
+            poster = "https://phimimg.com/upload/vod/20260607-1/tn.jpg"
+        )
+        val dubMovie = sampleMovie("dub", "Tiên Nghịch!", latestEp = 52).copy(
+            slug = "tien-nghich-thuyet-minh",
+            poster = ""
+        )
+        val merged = MovieRepository.mergeMovieLists(listOf(listOf(subMovie, dubMovie)))
+        assertEquals(1, merged.size)
+        assertEquals(52, merged.first().latestEp)
+        assertEquals("https://phimimg.com/upload/vod/20260607-1/tn.jpg", merged.first().poster)
     }
 }

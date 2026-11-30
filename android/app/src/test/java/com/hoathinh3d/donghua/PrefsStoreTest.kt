@@ -440,4 +440,23 @@ class PrefsStoreTest {
         PrefsStore.initForTest(InMemorySharedPrefs())
         assertTrue(PrefsStore.getHistory().isEmpty())
     }
+
+    @Test
+    fun debouncedRamCache_persistsToSharedPreferencesOnFlush() {
+        val backing = InMemorySharedPrefs()
+        PrefsStore.initForTest(backing)
+
+        PrefsStore.saveProgress(
+            WatchProgress("ram1", "RAM Movie", "", 5, 120.0, 600.0, 20, "Srv", "Thuyết Minh", 123L)
+        )
+        PrefsStore.markEpisodeWatched("ram1", 5)
+        PrefsStore.toggleFavorite("ram1")
+
+        // Flush forces immediate write of debounced RAM maps to SharedPreferences
+        PrefsStore.flushPendingWrites()
+
+        assertTrue(backing.getString(PrefsStore.Keys.HISTORY, null)?.contains("ram1") == true)
+        assertTrue(backing.getString(PrefsStore.Keys.WATCHED_EPISODES, null)?.contains("ram1") == true)
+        assertTrue(backing.getString(PrefsStore.Keys.FAVORITES, null)?.contains("ram1") == true)
+    }
 }

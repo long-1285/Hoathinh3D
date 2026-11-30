@@ -189,7 +189,7 @@
                         android:focusable="true"
                         android:minHeight="0dp"
                         android:paddingHorizontal="14dp"
-                        android:text="♡ Yêu thích"
+                        android:text="@string/detail_fav_add"
                         android:textAllCaps="false"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -285,7 +285,7 @@
                         android:id="@+id/txtDetailLoading"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="⏳ Đang nạp đa nguồn..."
+                        android:text="@string/detail_loading_episodes"
                         android:textSize="11sp"
                         android:visibility="gone" />
 
@@ -349,6 +349,15 @@
                         android:layout_height="wrap_content"
                         android:orientation="horizontal" />
                 </HorizontalScrollView>
+
+                <!-- Skeleton Loading (trong lúc chờ nạp danh sách tập & server) -->
+                <LinearLayout
+                    android:id="@+id/detailSkeletonContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
 
                 <!-- Episode Grid -->
                 <GridLayout

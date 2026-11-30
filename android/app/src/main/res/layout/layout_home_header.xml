@@ -313,7 +313,7 @@
                 android:layout_height="wrap_content"
                 android:focusable="true"
                 android:padding="4dp"
-                android:text="Xóa lịch sử"
+                android:text="@string/action_clear_history"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -343,7 +343,7 @@
                 android:id="@+id/txtTrendingHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Top 10 BXH Thịnh Hành"
+                android:text="@string/home_trending_title"
                 android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -454,7 +454,7 @@
                 android:nextFocusRight="@+id/chipStatusOngoing"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
-                android:text="Mới cập nhật"
+                android:text="@string/home_filter_latest"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -471,7 +471,7 @@
                 android:nextFocusRight="@+id/chipStatusCompleted"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
-                android:text="Đang chiếu"
+                android:text="@string/home_filter_ongoing"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -488,7 +488,7 @@
                 android:nextFocusRight="@+id/chipStatusSingle"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
-                android:text="Hoàn thành"
+                android:text="@string/home_filter_completed"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -505,7 +505,7 @@
                 android:nextFocusRight="@+id/chipSortEpisodes"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
-                android:text="Phim lẻ"
+                android:text="@string/home_filter_single"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -520,7 +520,7 @@
                 android:nextFocusLeft="@+id/chipStatusSingle"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
-                android:text="Nhiều tập"
+                android:text="@string/home_sort_episodes"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -549,7 +549,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="🎬 Không tìm thấy phim phù hợp với bộ lọc"
+            android:text="@string/home_empty_catalog"
             android:textSize="13sp" />
 
         <Button
@@ -560,7 +560,7 @@
             android:focusable="true"
             android:minHeight="0dp"
             android:paddingHorizontal="16dp"
-            android:text="↺ Đặt lại bộ lọc"
+            android:text="@string/home_reset_filters"
             android:textAllCaps="false"
             android:textSize="12sp"
             android:textStyle="bold"

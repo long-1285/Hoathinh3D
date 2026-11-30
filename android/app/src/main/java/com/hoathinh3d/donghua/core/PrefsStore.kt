@@ -13,14 +13,27 @@ import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.model.UserProfile
 import com.hoathinh3d.donghua.data.model.WatchProgress
 import com.hoathinh3d.donghua.data.model.WpSourceRef
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 object PrefsStore {
     private const val PREF_NAME = "hh3d_prefs_store"
     private const val MAX_HISTORY_ITEMS = 120
     private const val MAX_WATCHED_SERIES = 120
+    private const val PERSIST_DEBOUNCE_MS = 1500L
     private val writeLock = Any()
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var persistDebounceJob: Job? = null
+    @Volatile private var dirtyHistory = false
+    @Volatile private var dirtyWatched = false
+    @Volatile private var dirtyFavoriteMovies = false
 
     object Keys {
         const val HISTORY = "hh3d_watch_history_v2"
@@ -51,12 +64,15 @@ object PrefsStore {
 
     private lateinit var prefs: SharedPreferences
 
-    @Volatile private var cachedHistory: Map<String, WatchProgress>? = null
+    private val historyRam = ConcurrentHashMap<String, WatchProgress>()
+    private val watchedEpisodesRam = ConcurrentHashMap<String, Set<Int>>()
+    private val favoriteMoviesRam = ConcurrentHashMap<String, DonghuaMovie>()
+    @Volatile private var historyLoaded = false
+    @Volatile private var watchedLoaded = false
+    @Volatile private var favoriteMoviesLoaded = false
     @Volatile private var cachedSearchHistory: List<String>? = null
-    @Volatile private var cachedWatchedEpisodes: Map<String, Set<Int>>? = null
     @Volatile private var cachedSkipIntroMap: Map<String, Int>? = null
     @Volatile private var cachedFavorites: List<String>? = null
-    @Volatile private var cachedFavoriteMovies: Map<String, DonghuaMovie>? = null
     @Volatile private var cachedFavoriteMeta: Map<String, FavoriteEpisodeMeta>? = null
     @Volatile private var cachedOfflineEpisodes: Map<String, OfflineEpisodeRecord>? = null
     @Volatile private var cachedSources: List<DonghuaSource>? = null
@@ -67,12 +83,20 @@ object PrefsStore {
 
     private fun invalidateInMemoryCaches() {
         synchronized(writeLock) {
-            cachedHistory = null
+            persistDebounceJob?.cancel()
+            persistDebounceJob = null
+            dirtyHistory = false
+            dirtyWatched = false
+            dirtyFavoriteMovies = false
+            historyRam.clear()
+            watchedEpisodesRam.clear()
+            favoriteMoviesRam.clear()
+            historyLoaded = false
+            watchedLoaded = false
+            favoriteMoviesLoaded = false
             cachedSearchHistory = null
-            cachedWatchedEpisodes = null
             cachedSkipIntroMap = null
             cachedFavorites = null
-            cachedFavoriteMovies = null
             cachedFavoriteMeta = null
             cachedOfflineEpisodes = null
             cachedSources = null
@@ -83,10 +107,60 @@ object PrefsStore {
         }
     }
 
+    private fun scheduleDebouncedPersist() {
+        persistDebounceJob?.cancel()
+        persistDebounceJob = persistScope.launch {
+            delay(PERSIST_DEBOUNCE_MS)
+            flushPendingWrites()
+        }
+    }
+
+    fun flushPendingWrites() {
+        if (!::prefs.isInitialized) return
+        synchronized(writeLock) {
+            persistDebounceJob?.cancel()
+            persistDebounceJob = null
+            if (!dirtyHistory && !dirtyWatched && !dirtyFavoriteMovies) return
+            val ed = prefs.edit()
+            if (dirtyHistory) {
+                val root = JSONObject()
+                for ((k, v) in historyRam) {
+                    root.put(k, watchProgressToJson(v))
+                }
+                ed.putString(Keys.HISTORY, root.toString())
+                dirtyHistory = false
+            }
+            if (dirtyWatched) {
+                val obj = JSONObject()
+                for ((k, v) in watchedEpisodesRam) {
+                    val arr = JSONArray()
+                    v.forEach { arr.put(it) }
+                    obj.put(k, arr)
+                }
+                ed.putString(Keys.WATCHED_EPISODES, obj.toString())
+                dirtyWatched = false
+            }
+            if (dirtyFavoriteMovies) {
+                val root = JSONObject()
+                for ((k, v) in favoriteMoviesRam) {
+                    root.put(k, movieToJson(v))
+                }
+                ed.putString(Keys.FAVORITE_MOVIES, root.toString())
+                dirtyFavoriteMovies = false
+            }
+            ed.apply()
+        }
+    }
+
     fun init(context: Context) {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             invalidateInMemoryCaches()
+            persistScope.launch {
+                ensureHistoryLoaded()
+                ensureWatchedLoaded()
+                ensureFavoriteMoviesLoaded()
+            }
         }
     }
 
@@ -95,23 +169,18 @@ object PrefsStore {
         invalidateInMemoryCaches()
     }
 
-    // =====================================================
-    // Watch History
-    // =====================================================
-    fun getHistory(): Map<String, WatchProgress> {
-        cachedHistory?.let { return it }
+    private fun ensureHistoryLoaded() {
+        if (historyLoaded) return
         synchronized(writeLock) {
-            cachedHistory?.let { return it }
+            if (historyLoaded) return
+            historyRam.clear()
             val raw = prefs.getString(Keys.HISTORY, null)
-            val parsed = if (raw == null) {
-                emptyMap()
-            } else {
-                try {
+            if (raw != null) {
+                runCatching {
                     val obj = JSONObject(raw)
-                    val map = LinkedHashMap<String, WatchProgress>()
                     for (k in obj.keys()) {
                         val p = obj.optJSONObject(k) ?: continue
-                        map[k] = WatchProgress(
+                        historyRam[k] = WatchProgress(
                             donghuaId = p.optString("donghuaId", k),
                             title = p.optString("title", ""),
                             poster = p.optString("poster", ""),
@@ -124,53 +193,52 @@ object PrefsStore {
                             updatedAt = p.optLong("updatedAt", 0L)
                         )
                     }
-                    java.util.Collections.unmodifiableMap(map)
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             }
-            cachedHistory = parsed
-            return parsed
+            historyLoaded = true
         }
+    }
+
+    // =====================================================
+    // Watch History
+    // =====================================================
+    fun getHistory(): Map<String, WatchProgress> {
+        ensureHistoryLoaded()
+        return LinkedHashMap(historyRam)
     }
 
     fun saveProgress(progress: WatchProgress) {
         synchronized(writeLock) {
-            val current = getHistory().toMutableMap()
-            current[progress.donghuaId] = progress
-            val entries = if (current.size > MAX_HISTORY_ITEMS) {
-                current.entries.sortedByDescending { it.value.updatedAt }.take(MAX_HISTORY_ITEMS)
-            } else {
-                current.entries
+            ensureHistoryLoaded()
+            historyRam[progress.donghuaId] = progress
+            if (historyRam.size > MAX_HISTORY_ITEMS) {
+                val keepKeys = historyRam.entries
+                    .sortedByDescending { it.value.updatedAt }
+                    .take(MAX_HISTORY_ITEMS)
+                    .map { it.key }
+                    .toHashSet()
+                historyRam.keys.retainAll(keepKeys)
             }
-            val trimmed = LinkedHashMap<String, WatchProgress>(entries.size)
-            val root = JSONObject()
-            for ((k, v) in entries) {
-                trimmed[k] = v
-                root.put(k, watchProgressToJson(v))
-            }
-            cachedHistory = java.util.Collections.unmodifiableMap(trimmed)
-            prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
+            dirtyHistory = true
+            scheduleDebouncedPersist()
         }
     }
 
     fun removeHistoryItem(donghuaId: String) {
         if (donghuaId.isBlank()) return
         synchronized(writeLock) {
-            val current = getHistory().toMutableMap()
-            if (current.remove(donghuaId) == null) return
-            val root = JSONObject()
-            for ((k, v) in current) {
-                root.put(k, watchProgressToJson(v))
-            }
-            cachedHistory = java.util.Collections.unmodifiableMap(current)
-            prefs.edit().putString(Keys.HISTORY, root.toString()).apply()
+            ensureHistoryLoaded()
+            if (historyRam.remove(donghuaId) == null) return
+            dirtyHistory = true
+            scheduleDebouncedPersist()
         }
     }
 
     fun clearHistory() {
         synchronized(writeLock) {
-            cachedHistory = emptyMap()
+            historyRam.clear()
+            historyLoaded = true
+            dirtyHistory = false
             prefs.edit().remove(Keys.HISTORY).apply()
         }
     }
@@ -248,20 +316,15 @@ object PrefsStore {
         }
     }
 
-    // =====================================================
-    // Watched Episodes & Per-Series Skip Intro
-    // =====================================================
-    fun getAllWatchedEpisodesMap(): Map<String, Set<Int>> {
-        cachedWatchedEpisodes?.let { return it }
+    private fun ensureWatchedLoaded() {
+        if (watchedLoaded) return
         synchronized(writeLock) {
-            cachedWatchedEpisodes?.let { return it }
+            if (watchedLoaded) return
+            watchedEpisodesRam.clear()
             val raw = prefs.getString(Keys.WATCHED_EPISODES, null)
-            val parsed = if (raw == null) {
-                emptyMap()
-            } else {
-                try {
+            if (raw != null) {
+                runCatching {
                     val obj = JSONObject(raw)
-                    val map = LinkedHashMap<String, Set<Int>>()
                     for (k in obj.keys()) {
                         val arr = obj.optJSONArray(k) ?: continue
                         val set = LinkedHashSet<Int>(arr.length())
@@ -269,76 +332,79 @@ object PrefsStore {
                             val ep = arr.optInt(i, -1)
                             if (ep > 0) set.add(ep)
                         }
-                        if (set.isNotEmpty()) map[k] = java.util.Collections.unmodifiableSet(set)
+                        if (set.isNotEmpty()) {
+                            watchedEpisodesRam[k] = java.util.Collections.unmodifiableSet(set)
+                        }
                     }
-                    java.util.Collections.unmodifiableMap(map)
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             }
-            cachedWatchedEpisodes = parsed
-            return parsed
+            watchedLoaded = true
         }
+    }
+
+    // =====================================================
+    // Watched Episodes & Per-Series Skip Intro
+    // =====================================================
+    fun getAllWatchedEpisodesMap(): Map<String, Set<Int>> {
+        ensureWatchedLoaded()
+        return LinkedHashMap(watchedEpisodesRam)
     }
 
     fun getWatchedEpisodes(donghuaId: String): Set<Int> {
         if (donghuaId.isBlank()) return emptySet()
-        return getAllWatchedEpisodesMap()[donghuaId].orEmpty()
-    }
-
-    private fun saveWatchedEpisodesMap(map: Map<String, Set<Int>>) {
-        val trimmed = LinkedHashMap<String, Set<Int>>()
-        val entries = if (map.size > MAX_WATCHED_SERIES) {
-            map.entries.drop(map.size - MAX_WATCHED_SERIES)
-        } else {
-            map.entries
-        }
-        val obj = JSONObject()
-        for ((k, v) in entries) {
-            val immSet = java.util.Collections.unmodifiableSet(LinkedHashSet(v))
-            trimmed[k] = immSet
-            val arr = JSONArray()
-            immSet.forEach { arr.put(it) }
-            obj.put(k, arr)
-        }
-        cachedWatchedEpisodes = java.util.Collections.unmodifiableMap(trimmed)
-        prefs.edit().putString(Keys.WATCHED_EPISODES, obj.toString()).apply()
+        ensureWatchedLoaded()
+        return watchedEpisodesRam[donghuaId].orEmpty()
     }
 
     fun markEpisodeWatched(donghuaId: String, episodeNum: Int) {
         if (donghuaId.isBlank() || episodeNum <= 0) return
         synchronized(writeLock) {
-            val current = getAllWatchedEpisodesMap().toMutableMap()
-            val set = current[donghuaId]?.toMutableSet() ?: LinkedHashSet()
+            ensureWatchedLoaded()
+            val set = watchedEpisodesRam[donghuaId]?.toMutableSet() ?: LinkedHashSet()
             if (!set.add(episodeNum)) return
-            current.remove(donghuaId)
-            current[donghuaId] = set
-            saveWatchedEpisodesMap(current)
+            watchedEpisodesRam[donghuaId] = java.util.Collections.unmodifiableSet(set)
+            if (watchedEpisodesRam.size > MAX_WATCHED_SERIES) {
+                val iter = watchedEpisodesRam.keys.iterator()
+                while (watchedEpisodesRam.size > MAX_WATCHED_SERIES && iter.hasNext()) {
+                    val k = iter.next()
+                    if (k != donghuaId) iter.remove()
+                }
+            }
+            dirtyWatched = true
+            scheduleDebouncedPersist()
         }
     }
 
     fun markEpisodesWatched(donghuaId: String, episodeNumbers: Collection<Int>) {
         if (donghuaId.isBlank() || episodeNumbers.isEmpty()) return
         synchronized(writeLock) {
-            val current = getAllWatchedEpisodesMap().toMutableMap()
-            val set = current[donghuaId]?.toMutableSet() ?: LinkedHashSet()
+            ensureWatchedLoaded()
+            val set = watchedEpisodesRam[donghuaId]?.toMutableSet() ?: LinkedHashSet()
             var changed = false
             for (ep in episodeNumbers) {
                 if (ep > 0 && set.add(ep)) changed = true
             }
             if (!changed) return
-            current.remove(donghuaId)
-            current[donghuaId] = set.sorted().toCollection(LinkedHashSet())
-            saveWatchedEpisodesMap(current)
+            watchedEpisodesRam[donghuaId] = java.util.Collections.unmodifiableSet(set.sorted().toCollection(LinkedHashSet()))
+            if (watchedEpisodesRam.size > MAX_WATCHED_SERIES) {
+                val iter = watchedEpisodesRam.keys.iterator()
+                while (watchedEpisodesRam.size > MAX_WATCHED_SERIES && iter.hasNext()) {
+                    val k = iter.next()
+                    if (k != donghuaId) iter.remove()
+                }
+            }
+            dirtyWatched = true
+            scheduleDebouncedPersist()
         }
     }
 
     fun clearWatchedEpisodes(donghuaId: String) {
         if (donghuaId.isBlank()) return
         synchronized(writeLock) {
-            val current = getAllWatchedEpisodesMap().toMutableMap()
-            if (current.remove(donghuaId) == null) return
-            saveWatchedEpisodesMap(current)
+            ensureWatchedLoaded()
+            if (watchedEpisodesRam.remove(donghuaId) == null) return
+            dirtyWatched = true
+            scheduleDebouncedPersist()
         }
     }
 
@@ -411,46 +477,45 @@ object PrefsStore {
         }
     }
 
-    fun getFavoriteMoviesMap(): Map<String, DonghuaMovie> {
-        cachedFavoriteMovies?.let { return it }
+    private fun ensureFavoriteMoviesLoaded() {
+        if (favoriteMoviesLoaded) return
         synchronized(writeLock) {
-            cachedFavoriteMovies?.let { return it }
+            if (favoriteMoviesLoaded) return
+            favoriteMoviesRam.clear()
             val raw = prefs.getString(Keys.FAVORITE_MOVIES, null)
-            val parsed = if (raw == null) {
-                emptyMap()
-            } else {
-                try {
+            if (raw != null) {
+                runCatching {
                     val obj = JSONObject(raw)
-                    val map = LinkedHashMap<String, DonghuaMovie>()
                     for (k in obj.keys()) {
                         val mJson = obj.optJSONObject(k) ?: continue
-                        map[k] = movieFromJson(mJson)
+                        favoriteMoviesRam[k] = movieFromJson(mJson)
                     }
-                    java.util.Collections.unmodifiableMap(map)
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             }
-            cachedFavoriteMovies = parsed
-            return parsed
+            favoriteMoviesLoaded = true
         }
     }
 
+    fun getFavoriteMoviesMap(): Map<String, DonghuaMovie> {
+        ensureFavoriteMoviesLoaded()
+        return LinkedHashMap(favoriteMoviesRam)
+    }
+
     private fun saveFavoriteMoviesMap(map: Map<String, DonghuaMovie>) {
-        val root = JSONObject()
-        for ((k, v) in map) {
-            root.put(k, movieToJson(v))
-        }
-        cachedFavoriteMovies = java.util.Collections.unmodifiableMap(LinkedHashMap(map))
-        prefs.edit().putString(Keys.FAVORITE_MOVIES, root.toString()).apply()
+        favoriteMoviesRam.clear()
+        favoriteMoviesRam.putAll(map)
+        favoriteMoviesLoaded = true
+        dirtyFavoriteMovies = true
+        scheduleDebouncedPersist()
     }
 
     fun saveFavoriteMovieSnapshot(movie: DonghuaMovie) {
         if (movie.id.isBlank()) return
         synchronized(writeLock) {
-            val map = getFavoriteMoviesMap().toMutableMap()
-            map[movie.id] = movie
-            saveFavoriteMoviesMap(map)
+            ensureFavoriteMoviesLoaded()
+            favoriteMoviesRam[movie.id] = movie
+            dirtyFavoriteMovies = true
+            scheduleDebouncedPersist()
         }
     }
 
@@ -458,18 +523,21 @@ object PrefsStore {
         val favIds = getFavorites()
         if (favIds.isEmpty() || candidates.isEmpty()) return getFavoriteMoviesMap()
         synchronized(writeLock) {
-            val map = getFavoriteMoviesMap().toMutableMap()
+            ensureFavoriteMoviesLoaded()
             var changed = false
             for (favId in favIds) {
                 val found = candidates.firstOrNull { it.id == favId || it.slug == favId } ?: continue
-                val prev = map[favId]
+                val prev = favoriteMoviesRam[favId]
                 if (prev == null || found.latestEp > prev.latestEp || (prev.poster.isBlank() && found.poster.isNotBlank())) {
-                    map[favId] = if (found.id == favId) found else found.copy(id = favId)
+                    favoriteMoviesRam[favId] = if (found.id == favId) found else found.copy(id = favId)
                     changed = true
                 }
             }
-            if (changed) saveFavoriteMoviesMap(map)
-            return java.util.Collections.unmodifiableMap(map)
+            if (changed) {
+                dirtyFavoriteMovies = true
+                scheduleDebouncedPersist()
+            }
+            return LinkedHashMap(favoriteMoviesRam)
         }
     }
 
@@ -1002,6 +1070,7 @@ object PrefsStore {
     // Backup / Restore & Cloud Snapshot
     // =====================================================
     fun exportFullBackup(): String {
+        flushPendingWrites()
         val historyObj = JSONObject()
         getHistory().forEach { (k, v) -> historyObj.put(k, watchProgressToJson(v)) }
 

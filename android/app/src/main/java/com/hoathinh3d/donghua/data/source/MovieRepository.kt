@@ -57,7 +57,8 @@ object MovieRepository {
         return low.startsWith("data:image") ||
             low.contains("blank.gif") ||
             low.contains("placeholder") ||
-            low.contains("phimimg.com/upload/vod/202")
+            low.endsWith("/dead.jpg") ||
+            low.contains("phimimg.com/upload/vod/20231128-1/dead.jpg")
     }
 
     fun normalizePosterUrl(rawUrl: String?, baseUrl: String = ""): String {
@@ -241,8 +242,15 @@ object MovieRepository {
         return raw.trim().trimEnd('/').lowercase()
     }
 
+    private fun baseSlugWithoutAudioSuffix(slugKey: String): String {
+        return slugKey
+            .replace(Regex("-(thuyet-minh|long-tieng|vietsub|tieng-viet|full|4k|fhd|hd)+$"), "")
+            .trim('-')
+    }
+
     private fun canonicalTitleKey(title: String?): String {
         val norm = VietnameseSearch.removeVietnameseTones(title.orEmpty())
+            .replace(Regex("-(thuyet minh|long tieng|vietsub)\\b"), " ")
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
         return norm
@@ -292,22 +300,39 @@ object MovieRepository {
 
     fun mergeMovieLists(lists: List<List<DonghuaMovie>>): List<DonghuaMovie> {
         val resultsMap = LinkedHashMap<String, DonghuaMovie>()
+        val baseSlugToKey = HashMap<String, String>()
         val titleToKey = HashMap<String, String>()
         for (list in lists) {
             for (movie in list) {
                 val slugKey = canonicalSlugKey(movie)
+                val baseSlug = baseSlugWithoutAudioSuffix(slugKey)
                 val titleKey = canonicalTitleKey(movie.title)
+                val origKey = canonicalTitleKey(movie.originalTitle)
                 val matchedKey = when {
                     resultsMap.containsKey(slugKey) -> slugKey
+                    baseSlug.isNotEmpty() && baseSlugToKey[baseSlug]?.let { existingK ->
+                        val prev = resultsMap[existingK]
+                        prev != null && (titleKey.isEmpty() || canonicalTitleKey(prev.title) == titleKey)
+                    } == true -> baseSlugToKey.getValue(baseSlug)
                     titleKey.isNotEmpty() && titleToKey[titleKey]?.let { existingK ->
                         val prev = resultsMap[existingK]
-                        prev != null && (isDeadOrBlankPoster(prev.poster) || isDeadOrBlankPoster(movie.poster) || prev.slug == movie.slug)
+                        prev != null && (
+                            isDeadOrBlankPoster(prev.poster) ||
+                                isDeadOrBlankPoster(movie.poster) ||
+                                prev.slug == movie.slug ||
+                                baseSlugWithoutAudioSuffix(canonicalSlugKey(prev)) == baseSlug ||
+                                (origKey.isNotEmpty() && origKey == canonicalTitleKey(prev.originalTitle)) ||
+                                (prev.poster.isNotBlank() && prev.poster == movie.poster)
+                            )
                     } == true -> titleToKey.getValue(titleKey)
                     else -> slugKey
                 }
                 val existing = resultsMap[matchedKey]
                 if (existing == null) {
                     resultsMap[matchedKey] = movie
+                    if (baseSlug.isNotEmpty() && !baseSlugToKey.containsKey(baseSlug)) {
+                        baseSlugToKey[baseSlug] = matchedKey
+                    }
                     if (titleKey.isNotEmpty() && !titleToKey.containsKey(titleKey)) {
                         titleToKey[titleKey] = matchedKey
                     }
