@@ -134,11 +134,18 @@ object KKPhimSourceProvider : MovieSourceProvider {
             val arr = root.optJSONArray("items") ?: dataObj?.optJSONArray("items") ?: JSONArray()
             val items = ArrayList<MovieItem>(arr.length())
             val seenSlugs = HashSet<String>(arr.length())
+            val seenIds = HashSet<String>(arr.length())
+            val seenTitleKeys = HashSet<String>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val slug = o.optString("slug").trim()
                 val title = o.optString("name").trim()
-                if (slug.isEmpty() || title.isEmpty() || !seenSlugs.add(slug.lowercase())) continue
+                val itemId = o.optString("_id").trim().ifEmpty { slug }
+                val titleKey = MovieRepository.canonicalTitleKey(title)
+                if (slug.isEmpty() || title.isEmpty()) continue
+                if (!seenSlugs.add(slug.lowercase())) continue
+                if (!seenIds.add(itemId.lowercase())) continue
+                if (titleKey.length >= 6 && !seenTitleKeys.add(titleKey)) continue
                 val originTitle = o.optString("origin_name").trim().ifEmpty { title }
                 val poster = normalizeImageUrl(o.optString("poster_url"), cdnBase)
                     .ifEmpty { normalizeImageUrl(o.optString("thumb_url"), cdnBase) }
@@ -484,8 +491,11 @@ object KKPhimSourceProvider : MovieSourceProvider {
                 }
                 "$API_BASE/v1/api/danh-sach/hoat-hinh?page=$safePage&limit=24&$qs"
             }
-            clean == "danh-sach/phim-moi-cap-nhat" ->
-                "$API_BASE/danh-sach/phim-moi-cap-nhat?page=$safePage"
+            clean == "danh-sach/phim-moi-cap-nhat" -> {
+                val v1 = fetchPaged("$API_BASE/v1/api/danh-sach/phim-moi-cap-nhat?page=$safePage&limit=24")
+                return if (v1.items.isNotEmpty()) v1
+                else fetchPaged("$API_BASE/danh-sach/phim-moi-cap-nhat?page=$safePage")
+            }
             clean.startsWith("danh-sach/") || clean.startsWith("the-loai/") ||
                 clean.startsWith("quoc-gia/") || clean.startsWith("nam/") ->
                 "$API_BASE/v1/api/$clean?page=$safePage&limit=24"
@@ -646,9 +656,13 @@ object KKPhimSourceProvider : MovieSourceProvider {
         val paged = getByCategoryPaged("danh-sach/phim-moi-cap-nhat", safePage).let {
             if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("danh-sach/phim-bo", safePage)
         }
-        val movies = paged.items.mapIndexed { idx, item ->
-            item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
-        }
+        val movies = MovieRepository.mergeMovieLists(
+            listOf(
+                paged.items.mapIndexed { idx, item ->
+                    item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
+                }
+            )
+        )
         return CatalogPageResult(
             movies = movies,
             page = paged.currentPage,
@@ -702,12 +716,13 @@ object KKPhimSourceProvider : MovieSourceProvider {
             getByCategoryPaged(rawSpec, safePage)
         }
         val tagGenre = genre.id.takeIf { it.isNotBlank() && it != "Tất cả" }
-        val movies = paged.items.mapIndexed { idx, item ->
+        val rawMovies = paged.items.mapIndexed { idx, item ->
             val mergedGenres = if (tagGenre != null && !item.genres.contains(tagGenre)) {
                 listOf(tagGenre) + item.genres
             } else item.genres
             item.copy(genres = mergedGenres).toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
         }
+        val movies = MovieRepository.mergeMovieLists(listOf(rawMovies))
         return CatalogPageResult(
             movies = movies,
             page = paged.currentPage,
@@ -733,13 +748,15 @@ object KKPhimSourceProvider : MovieSourceProvider {
             if (!combined.containsKey(it.slug)) combined[it.slug] = it
         }
         val hot = combined.values.toList().ifEmpty { getByCategory("danh-sach/phim-moi-cap-nhat", 1) }
-        hot.take(10).mapIndexed { idx, item -> item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx) }
+        val converted = hot.mapIndexed { idx, item -> item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx) }
+        MovieRepository.mergeMovieLists(listOf(converted)).take(10)
     }
 
     suspend fun searchAsDonghuaMovies(keyword: String, limit: Int = 20): List<DonghuaMovie> {
-        return search(keyword, limit).mapIndexed { idx, item ->
+        val raw = search(keyword, limit).mapIndexed { idx, item ->
             item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
         }
+        return MovieRepository.mergeMovieLists(listOf(raw))
     }
 
     suspend fun fetchDetailForApp(slug: String, fallbackTitle: String? = null): MovieDetailResult {

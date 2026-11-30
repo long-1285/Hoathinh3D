@@ -244,13 +244,21 @@ object MovieRepository {
 
     private fun baseSlugWithoutAudioSuffix(slugKey: String): String {
         return slugKey
-            .replace(Regex("-(thuyet-minh|long-tieng|vietsub|tieng-viet|full|4k|fhd|hd)+$"), "")
+            .replace(Regex("-(thuyet-minh|long-tieng|vietsub|tieng-viet|ban-dep|full|4k|fhd|uhd|hd|tm|lt|vs)+$"), "")
             .trim('-')
     }
 
-    private fun canonicalTitleKey(title: String?): String {
-        val norm = VietnameseSearch.removeVietnameseTones(title.orEmpty())
-            .replace(Regex("-(thuyet minh|long tieng|vietsub)\\b"), " ")
+    internal fun canonicalTitleKey(title: String?): String {
+        val stripped = title.orEmpty()
+            .replace(
+                Regex(
+                    """[\(\[\{]\s*(?:thuyet\s*minh|thuyết\s*minh|long\s*tieng|lồng\s*tiếng|vietsub|tieng\s*viet|tiếng\s*việt|full|fhd|uhd|hd|4k|tm|lt|vs|ban\s*dep|bản\s*đẹp)\s*[\)\]\}]""",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+        val norm = VietnameseSearch.removeVietnameseTones(stripped)
+            .replace(Regex("[-–]?\\b(thuyet minh|long tieng|vietsub|tieng viet)\\b\\s*$"), " ")
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
         return norm
@@ -300,27 +308,35 @@ object MovieRepository {
 
     fun mergeMovieLists(lists: List<List<DonghuaMovie>>): List<DonghuaMovie> {
         val resultsMap = LinkedHashMap<String, DonghuaMovie>()
+        val idToKey = HashMap<String, String>()
         val baseSlugToKey = HashMap<String, String>()
         val titleToKey = HashMap<String, String>()
         for (list in lists) {
             for (movie in list) {
+                val idKey = movie.id.trim().lowercase()
                 val slugKey = canonicalSlugKey(movie)
                 val baseSlug = baseSlugWithoutAudioSuffix(slugKey)
                 val titleKey = canonicalTitleKey(movie.title)
                 val origKey = canonicalTitleKey(movie.originalTitle)
                 val matchedKey = when {
                     resultsMap.containsKey(slugKey) -> slugKey
+                    idKey.isNotEmpty() && idToKey.containsKey(idKey) -> idToKey.getValue(idKey)
                     baseSlug.isNotEmpty() && baseSlugToKey[baseSlug]?.let { existingK ->
                         val prev = resultsMap[existingK]
                         prev != null && (titleKey.isEmpty() || canonicalTitleKey(prev.title) == titleKey)
                     } == true -> baseSlugToKey.getValue(baseSlug)
                     titleKey.isNotEmpty() && titleToKey[titleKey]?.let { existingK ->
                         val prev = resultsMap[existingK]
+                        val sameSource = prev != null && prev.sources.any { ps ->
+                            movie.sources.any { ms -> ps.equals(ms, ignoreCase = true) }
+                        }
                         prev != null && (
                             isDeadOrBlankPoster(prev.poster) ||
                                 isDeadOrBlankPoster(movie.poster) ||
                                 prev.slug == movie.slug ||
                                 baseSlugWithoutAudioSuffix(canonicalSlugKey(prev)) == baseSlug ||
+                                sameSource ||
+                                titleKey.length >= 6 ||
                                 (origKey.isNotEmpty() && origKey == canonicalTitleKey(prev.originalTitle)) ||
                                 (prev.poster.isNotBlank() && prev.poster == movie.poster)
                             )
@@ -330,6 +346,9 @@ object MovieRepository {
                 val existing = resultsMap[matchedKey]
                 if (existing == null) {
                     resultsMap[matchedKey] = movie
+                    if (idKey.isNotEmpty() && !idToKey.containsKey(idKey)) {
+                        idToKey[idKey] = matchedKey
+                    }
                     if (baseSlug.isNotEmpty() && !baseSlugToKey.containsKey(baseSlug)) {
                         baseSlugToKey[baseSlug] = matchedKey
                     }
@@ -1507,10 +1526,12 @@ object CatalogQueryEngine {
             allMovies
         }
 
+        val dedupedGenreFiltered = MovieRepository.mergeMovieLists(listOf(genreFiltered))
+
         val audioAndStatusFiltered = if (audioFilter == CatalogAudioFilter.ALL && statusFilter == CatalogStatusFilter.ALL) {
-            genreFiltered
+            dedupedGenreFiltered
         } else {
-            genreFiltered.filter {
+            dedupedGenreFiltered.filter {
                 matchesAudioFilter(it, audioFilter) && matchesStatusFilter(it, statusFilter)
             }
         }

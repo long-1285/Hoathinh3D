@@ -666,5 +666,41 @@ class NguonCApiAndRepoTest {
         assertEquals(1, merged.size)
         assertEquals(52, merged.first().latestEp)
         assertEquals("https://phimimg.com/upload/vod/20260607-1/tn.jpg", merged.first().poster)
+
+        // Parenthetical audio tags deduplicate within KKPhim JSON & mergeMovieLists while distinct seasons remain separate
+        val kkMixedJson = """
+            {
+              "items": [
+                {"_id": "id1", "name": "Mục Thần Ký", "slug": "muc-than-ky", "poster_url": "uploads/movies/2026/mtk.webp"},
+                {"_id": "id2", "name": "Mục Thần Ký (Thuyết Minh)", "slug": "muc-than-ky-tm", "poster_url": "uploads/movies/2026/mtk-tm.webp"},
+                {"_id": "id3", "name": "Cảnh Sát Trưởng Labrador (Phần 1)", "slug": "canh-sat-labrador-phan-1", "poster_url": "uploads/movies/2026/p1.webp"},
+                {"_id": "id4", "name": "Cảnh Sát Trưởng Labrador (Phần 2)", "slug": "canh-sat-labrador-phan-2", "poster_url": "uploads/movies/2026/p2.webp"}
+              ]
+            }
+        """.trimIndent()
+        val parsedMixed = KKPhimSourceProvider.parseMoviesListJson(kkMixedJson)
+        assertEquals(3, parsedMixed.items.size)
+
+        val cross1 = sampleMovie("m1", "Vùng Đất Xa Xăm", latestEp = 10).copy(
+            slug = "vung-dat-xa-xam",
+            poster = "https://phimimg.com/uploads/movies/a.webp",
+            originalTitle = "Distant Land",
+            sources = listOf("KKPhim")
+        )
+        val cross2 = sampleMovie("m2", "Vùng Đất Xa Xăm (Vietsub)", latestEp = 12).copy(
+            slug = "vung-dat-xa-xam-2026",
+            poster = "https://yanhh3d.now/storage/b.png",
+            originalTitle = "Yuan Fang",
+            sources = listOf("YanHH3DNow")
+        )
+        val nonSearchFiltered = CatalogQueryEngine.filterAndSort(
+            allMovies = listOf(cross1, cross2),
+            activeGenreMovies = null,
+            remoteSearchResults = emptyList(),
+            selectedGenre = "Tất cả",
+            searchQuery = ""
+        )
+        assertEquals(1, nonSearchFiltered.size)
+        assertEquals(12, nonSearchFiltered.first().latestEp)
     }
 }

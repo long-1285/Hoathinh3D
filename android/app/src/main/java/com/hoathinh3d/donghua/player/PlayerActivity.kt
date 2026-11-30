@@ -413,7 +413,6 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyAppThemeToPlayer() {
         val accent = themeAccent
         val accentAlt = themeAccentAlt
-        val textOnFill = themeAccentTextOnFill
         val dp = resources.displayMetrics.density
 
         // 1. SeekBar progress & thumb theo màu chủ đề của app

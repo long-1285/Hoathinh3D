@@ -93,6 +93,7 @@ class MainViewModel : ViewModel() {
     val currentState: MainState get() = _state.value
 
     private var initialized = false
+    private var feedJob: Job? = null
     private var searchJob: Job? = null
     private var genreJob: Job? = null
     private var statusFilterJob: Job? = null
@@ -161,8 +162,9 @@ class MainViewModel : ViewModel() {
         onToast: (String) -> Unit
     ) {
         loadMoreJob?.cancel()
+        feedJob?.cancel()
         _state.update { it.copy(isLoadingFeed = true, isLoadingMore = false) }
-        viewModelScope.launch {
+        feedJob = viewModelScope.launch {
             try {
                 val (pageRes, catsTask, top10Task) = coroutineScope {
                     val mDef = async { MovieRepository.fetchDonghuaPage(1, 30, sourceId, bypassCache = true) }
@@ -170,14 +172,16 @@ class MainViewModel : ViewModel() {
                     val tDef = async { MovieRepository.fetchRealtimeTrendingTop10(sourceId) }
                     Triple(mDef.await(), cDef.await(), tDef.await())
                 }
+                if (_state.value.activeSourceId != sourceId) return@launch
                 val genres = catsTask.ifEmpty { InitialData.GENRES_DATA }
                 val moviesTask = pageRes.movies
 
                 val mergedCatalog = if (moviesTask.isNotEmpty()) {
-                    val customOnly = PrefsStore.getCustomMovies().filter {
-                        !MovieRepository.isDeadOrBlankPoster(it.poster) || !it.customWebUrl.isNullOrBlank()
+                    val customOnly = PrefsStore.getCustomMovies().filter { m ->
+                        val belongsToSource = m.sources.any { it.equals(sourceId, ignoreCase = true) }
+                        belongsToSource && (!MovieRepository.isDeadOrBlankPoster(m.poster) || !m.customWebUrl.isNullOrBlank())
                     }
-                    MovieRepository.mergeCatalogPages(customOnly, moviesTask)
+                    MovieRepository.mergeCatalogPages(moviesTask, customOnly)
                 } else {
                     _state.value.allMovies
                 }
@@ -632,6 +636,8 @@ class MainViewModel : ViewModel() {
     }
 
     fun selectSource(sourceId: String, onToast: (String) -> Unit) {
+        val sourceChanged = _state.value.activeSourceId != sourceId
+        feedJob?.cancel()
         genreJob?.cancel()
         loadMoreJob?.cancel()
         statusFilterJob?.cancel()
@@ -641,6 +647,8 @@ class MainViewModel : ViewModel() {
                 selectedGenre = "Tất cả",
                 activeGenreMovies = null,
                 statusCatalogMovies = null,
+                allMovies = if (sourceChanged) emptyList() else it.allMovies,
+                trendingTop10 = if (sourceChanged) emptyList() else it.trendingTop10,
                 catalogStatusFilter = CatalogStatusFilter.ALL,
                 catalogAudioFilter = CatalogAudioFilter.ALL,
                 catalogSortMode = CatalogSortMode.DEFAULT,
