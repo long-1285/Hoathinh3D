@@ -1,11 +1,11 @@
 {
-    "versionCode":  67,
-    "versionName":  "3.7.7-v67",
-    "tag":  "v67",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v67/HoatHinh3d.apk",
+    "versionCode":  68,
+    "versionName":  "3.7.8-v68",
+    "tag":  "v68",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v68/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "114db2b636defd0eaea038e6d3952136f95df460371ddac83f4cda70b2920dc3",
-    "apkSizeBytes":  12455629,
-    "changelog":  "Phien 67 (v3.7.7-v67): Sua mat poster \u0026 trung lap phim KKPhim; RAM cache ConcurrentHashMap + debounce cho PrefsStore; BoundedLruCache; ViewStub cho Main/Player; ART Baseline Profile; tach MainViewModel/PlayerViewModel/PlayerDrawerController/SettingsTabControllers; song ngu vi/en \u0026 Skeleton Chi tiet phim.",
-    "releasedAt":  "2026-11-30T10:13:36Z"
+    "sha256":  "6bc2ff94a7710b47cc3a66c8d45666dc3ff5d363801297ecf02dc35e906448df",
+    "apkSizeBytes":  12457824,
+    "changelog":  "Phien 68 (v3.7.8-v68): Sua triet de trung lap phim nguon KKPhim \u0026 gop da nguon (idToKey, sameSource, ten \u003e= 6 ky tu, go tag am thanh trong ngoac); chuyen endpoint v1/api/danh-sach/phim-moi-cap-nhat day du so tap \u0026 the loai; co lap du lieu khi chuyen nguon trong MainViewModel.",
+    "releasedAt":  "2026-11-30T11:00:45Z"
 }
