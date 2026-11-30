@@ -1,11 +1,11 @@
 {
-    "versionCode":  65,
-    "versionName":  "3.7.5-v65",
-    "tag":  "v65",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v65/HoatHinh3d.apk",
+    "versionCode":  66,
+    "versionName":  "3.7.6-v66",
+    "tag":  "v66",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v66/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "cdf75ccdb672fe2c17b42eeb324c903f4153cf4e9900da3a6071afc033dc87d2",
-    "apkSizeBytes":  12387588,
-    "changelog":  "Phien 65 (v3.7.5-v65): Tinh gon goc tren phai trinh phat (bo pill chat luong Tot \u0026 nut Back tap truoc, chi giu Nguon), doi nut Next tap xuong thanh duoi ben canh 1x, toi uu dieu huong D-Pad MiTV4 va man hinh doc hep.",
-    "releasedAt":  "2026-11-29T05:11:16Z"
+    "sha256":  "88ba13f34abf144f495f32f689ffd13c82b84966d5a46457de036ac7107a8c80",
+    "apkSizeBytes":  12400852,
+    "changelog":  "Phien 66 (v3.7.6-v66): Toi uu RAM cache cho PrefsStore, bo sung SourceHealthTracker tu hoc va ne may chu loi, them Skeleton Loading Trang chu, nang vung cham 44dp nut day Player, don ma thua EmbedFallbackView va tat allowBackup bao mat.",
+    "releasedAt":  "2026-11-30T09:11:44Z"
 }
