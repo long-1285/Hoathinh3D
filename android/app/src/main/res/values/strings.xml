@@ -53,6 +53,8 @@
     <string name="detail_removed_favorite_toast">Đã xóa khỏi Yêu thích</string>
     <string name="detail_loading_episodes">Đang đồng bộ danh sách tập và máy chủ…</string>
     <string name="detail_episodes_heading">Danh sách tập</string>
+    <string name="detail_seasons_label">Các phần:</string>
+    <string name="detail_season_chip">Phần %1$d</string>
 
     <!-- Player -->
     <string name="player_error_title">Không có luồng phát trực tiếp (HLS/MP4)</string>

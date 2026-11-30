@@ -63,6 +63,9 @@ class MovieDetailActivity : AppCompatActivity() {
     private var isDetailLoading = false
     private var lastDetailSkeletonKey: String? = null
     private var detailSkeletonAnimator: ObjectAnimator? = null
+    private var siblingSeasons: List<DonghuaMovie> = emptyList()
+    private var detailLoadJob: kotlinx.coroutines.Job? = null
+    private var seasonLoadJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -199,17 +202,29 @@ class MovieDetailActivity : AppCompatActivity() {
         if (movie.slug.isNullOrBlank() && movie.yanUrl.isNullOrBlank() && movie.customWebUrl.isNullOrBlank()) {
             return
         }
+        val targetId = movie.id
+        val targetSlug = movie.slug.orEmpty()
+        detailLoadJob?.cancel()
         isDetailLoading = true
         binding.txtDetailLoading.text = getString(R.string.detail_loading_episodes)
         binding.txtDetailLoading.visibility = View.VISIBLE
         if (serverGroups.isEmpty()) {
             renderUi()
         }
-        lifecycleScope.launch {
+        if (siblingSeasons.isEmpty() && seasonLoadJob?.isActive != true) {
+            seasonLoadJob = lifecycleScope.launch {
+                val found = runCatching { KKPhimSourceProvider.findSiblingSeasons(movie) }.getOrDefault(emptyList())
+                if (found.size > 1) {
+                    siblingSeasons = found
+                    renderUi()
+                }
+            }
+        }
+        detailLoadJob = lifecycleScope.launch {
             val detail = runCatching {
-                MovieRepository.fetchMovieDetailFast(movie.slug.orEmpty(), movie) { fast ->
+                MovieRepository.fetchMovieDetailFast(targetSlug, movie) { fast ->
                     runOnUiThread {
-                        if (serverGroups.isEmpty() && fast.serverGroups.isNotEmpty()) {
+                        if (movie.id == targetId && serverGroups.isEmpty() && fast.serverGroups.isNotEmpty()) {
                             isDetailLoading = false
                             serverGroups = fast.serverGroups
                             syncAudioAndServerSelection()
@@ -227,6 +242,7 @@ class MovieDetailActivity : AppCompatActivity() {
                     }
                 }
             }.getOrNull()
+            if (movie.id != targetId) return@launch
             isDetailLoading = false
             binding.txtDetailLoading.visibility = View.GONE
             if (detail != null) {
@@ -450,6 +466,59 @@ class MovieDetailActivity : AppCompatActivity() {
                 Toast.makeText(this, "Đã đánh dấu đã xem ${serverEpNums.size} tập ✓", Toast.LENGTH_SHORT).show()
             }
             renderUi()
+        }
+
+        // Bộ chọn Phần (khi series KKPhim có nhiều phần)
+        binding.seasonChipsContainer.removeAllViews()
+        if (siblingSeasons.size > 1) {
+            binding.seasonSelectorRow.visibility = View.VISIBLE
+            binding.txtSeasonsLabel.setTextColor(p.textMuted)
+            siblingSeasons.forEachIndexed { idx, seasonMovie ->
+                val seasonNum = MovieRepository.extractSeasonNumber(seasonMovie.title, seasonMovie.slug) ?: (idx + 1)
+                val active = (seasonMovie.slug != null && seasonMovie.slug == movie.slug) || seasonMovie.id == movie.id
+                val seasonTag = "detail_season_$seasonNum"
+                val btn = Button(this).apply {
+                    tag = seasonTag
+                    text = getString(R.string.detail_season_chip, seasonNum)
+                    isAllCaps = false
+                    textSize = 11f
+                    typeface = if (active) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                    minHeight = 0
+                    minimumHeight = ThemeManager.dp(context, 32f)
+                    setPadding(
+                        ThemeManager.dp(context, 12f),
+                        ThemeManager.dp(context, 4f),
+                        ThemeManager.dp(context, 12f),
+                        ThemeManager.dp(context, 4f)
+                    )
+                    background = if (active) {
+                        ThemeManager.accentGradientDrawable(context, p, 12f)
+                    } else {
+                        ThemeManager.pillDrawable(context, p, active = false, radiusDp = 12f)
+                    }
+                    setTextColor(if (active) Color.WHITE else p.textMain)
+                    isFocusable = true
+                    setOnClickListener {
+                        if (!active) {
+                            pendingFocusTag = seasonTag
+                            movie = seasonMovie
+                            serverGroups = emptyList()
+                            hasUserPickedAudioTab = false
+                            epRangeIdx = 0
+                            loadFullDetail()
+                        }
+                    }
+                }
+                binding.seasonChipsContainer.addView(
+                    btn,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = ThemeManager.dp(this@MovieDetailActivity, 6f) }
+                )
+            }
+        } else {
+            binding.seasonSelectorRow.visibility = View.GONE
         }
 
         // 2 Nguồn chính: Thuyết Minh (mặc định) & Vietsub
@@ -720,6 +789,8 @@ class MovieDetailActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        detailLoadJob?.cancel()
+        seasonLoadJob?.cancel()
         detailSkeletonAnimator?.cancel()
         detailSkeletonAnimator = null
         super.onDestroy()

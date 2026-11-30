@@ -435,7 +435,10 @@ object KKPhimSourceProvider : MovieSourceProvider {
         val cacheKey = "kk_home_$safePage"
         getCached<ProviderHomeFeed>(cacheKey)?.let { return@coroutineScope it }
 
-        val latestTask = async { fetchPaged("$API_BASE/danh-sach/phim-moi-cap-nhat?page=$safePage") }
+        val latestTask = async {
+            val v1 = fetchPaged("$API_BASE/v1/api/danh-sach/phim-moi-cap-nhat?page=$safePage&limit=24")
+            if (v1.items.isNotEmpty()) v1 else fetchPaged("$API_BASE/danh-sach/phim-moi-cap-nhat?page=$safePage")
+        }
         val animeTask = async { fetchPaged("$API_BASE/v1/api/danh-sach/hoat-hinh?page=$safePage&limit=24") }
         val seriesTask = async {
             if (safePage == 1) fetchPaged("$API_BASE/v1/api/danh-sach/phim-bo?page=1&limit=24")
@@ -656,12 +659,15 @@ object KKPhimSourceProvider : MovieSourceProvider {
         val paged = getByCategoryPaged("danh-sach/phim-moi-cap-nhat", safePage).let {
             if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("danh-sach/phim-bo", safePage)
         }
-        val movies = MovieRepository.mergeMovieLists(
-            listOf(
-                paged.items.mapIndexed { idx, item ->
-                    item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
-                }
-            )
+        val movies = MovieRepository.collapseSeriesDuplicates(
+            MovieRepository.mergeMovieLists(
+                listOf(
+                    paged.items.mapIndexed { idx, item ->
+                        item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
+                    }
+                )
+            ),
+            onlyForSourceId = SOURCE_ID
         )
         return CatalogPageResult(
             movies = movies,
@@ -722,7 +728,10 @@ object KKPhimSourceProvider : MovieSourceProvider {
             } else item.genres
             item.copy(genres = mergedGenres).toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
         }
-        val movies = MovieRepository.mergeMovieLists(listOf(rawMovies))
+        val movies = MovieRepository.collapseSeriesDuplicates(
+            MovieRepository.mergeMovieLists(listOf(rawMovies)),
+            onlyForSourceId = SOURCE_ID
+        )
         return CatalogPageResult(
             movies = movies,
             page = paged.currentPage,
@@ -732,15 +741,15 @@ object KKPhimSourceProvider : MovieSourceProvider {
 
     suspend fun fetchTrendingTop10ForApp(): List<DonghuaMovie> = coroutineScope {
         val seriesDef = async {
-            runCatching { filter(MovieFilter(typeSlug = "phim-bo", sortField = "view", page = 1)).take(5) }
+            runCatching { filter(MovieFilter(typeSlug = "phim-bo", sortField = "view", page = 1)).take(8) }
                 .getOrDefault(emptyList())
         }
         val singleDef = async {
-            runCatching { filter(MovieFilter(typeSlug = "phim-le", sortField = "view", page = 1)).take(3) }
+            runCatching { filter(MovieFilter(typeSlug = "phim-le", sortField = "view", page = 1)).take(4) }
                 .getOrDefault(emptyList())
         }
         val animeDef = async {
-            runCatching { filter(MovieFilter(typeSlug = "hoat-hinh", sortField = "view", page = 1)).take(3) }
+            runCatching { filter(MovieFilter(typeSlug = "hoat-hinh", sortField = "view", page = 1)).take(4) }
                 .getOrDefault(emptyList())
         }
         val combined = LinkedHashMap<String, MovieItem>()
@@ -749,7 +758,10 @@ object KKPhimSourceProvider : MovieSourceProvider {
         }
         val hot = combined.values.toList().ifEmpty { getByCategory("danh-sach/phim-moi-cap-nhat", 1) }
         val converted = hot.mapIndexed { idx, item -> item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx) }
-        MovieRepository.mergeMovieLists(listOf(converted)).take(10)
+        MovieRepository.collapseSeriesDuplicates(
+            MovieRepository.mergeMovieLists(listOf(converted)),
+            onlyForSourceId = SOURCE_ID
+        ).take(10)
     }
 
     suspend fun searchAsDonghuaMovies(keyword: String, limit: Int = 20): List<DonghuaMovie> {
@@ -757,6 +769,49 @@ object KKPhimSourceProvider : MovieSourceProvider {
             item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
         }
         return MovieRepository.mergeMovieLists(listOf(raw))
+    }
+
+    /**
+     * Tìm các phần (Phần 1..N / Mùa 1..N / Season 1..N) cùng series trên KKPhim để hiển thị bộ chọn phần
+     * trong màn hình Chi tiết phim khi Trang chủ đã gom gọn nhiều phần về 1 thẻ.
+     */
+    suspend fun findSiblingSeasons(movie: DonghuaMovie): List<DonghuaMovie> {
+        val isKk = movie.sources.any { it.equals(SOURCE_ID, ignoreCase = true) } ||
+            movie.wpSources?.any { it.sourceName.equals(SOURCE_ID, ignoreCase = true) } == true
+        if (!isKk) return emptyList()
+        val seriesKey = MovieRepository.seriesCanonicalKey(movie.title)
+        if (seriesKey.length < 4) return emptyList()
+        val titleKey = MovieRepository.canonicalTitleKey(movie.title)
+        val hasSeasonIndicator = MovieRepository.extractSeasonNumber(movie.title, movie.slug) != null ||
+            seriesKey != titleKey
+        if (!hasSeasonIndicator) return emptyList()
+
+        val baseQuery = MovieRepository.stripSeasonAndAudioTags(movie.title).trim()
+        if (baseQuery.length < 3) return emptyList()
+
+        val candidates = runCatching { search(baseQuery, 24) }.getOrDefault(emptyList())
+        if (candidates.isEmpty()) return emptyList()
+
+        val currentYear = Regex("""\b((?:19|20)\d{2})\b""").find(movie.studio)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val bySeason = LinkedHashMap<Int, DonghuaMovie>()
+        candidates.forEachIndexed { idx, item ->
+            if (MovieRepository.seriesCanonicalKey(item.title) != seriesKey) return@forEachIndexed
+            if (currentYear != null && item.year > 1900 && kotlin.math.abs(currentYear - item.year) > 15) {
+                return@forEachIndexed
+            }
+            val dm = item.toDonghuaMovie(WEB_BASE, SOURCE_NAME, idx)
+            val sNum = MovieRepository.extractSeasonNumber(dm.title, dm.slug) ?: 1
+            val prev = bySeason[sNum]
+            if (prev == null || dm.latestEp > prev.latestEp) {
+                bySeason[sNum] = dm
+            }
+        }
+        val curSeasonNum = MovieRepository.extractSeasonNumber(movie.title, movie.slug) ?: 1
+        if (!bySeason.containsKey(curSeasonNum)) {
+            bySeason[curSeasonNum] = movie
+        }
+        if (bySeason.size <= 1) return emptyList()
+        return bySeason.entries.sortedBy { it.key }.map { it.value }
     }
 
     suspend fun fetchDetailForApp(slug: String, fallbackTitle: String? = null): MovieDetailResult {

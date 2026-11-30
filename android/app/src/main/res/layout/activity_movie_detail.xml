@@ -303,6 +303,40 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Chọn Phần (khi bộ phim có nhiều phần trên KKPhim) -->
+                <LinearLayout
+                    android:id="@+id/seasonSelectorRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/txtSeasonsLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="@string/detail_seasons_label"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <HorizontalScrollView
+                        android:id="@+id/seasonChipsScroll"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/seasonChipsContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+                </LinearLayout>
+
                 <!-- 2 Nguồn âm thanh chính: Thuyết Minh (mặc định) & Vietsub -->
                 <LinearLayout
                     android:id="@+id/audioGroupContainer"

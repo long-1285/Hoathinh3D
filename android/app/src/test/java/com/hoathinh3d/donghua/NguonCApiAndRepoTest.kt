@@ -703,4 +703,111 @@ class NguonCApiAndRepoTest {
         assertEquals(1, nonSearchFiltered.size)
         assertEquals(12, nonSearchFiltered.first().latestEp)
     }
+
+    @Test
+    fun kkphimMultiSeasonSeries_collapsedInCatalogAndCrossPageMerge_butSearchSeasonHintPreserved() {
+        // Mô phỏng đúng trang 2 thực tế của KKPhim với 6 phần Phòng Thí Nghiệm Crunch liên tiếp
+        val crunchSeasons = (6 downTo 1).map { season ->
+            sampleMovie(
+                id = "phong-thi-nghiem-crunch-phan-$season",
+                title = "Phòng Thí Nghiệm Crunch (Phần $season)",
+                latestEp = if (season == 6) 11 else 7
+            ).copy(
+                slug = "phong-thi-nghiem-crunch-phan-$season",
+                originalTitle = "Mark Rober's CrunchLabs (Season $season)",
+                studio = "${if (season == 1) 2025 else 2026} • KKPhim",
+                sources = listOf("KKPhim"),
+                poster = "https://phimimg.com/upload/vod/20260327-1/bd8873c5088c4a133a24dc99539d5a97.jpg"
+            )
+        }
+        val extraMovie = sampleMovie("nguoi-tinh-cua-tu-than", "Người Tình Của Tử Thần", latestEp = 1).copy(
+            slug = "nguoi-tinh-cua-tu-than",
+            sources = listOf("KKPhim"),
+            poster = "https://phimimg.com/uploads/movies/2026/grim.webp"
+        )
+        val page2End = sampleMovie("mac-ket-voi-me-thong-gia-phan-4", "Mắc Kẹt Với Mẹ Thông Gia (Phần 4)", latestEp = 8).copy(
+            slug = "mac-ket-voi-me-thong-gia-phan-4",
+            studio = "2026 • KKPhim",
+            sources = listOf("KKPhim"),
+            poster = "https://phimimg.com/uploads/movies/2026/mil4.webp"
+        )
+        val page3Start = (3 downTo 1).map { s ->
+            sampleMovie("mac-ket-voi-me-thong-gia-phan-$s", "Mắc Kẹt Với Mẹ Thông Gia (Phần $s)", latestEp = 8).copy(
+                slug = "mac-ket-voi-me-thong-gia-phan-$s",
+                studio = "2025 • KKPhim",
+                sources = listOf("KKPhim"),
+                poster = "https://phimimg.com/uploads/movies/2026/mil$s.webp"
+            )
+        }
+
+        // Xuyên trang Page 2 + Page 3: 6 phần Crunch -> 1 thẻ (Phần 6), 4 phần Mắc Kẹt -> 1 thẻ (Phần 4)
+        val mergedAcrossPages = MovieRepository.mergeCatalogPages(
+            existing = crunchSeasons + listOf(extraMovie, page2End),
+            incoming = page3Start
+        )
+        assertEquals(3, mergedAcrossPages.size)
+        assertEquals("phong-thi-nghiem-crunch-phan-6", mergedAcrossPages[0].slug)
+        assertEquals("nguoi-tinh-cua-tu-than", mergedAcrossPages[1].slug)
+        assertEquals("mac-ket-voi-me-thong-gia-phan-4", mergedAcrossPages[2].slug)
+
+        // Khi Phần 1 đứng trước Phần 6, collapseSeriesDuplicates vẫn chọn phần mới nhất (Phần 6)
+        val ascSeasons = crunchSeasons.reversed()
+        val collapsedAsc = MovieRepository.collapseSeriesDuplicates(ascSeasons, onlyForSourceId = "KKPhim")
+        assertEquals(1, collapsedAsc.size)
+        assertEquals("phong-thi-nghiem-crunch-phan-6", collapsedAsc.first().slug)
+
+        // Guard phim remake cách xa năm phát hành (1981 vs 2026): không gộp nhầm Bốn Mùa (1981) với Bốn Mùa (Phần 2)
+        val classic1981 = sampleMovie("bon-mua-1981", "Bốn Mùa", latestEp = 1).copy(
+            slug = "bon-mua-1981",
+            originalTitle = "The Four Seasons",
+            studio = "1981 • KKPhim",
+            sources = listOf("KKPhim"),
+            poster = "https://phimimg.com/uploads/movies/1981/bm.webp"
+        )
+        val seriesP1 = sampleMovie("bon-mua-phan-1", "Bốn Mùa (Phần 1)", latestEp = 8).copy(
+            slug = "bon-mua-phan-1",
+            originalTitle = "The Four Seasons (Season 1)",
+            studio = "2025 • KKPhim",
+            sources = listOf("KKPhim"),
+            poster = "https://phimimg.com/uploads/movies/2025/bm1.webp"
+        )
+        val seriesP2 = sampleMovie("bon-mua-phan-2", "Bốn Mùa (Phần 2)", latestEp = 8).copy(
+            slug = "bon-mua-phan-2",
+            originalTitle = "The Four Seasons (Season 2)",
+            studio = "2026 • KKPhim",
+            sources = listOf("KKPhim"),
+            poster = "https://phimimg.com/uploads/movies/2026/bm2.webp"
+        )
+        val guarded = MovieRepository.collapseSeriesDuplicates(listOf(classic1981, seriesP1, seriesP2), "KKPhim")
+        assertEquals(2, guarded.size)
+        assertTrue(guarded.any { it.slug == "bon-mua-1981" })
+        assertTrue(guarded.any { it.slug == "bon-mua-phan-2" })
+
+        // Tìm kiếm không ghi số phần -> gom 1 thẻ đại diện; tìm kiếm ghi rõ "phan 2" -> giữ đúng Phần 2
+        val searchGeneral = CatalogQueryEngine.filterAndSort(
+            allMovies = emptyList(),
+            activeGenreMovies = null,
+            remoteSearchResults = crunchSeasons,
+            selectedGenre = "Tất cả",
+            searchQuery = "Mark Rober"
+        )
+        assertEquals(1, searchGeneral.size)
+        assertEquals("phong-thi-nghiem-crunch-phan-6", searchGeneral.first().slug)
+
+        val searchSpecific = CatalogQueryEngine.filterAndSort(
+            allMovies = emptyList(),
+            activeGenreMovies = null,
+            remoteSearchResults = crunchSeasons,
+            selectedGenre = "Tất cả",
+            searchQuery = "Phong thi nghiem phan 2"
+        )
+        assertTrue(searchSpecific.isNotEmpty())
+        assertEquals("phong-thi-nghiem-crunch-phan-2", searchSpecific.first().slug)
+
+        // Tag âm thanh ghép trong ngoặc như "(Thuyết Minh - Full)" vẫn chuẩn hóa trùng tên gốc
+        assertEquals(
+            MovieRepository.canonicalTitleKey("Mục Thần Ký"),
+            MovieRepository.canonicalTitleKey("Mục Thần Ký (Thuyết Minh - Full)")
+        )
+    }
 }

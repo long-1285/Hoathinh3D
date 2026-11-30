@@ -53,6 +53,8 @@
     <string name="detail_removed_favorite_toast">Removed from Favorites</string>
     <string name="detail_loading_episodes">Syncing episode list and servers…</string>
     <string name="detail_episodes_heading">Episodes</string>
+    <string name="detail_seasons_label">Seasons:</string>
+    <string name="detail_season_chip">Season %1$d</string>
 
     <!-- Player -->
     <string name="player_error_title">No Direct Stream Available (HLS/MP4)</string>

@@ -237,6 +237,28 @@ object MovieRepository {
         return false
     }
 
+    private val AUDIO_PARENS_REGEX = Regex(
+        """[\(\[\{]\s*(?:(?:thuyet\s*minh|thuyết\s*minh|long\s*tieng|lồng\s*tiếng|vietsub|tieng\s*viet|tiếng\s*việt|full|fhd|uhd|hd|4k|tm|lt|vs|ban\s*dep|bản\s*đẹp|uncut|unrated)(?:[\s,/+\-–|]*(?:thuyet\s*minh|thuyết\s*minh|long\s*tieng|lồng\s*tiếng|vietsub|tieng\s*viet|tiếng\s*việt|full|fhd|uhd|hd|4k|tm|lt|vs|ban\s*dep|bản\s*đẹp|uncut|unrated))*)\s*[\)\]\}]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRAILING_YEAR_PARENS_REGEX = Regex("""(?<=\S)\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$""")
+    private val SEASON_PARENS_REGEX = Regex(
+        """[\(\[\{]\s*(?:(?:phần|phan|mùa|mua|season|part|ss|s)\s*\d+|(?:first|second|third|fourth|fifth|1st|2nd|3rd|\d+th|final)\s+season)\s*[\)\]\}]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SEASON_TRAILING_REGEX = Regex(
+        """(?:\s*[-–:]?\s*\b(?:(?:phần|phan|mùa|mua|season|part)\s*\d+|(?:first|second|third|fourth|fifth|1st|2nd|3rd|\d+th|final)\s+season))\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SEASON_CAPTURE_TITLE_REGEX = Regex(
+        """\b(?:phần|phan|mùa|mua|season|part|ss)\s*(\d+)\b|\bS(\d{1,2})\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SEASON_CAPTURE_SLUG_REGEX = Regex(
+        """-(?:phan|mua|season|part|ss)-?(\d+)(?:$|-)|-s(\d{1,2})(?:$|-)""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun canonicalSlugKey(movie: DonghuaMovie): String {
         val raw = movie.slug?.takeIf { it.isNotBlank() } ?: movie.id
         return raw.trim().trimEnd('/').lowercase()
@@ -248,20 +270,201 @@ object MovieRepository {
             .trim('-')
     }
 
+    internal fun baseSlugWithoutSeasonOrAudio(slugKey: String): String {
+        return baseSlugWithoutAudioSuffix(slugKey)
+            .replace(Regex("-(?:(?:phan|mua|season|part|ss)-?\\d+|s\\d{1,2}|(?:first|second|third|fourth|fifth|1st|2nd|3rd|\\d+th|final)-season|(?:19|20)\\d{2})+$"), "")
+            .trim('-')
+    }
+
     internal fun canonicalTitleKey(title: String?): String {
         val stripped = title.orEmpty()
-            .replace(
-                Regex(
-                    """[\(\[\{]\s*(?:thuyet\s*minh|thuyết\s*minh|long\s*tieng|lồng\s*tiếng|vietsub|tieng\s*viet|tiếng\s*việt|full|fhd|uhd|hd|4k|tm|lt|vs|ban\s*dep|bản\s*đẹp)\s*[\)\]\}]""",
-                    RegexOption.IGNORE_CASE
-                ),
-                " "
-            )
+            .replace(AUDIO_PARENS_REGEX, " ")
+            .replace(TRAILING_YEAR_PARENS_REGEX, " ")
         val norm = VietnameseSearch.removeVietnameseTones(stripped)
-            .replace(Regex("[-–]?\\b(thuyet minh|long tieng|vietsub|tieng viet)\\b\\s*$"), " ")
+            .replace(Regex("(?:[-–:/]?\\s*\\b(?:thuyet minh|long tieng|vietsub|tieng viet|ban dep|uncut|full|fhd|uhd|4k)\\b)+\\s*$"), " ")
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
         return norm
+    }
+
+    internal fun stripSeasonAndAudioTags(title: String?): String {
+        var cur = title.orEmpty()
+            .replace(AUDIO_PARENS_REGEX, " ")
+            .replace(SEASON_PARENS_REGEX, " ")
+            .replace(TRAILING_YEAR_PARENS_REGEX, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        // Lặp tối đa 2 lần để bóc cả các hậu tố nối tiếp như "Ten Phim - Phần 2 (Thuyết Minh)"
+        repeat(2) {
+            cur = cur.replace(SEASON_TRAILING_REGEX, "")
+                .replace(SEASON_PARENS_REGEX, " ")
+                .replace(AUDIO_PARENS_REGEX, " ")
+                .replace(Regex("[\\s\\-–:]+$"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+        return cur
+    }
+
+    internal fun seriesCanonicalKey(title: String?): String {
+        return canonicalTitleKey(stripSeasonAndAudioTags(title))
+    }
+
+    internal fun extractSeasonNumber(title: String?, slug: String? = null): Int? {
+        val t = title.orEmpty()
+        val mTitle = SEASON_CAPTURE_TITLE_REGEX.findAll(t).lastOrNull()
+        if (mTitle != null) {
+            val n = mTitle.groupValues[1].ifEmpty { mTitle.groupValues[2] }.toIntOrNull()
+            if (n != null && n in 1..99) return n
+        }
+        val lowTitle = t.lowercase()
+        when {
+            lowTitle.contains("second season") || lowTitle.contains("2nd season") -> return 2
+            lowTitle.contains("third season") || lowTitle.contains("3rd season") -> return 3
+            lowTitle.contains("fourth season") || lowTitle.contains("4th season") -> return 4
+            lowTitle.contains("fifth season") || lowTitle.contains("5th season") -> return 5
+            lowTitle.contains("first season") || lowTitle.contains("1st season") -> return 1
+        }
+        val s = slug.orEmpty().lowercase()
+        val mSlug = SEASON_CAPTURE_SLUG_REGEX.findAll(s).lastOrNull()
+        if (mSlug != null) {
+            val n = mSlug.groupValues[1].ifEmpty { mSlug.groupValues[2] }.toIntOrNull()
+            if (n != null && n in 1..99) return n
+        }
+        if (s.endsWith("-second-season") || s.endsWith("-2nd-season")) return 2
+        if (s.endsWith("-third-season") || s.endsWith("-3rd-season")) return 3
+        return null
+    }
+
+    internal fun hasExplicitSeasonHint(query: String?): Boolean {
+        val norm = VietnameseSearch.removeVietnameseTones(query.orEmpty()).trim()
+        if (norm.isEmpty()) return false
+        return Regex("""\b(?:phan|mua|season|part|ss)\s*\d+\b|\bs\d{1,2}\b|\b\d{1,2}$""").containsMatchIn(norm)
+    }
+
+    private fun extractYearHint(movie: DonghuaMovie): Int? {
+        return Regex("""\b((?:19|20)\d{2})\b""").find(movie.studio)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun mergeSeriesRepresentative(existing: DonghuaMovie, incoming: DonghuaMovie): DonghuaMovie {
+        val existingLive = !isDeadOrBlankPoster(existing.poster)
+        val incomingLive = !isDeadOrBlankPoster(incoming.poster)
+        val existingSeason = extractSeasonNumber(existing.title, existing.slug) ?: 0
+        val incomingSeason = extractSeasonNumber(incoming.title, incoming.slug) ?: 0
+        val preferIncoming = when {
+            !existingLive && incomingLive -> true
+            existingLive && !incomingLive -> false
+            incomingSeason != existingSeason -> incomingSeason > existingSeason
+            else -> incoming.latestEp > existing.latestEp && existing.latestEp <= 1
+        }
+        val winner = if (preferIncoming) incoming else existing
+        val loser = if (preferIncoming) existing else incoming
+        val wpMap = LinkedHashMap<String, WpSourceRef>()
+        (winner.wpSources.orEmpty() + loser.wpSources.orEmpty()).forEach { ws ->
+            wpMap["${ws.baseUrl}_${ws.postId}_${ws.url}"] = ws
+        }
+        val chosenPoster = when {
+            !isDeadOrBlankPoster(winner.poster) -> winner.poster
+            !isDeadOrBlankPoster(loser.poster) -> loser.poster
+            else -> winner.poster.ifBlank { loser.poster }
+        }
+        val chosenThumb = when {
+            !isDeadOrBlankPoster(winner.thumb) -> winner.thumb
+            !isDeadOrBlankPoster(loser.thumb) -> loser.thumb
+            chosenPoster.isNotBlank() -> chosenPoster
+            else -> winner.thumb
+        }
+        return winner.copy(
+            poster = chosenPoster,
+            thumb = chosenThumb,
+            wpSources = if (wpMap.isNotEmpty()) wpMap.values.toList() else winner.wpSources,
+            description = winner.description?.takeIf { it.isNotBlank() } ?: loser.description,
+            genres = (winner.genres + loser.genres).distinct(),
+            sources = (winner.sources + loser.sources).distinct(),
+            audioModes = (winner.audioModes + loser.audioModes).distinct()
+        )
+    }
+
+    /**
+     * Gom các phần (Phần 1..Phần N / Mùa 1..N / Season 1..N) của cùng một bộ phim thuộc [onlyForSourceId]
+     * thành 1 thẻ đại diện duy nhất (ưu tiên phần mới nhất / poster sống) để tránh lặp hàng loạt trên lưới.
+     */
+    fun collapseSeriesDuplicates(
+        movies: List<DonghuaMovie>,
+        onlyForSourceId: String? = KKPhimSourceProvider.SOURCE_ID
+    ): List<DonghuaMovie> {
+        if (movies.size <= 1) return movies
+        val out = ArrayList<DonghuaMovie>(movies.size)
+        val seriesKeyToIndices = HashMap<String, MutableList<Int>>()
+        val baseSlugToIndices = HashMap<String, MutableList<Int>>()
+        val origPosterToIndices = HashMap<String, MutableList<Int>>()
+
+        fun addIndex(map: HashMap<String, MutableList<Int>>, key: String, idx: Int) {
+            if (key.isEmpty()) return
+            val list = map.getOrPut(key) { ArrayList(2) }
+            if (!list.contains(idx)) list.add(idx)
+        }
+
+        for (movie in movies) {
+            val eligible = onlyForSourceId == null ||
+                movie.sources.any { it.equals(onlyForSourceId, ignoreCase = true) }
+            if (!eligible) {
+                out.add(movie)
+                continue
+            }
+            val slugKey = canonicalSlugKey(movie)
+            val baseSlug = baseSlugWithoutSeasonOrAudio(slugKey)
+            val seriesKey = seriesCanonicalKey(movie.title)
+            val origKey = seriesCanonicalKey(movie.originalTitle)
+            val titleKey = canonicalTitleKey(movie.title)
+            val hasSeasonTag = extractSeasonNumber(movie.title, slugKey) != null ||
+                (seriesKey.isNotEmpty() && seriesKey != titleKey)
+            val origPosterKey = if (origKey.length >= 6 && !isDeadOrBlankPoster(movie.poster)) {
+                "$origKey|${movie.poster.trim()}"
+            } else ""
+
+            val candidates = LinkedHashSet<Int>()
+            if (seriesKey.length >= 4) seriesKeyToIndices[seriesKey]?.let { candidates.addAll(it) }
+            if (baseSlug.length >= 4) baseSlugToIndices[baseSlug]?.let { candidates.addAll(it) }
+            if (origPosterKey.isNotEmpty()) origPosterToIndices[origPosterKey]?.let { candidates.addAll(it) }
+
+            val curYear = extractYearHint(movie)
+            var matchedIdx: Int? = null
+            for (idx in candidates) {
+                val existing = out.getOrNull(idx) ?: continue
+                val prevSlug = canonicalSlugKey(existing)
+                val prevBaseSlug = baseSlugWithoutSeasonOrAudio(prevSlug)
+                val prevSeriesKey = seriesCanonicalKey(existing.title)
+                val prevTitleKey = canonicalTitleKey(existing.title)
+                val prevHasSeasonTag = extractSeasonNumber(existing.title, prevSlug) != null ||
+                    (prevSeriesKey.isNotEmpty() && prevSeriesKey != prevTitleKey)
+                val prevYear = extractYearHint(existing)
+                val hugeYearGapWithoutSeason = prevYear != null && curYear != null &&
+                    kotlin.math.abs(prevYear - curYear) > 15 &&
+                    (!prevHasSeasonTag || !hasSeasonTag)
+                val identityMatches = prevHasSeasonTag || hasSeasonTag ||
+                    (baseSlug.isNotEmpty() && prevBaseSlug == baseSlug) ||
+                    (existing.poster.isNotBlank() && existing.poster == movie.poster)
+                if (!hugeYearGapWithoutSeason && identityMatches) {
+                    matchedIdx = idx
+                    break
+                }
+            }
+
+            if (matchedIdx != null) {
+                out[matchedIdx] = mergeSeriesRepresentative(out[matchedIdx], movie)
+                if (seriesKey.length >= 4) addIndex(seriesKeyToIndices, seriesKey, matchedIdx)
+                if (baseSlug.length >= 4) addIndex(baseSlugToIndices, baseSlug, matchedIdx)
+                if (origPosterKey.isNotEmpty()) addIndex(origPosterToIndices, origPosterKey, matchedIdx)
+            } else {
+                val newIdx = out.size
+                out.add(movie)
+                if (seriesKey.length >= 4) addIndex(seriesKeyToIndices, seriesKey, newIdx)
+                if (baseSlug.length >= 4) addIndex(baseSlugToIndices, baseSlug, newIdx)
+                if (origPosterKey.isNotEmpty()) addIndex(origPosterToIndices, origPosterKey, newIdx)
+            }
+        }
+        return out
     }
 
     private fun mergeMoviePair(existing: DonghuaMovie, incoming: DonghuaMovie): DonghuaMovie {
@@ -849,7 +1052,10 @@ object MovieRepository {
                     }
                     val combined = mergeCatalogPages(p1.movies, extra.movies)
                     val matched = combined.filter { CatalogQueryEngine.matchesStatusFilter(it, statusFilter) }
-                    CatalogPageResult(matched, page, maxOf(p1.totalPages, 1))
+                    val finalMatched = if (sourceId == KKPhimSourceProvider.SOURCE_ID) {
+                        collapseSeriesDuplicates(matched, onlyForSourceId = KKPhimSourceProvider.SOURCE_ID)
+                    } else matched
+                    CatalogPageResult(finalMatched, page, maxOf(p1.totalPages, 1))
                 }
             }
         }.getOrDefault(CatalogPageResult(emptyList(), page, 1))
@@ -862,15 +1068,19 @@ object MovieRepository {
     ): List<DonghuaMovie> = fetchDonghuaPage(page, limit, preferredSourceId).movies
 
     /**
-     * Gộp trang phim mới vào danh sách hiện có, giữ nguyên thứ tự trước đó và khử trùng lặp theo slug/id/tên chuẩn hóa.
+     * Gộp trang phim mới vào danh sách hiện có, giữ nguyên thứ tự trước đó và khử trùng lặp theo slug/id/tên chuẩn hóa
+     * (kèm gom các phần nối tiếp của cùng series trên KKPhim).
      */
     fun mergeCatalogPages(
         existing: List<DonghuaMovie>,
         incoming: List<DonghuaMovie>
     ): List<DonghuaMovie> {
-        if (incoming.isEmpty()) return mergeMovieLists(listOf(existing))
-        if (existing.isEmpty()) return mergeMovieLists(listOf(incoming))
-        return mergeMovieLists(listOf(existing, incoming))
+        val merged = when {
+            incoming.isEmpty() -> mergeMovieLists(listOf(existing))
+            existing.isEmpty() -> mergeMovieLists(listOf(incoming))
+            else -> mergeMovieLists(listOf(existing, incoming))
+        }
+        return collapseSeriesDuplicates(merged, onlyForSourceId = KKPhimSourceProvider.SOURCE_ID)
     }
 
     /**
@@ -1473,7 +1683,7 @@ object CatalogQueryEngine {
                 .filter { it.second > 0 }
                 .toList()
 
-            return when (sortMode) {
+            val sortedSearch = when (sortMode) {
                 CatalogSortMode.DEFAULT -> scored
                     .sortedWith(
                         Comparator { a, b ->
@@ -1507,6 +1717,11 @@ object CatalogQueryEngine {
                     .map { it.first }
                     .sortedBy { VietnameseSearch.removeVietnameseTones(it.title) }
             }
+            return if (MovieRepository.hasExplicitSeasonHint(cleanSearch)) {
+                sortedSearch
+            } else {
+                MovieRepository.collapseSeriesDuplicates(sortedSearch, onlyForSourceId = KKPhimSourceProvider.SOURCE_ID)
+            }
         }
 
         val genreFiltered = if (selectedGenre != "Tất cả") {
@@ -1526,7 +1741,10 @@ object CatalogQueryEngine {
             allMovies
         }
 
-        val dedupedGenreFiltered = MovieRepository.mergeMovieLists(listOf(genreFiltered))
+        val dedupedGenreFiltered = MovieRepository.collapseSeriesDuplicates(
+            MovieRepository.mergeMovieLists(listOf(genreFiltered)),
+            onlyForSourceId = KKPhimSourceProvider.SOURCE_ID
+        )
 
         val audioAndStatusFiltered = if (audioFilter == CatalogAudioFilter.ALL && statusFilter == CatalogStatusFilter.ALL) {
             dedupedGenreFiltered
