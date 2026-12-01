@@ -18,7 +18,7 @@ import java.net.URI
 import java.net.URLEncoder
 
 /**
- * Triển khai đầy đủ [MovieSourceProvider] cho https://yanhh3d.now/ (Laravel SSR + AJAX + StreamRPT1/FB/Embed).
+ * Triển khai đầy đủ [MovieSourceProvider] cho https://yanhh3d.you/ (Laravel SSR + AJAX + StreamRPT1/FB/Embed).
  * - Khai thác Spotlight (`#trending-home`), Mới cập nhật, Top 10 BXH (`#top-viewed-day`),
  *   18+ danh mục/thể loại phân trang, Lịch chiếu AJAX CSRF (`/ajax/sever/load-lich-chieu`),
  *   Tìm kiếm HTML (`/search?keysearch=`) + AJAX JSON (`/ajax/search/suggest`),
@@ -29,7 +29,7 @@ import java.net.URLEncoder
  */
 object YanHh3dNowSourceProvider : MovieSourceProvider {
 
-    const val YAN_NOW_BASE = "https://yanhh3d.now"
+    const val YAN_NOW_BASE = "https://yanhh3d.you"
     const val SOURCE_ID = "YanHH3DNow"
     const val SOURCE_NAME = "YanHH3D Now"
 
@@ -483,10 +483,10 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         }
 
         val hasServerFragment = raw.contains("#now:")
-        val watchPageUrl = raw.substringBefore("#now:").trim()
+        val watchPageUrl = YanHh3dNowScraper.migrateLegacyDomainUrl(raw.substringBefore("#now:").trim())
         val serverKey = if (hasServerFragment) "now:${raw.substringAfter("#now:").trim()}" else "now:AUTO"
 
-        val sr = if (watchPageUrl.contains("yanhh3d.now", ignoreCase = true) || hasServerFragment) {
+        val sr = if (YanHh3dNowScraper.isYanNowUrl(watchPageUrl) || hasServerFragment) {
             YanHh3dNowScraper.resolveStream(
                 watchPageUrl = watchPageUrl,
                 serverKey = serverKey,

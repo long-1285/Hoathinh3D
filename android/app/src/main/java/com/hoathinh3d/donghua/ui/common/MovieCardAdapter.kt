@@ -2,9 +2,11 @@ package com.hoathinh3d.donghua.ui.common
 
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -33,7 +35,8 @@ class MovieCardAdapter(
     private val fixedWidthDp: Int? = null,
     private val onSelect: (DonghuaMovie) -> Unit,
     private val onToggleFavorite: (DonghuaMovie) -> Unit,
-    private val onLongSelect: ((DonghuaMovie) -> Unit)? = null
+    private val onLongSelect: ((DonghuaMovie) -> Unit)? = null,
+    private val onRemove: ((DonghuaMovie) -> Unit)? = null
 ) : ListAdapter<DonghuaMovie, MovieCardAdapter.VH>(DIFF) {
 
     var palette: ThemePalette = ThemeManager.palette("pearl")
@@ -178,6 +181,12 @@ class MovieCardAdapter(
                 width = heartSize
                 height = heartSize
             }
+            val removeSize = ThemeManager.dp(ctx, if (isCompactPhoneGrid) 23f else 26f)
+            b.btnRemoveCard.layoutParams = b.btnRemoveCard.layoutParams.apply {
+                width = removeSize
+                height = removeSize
+            }
+            b.btnRemoveCard.textSize = if (isCompactPhoneGrid) 9.5f else 10.5f
         }
 
         val cardKey = "${palette.preset.wireValue}_${palette.isDark}_${palette.glassOpacityPct}_${isTvMode}_$reducedMotion"
@@ -290,12 +299,36 @@ class MovieCardAdapter(
         b.btnFavHeart.isFocusable = !isTvMode
         b.btnFavHeart.isFocusableInTouchMode = false
         b.btnFavHeart.setOnClickListener { onToggleFavorite(movie) }
+        val favLp = b.btnFavHeart.layoutParams as? FrameLayout.LayoutParams
+        if (onRemove != null) {
+            b.btnRemoveCard.visibility = View.VISIBLE
+            b.btnRemoveCard.isFocusable = !isTvMode
+            b.btnRemoveCard.isFocusableInTouchMode = false
+            b.btnRemoveCard.setOnClickListener { onRemove.invoke(movie) }
+            if (favLp != null && favLp.gravity != (Gravity.BOTTOM or Gravity.END)) {
+                favLp.gravity = Gravity.BOTTOM or Gravity.END
+                favLp.bottomMargin = ThemeManager.dp(ctx, 10f)
+                favLp.marginEnd = ThemeManager.dp(ctx, 6f)
+                b.btnFavHeart.layoutParams = favLp
+            }
+        } else {
+            b.btnRemoveCard.visibility = View.GONE
+            b.btnRemoveCard.setOnClickListener(null)
+            if (favLp != null && favLp.gravity != (Gravity.TOP or Gravity.END)) {
+                favLp.gravity = Gravity.TOP or Gravity.END
+                favLp.topMargin = ThemeManager.dp(ctx, 6f)
+                favLp.bottomMargin = 0
+                favLp.marginEnd = ThemeManager.dp(ctx, 6f)
+                b.btnFavHeart.layoutParams = favLp
+            }
+        }
         ThemeManager.attachTvCardFocusEffect(b.cardRoot, enableScale = isTvMode && !reducedMotion)
     }
 }
 
 class ContinueWatchingAdapter(
-    private val onQuickPlay: (WatchProgress) -> Unit
+    private val onQuickPlay: (WatchProgress) -> Unit,
+    private val onRemove: ((WatchProgress) -> Unit)? = null
 ) : ListAdapter<WatchProgress, ContinueWatchingAdapter.VH>(DIFF) {
 
     var palette: ThemePalette = ThemeManager.palette("pearl")
@@ -356,6 +389,15 @@ class ContinueWatchingAdapter(
                 .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                 .error(R.drawable.bg_poster_placeholder)
             if (reducedMotion) req.dontAnimate().into(b.imgContinuePoster) else req.into(b.imgContinuePoster)
+        }
+        if (onRemove != null) {
+            b.btnRemoveContinue.visibility = View.VISIBLE
+            b.btnRemoveContinue.isFocusable = !isTvMode
+            b.btnRemoveContinue.isFocusableInTouchMode = false
+            b.btnRemoveContinue.setOnClickListener { onRemove.invoke(prog) }
+        } else {
+            b.btnRemoveContinue.visibility = View.GONE
+            b.btnRemoveContinue.setOnClickListener(null)
         }
         b.continueCardRoot.setOnClickListener { onQuickPlay(prog) }
         ThemeManager.attachTvCardFocusEffect(b.continueCardRoot, enableScale = isTvMode && !reducedMotion)

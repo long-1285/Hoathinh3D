@@ -64,7 +64,7 @@ object CustomSourceParser {
                     hintCount = Regex("\"slug\"").findAll(trimmed).count().coerceAtLeast(10)
                     "KKPhim API + HLS"
                 }
-                normalized.contains("yanhh3d.now", ignoreCase = true) -> {
+                YanHh3dNowScraper.isYanNowUrl(normalized) -> {
                     hintCount = Jsoup.parse(body, normalized).select(".flw-item").size
                     "Laravel Scraper + StreamRPT"
                 }
@@ -223,8 +223,12 @@ object CustomSourceParser {
             if (url.contains("kkphim", ignoreCase = true) || url.contains("phimapi.com", ignoreCase = true)) {
                 return KKPhimSourceProvider.fetchCategoriesForApp(forceRefresh = forceRefresh)
             }
-            if (url.contains("yanhh3d.now", ignoreCase = true)) {
-                return YanHh3dNowScraper.fetchCategories(origin, source.name, forceRefresh = forceRefresh)
+            if (YanHh3dNowScraper.isYanNowUrl(url)) {
+                return YanHh3dNowScraper.fetchCategories(
+                    YanHh3dNowScraper.migrateLegacyDomainUrl(origin),
+                    source.name,
+                    forceRefresh = forceRefresh
+                )
             }
             val body = HttpClientProvider.getText(url, timeoutMs = 6500L)
             if (url.contains("yanhh3d", ignoreCase = true) || body.contains("/wp-json/wp/v2/")) {
@@ -368,11 +372,11 @@ object CustomSourceParser {
         if (rawSpec.isBlank() || genre.id == "Tất cả") {
             return fetchMoviesByUrl(normalizeUrl(source.url), source, page = page, forcedGenre = null)
         }
-        if (origin.contains("yanhh3d.now", ignoreCase = true) && !rawSpec.startsWith("http", true)) {
+        if (YanHh3dNowScraper.isYanNowUrl(origin) && !rawSpec.startsWith("http", true)) {
             val res = YanHh3dNowScraper.fetchMoviesByPath(
                 path = rawSpec,
                 page = page,
-                baseUrl = origin,
+                baseUrl = YanHh3dNowScraper.migrateLegacyDomainUrl(origin),
                 sourceName = source.name,
                 forcedGenre = genre.id
             )
@@ -429,11 +433,11 @@ object CustomSourceParser {
                     return CatalogPageResult(mapped, page, totalPages.coerceAtLeast(page))
                 }
             }
-            if (pagedUrl.contains("yanhh3d.now", ignoreCase = true) && forcedGenre == null) {
+            if (YanHh3dNowScraper.isYanNowUrl(pagedUrl) && forcedGenre == null) {
                 val res = YanHh3dNowScraper.fetchMoviesByPath(
                     path = "moi-cap-nhat",
                     page = page,
-                    baseUrl = extractOrigin(pagedUrl),
+                    baseUrl = YanHh3dNowScraper.migrateLegacyDomainUrl(extractOrigin(pagedUrl)),
                     sourceName = source.name
                 )
                 return CatalogPageResult(res.movies, page, res.totalPages.coerceAtLeast(if (res.movies.isNotEmpty()) page else 1))
@@ -470,8 +474,12 @@ object CustomSourceParser {
                 url.contains("kkphim", ignoreCase = true) || url.contains("phimapi.com", ignoreCase = true) -> {
                     KKPhimSourceProvider.searchAsDonghuaMovies(query)
                 }
-                url.contains("yanhh3d.now", ignoreCase = true) -> {
-                    YanHh3dNowScraper.searchMovies(query, extractOrigin(url), source.name)
+                YanHh3dNowScraper.isYanNowUrl(url) -> {
+                    YanHh3dNowScraper.searchMovies(
+                        query,
+                        YanHh3dNowScraper.migrateLegacyDomainUrl(extractOrigin(url)),
+                        source.name
+                    )
                 }
                 url.contains("yanhh3d", ignoreCase = true) -> {
                     YanHh3dScraper.fetchMovies(

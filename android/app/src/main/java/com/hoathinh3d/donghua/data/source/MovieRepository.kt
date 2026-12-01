@@ -106,7 +106,7 @@ object MovieRepository {
             low.contains("yanhh3d.") ||
             low.contains("googleusercontent.com")
         ) {
-            return url
+            return YanHh3dNowScraper.migrateLegacyDomainUrl(url)
         }
         return "https://wsrv.nl/?url=${URLEncoder.encode(url, "UTF-8")}&w=$width&output=webp&q=82"
     }
@@ -1242,8 +1242,8 @@ object MovieRepository {
         val isKkPhimEnabled = allSources.any { it.id == KKPhimSourceProvider.SOURCE_ID && it.enabled }
 
         val isYanNowMovie = movie?.sources?.any { it.contains("YanHH3D Now", true) || it == "YanHH3DNow" } == true ||
-            movie?.yanUrl?.contains("yanhh3d.now", ignoreCase = true) == true ||
-            movie?.wpSources?.any { it.baseUrl == YanHh3dNowScraper.YAN_NOW_BASE } == true
+            YanHh3dNowScraper.isYanNowUrl(movie?.yanUrl) ||
+            movie?.wpSources?.any { YanHh3dNowScraper.isYanNowUrl(it.baseUrl) } == true
         val isYanNowEnabled = allSources.any { it.id == "YanHH3DNow" && it.enabled }
 
         val isYanMovie = movie?.sources?.any { it.contains("YanHH3D VIP", true) || it == "YanHH3D" } == true ||
@@ -1321,8 +1321,9 @@ object MovieRepository {
                 async {
                     if (isYanNowMovie || isYanNowEnabled) {
                         val res = withTimeoutOrNull(9000L) {
-                            val nowUrl = movie?.wpSources?.firstOrNull { it.baseUrl == YanHh3dNowScraper.YAN_NOW_BASE }?.url
-                                ?: movie?.yanUrl?.takeIf { it.contains("yanhh3d.now", ignoreCase = true) }
+                            val nowUrl = (movie?.wpSources?.firstOrNull { YanHh3dNowScraper.isYanNowUrl(it.baseUrl) }?.url
+                                ?: movie?.yanUrl?.takeIf { YanHh3dNowScraper.isYanNowUrl(it) })
+                                ?.let { YanHh3dNowScraper.migrateLegacyDomainUrl(it) }
                             YanHh3dNowScraper.fetchMovieDetail(
                                 slug = slug,
                                 movieUrl = nowUrl,

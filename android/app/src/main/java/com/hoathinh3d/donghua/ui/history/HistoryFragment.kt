@@ -54,7 +54,8 @@ class HistoryFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                 }
             },
             onToggleFavorite = { movie -> h.toggleFavorite(movie.id) },
-            onLongSelect = { movie -> showHistoryItemActions(h, movie) }
+            onLongSelect = { movie -> showHistoryItemActions(h, movie) },
+            onRemove = { movie -> h.removeHistoryItem(movie.id) }
         )
         currentSpan = DeviceProfileResolver.gridSpanCount(h.getState().resolvedDevice)
         binding.rvHistory.layoutManager = GridLayoutManager(requireContext(), currentSpan)

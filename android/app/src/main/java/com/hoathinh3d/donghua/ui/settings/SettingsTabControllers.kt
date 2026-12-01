@@ -487,7 +487,7 @@ class SourcesSettingsTabController {
             setPadding(0, ThemeManager.dp(ctx, 8f), 0, ThemeManager.dp(ctx, 8f))
         }
         val presets = listOf(
-            listOf("🚀 yanhh3d.now (4K)", "https://yanhh3d.now", "YanHH3D Now", "Laravel Scraper + StreamRPT", "4K HDR", "yanhh3d.now"),
+            listOf("🚀 yanhh3d.you (4K)", "https://yanhh3d.you", "YanHH3D Now", "Laravel Scraper + StreamRPT", "4K HDR", "yanhh3d.you"),
             listOf("👑 yanhh3d.ee", "https://yanhh3d.ee", "YanHH3D VIP", "WP Scraper + AJAX", "4K 60FPS", "yanhh3d.ee"),
             listOf("🎬 500phim.net", "https://www.500phim.net", "500Phim", "Next.js RSC + HLS/Sniffer", "4K 60FPS", "500phim.net"),
             listOf("🎞 phim.nguonc.com", "https://phim.nguonc.com", "NguonC", "JSON API + StreamC/Sniffer", "4K 60FPS", "phim.nguonc.com"),

@@ -110,6 +110,24 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_fav_heart_outline" />
 
+        <!-- Corner Remove Button (hiển thị ở Lịch sử xem để xóa từng phim) -->
+        <TextView
+            android:id="@+id/btnRemoveCard"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="6dp"
+            android:background="@drawable/bg_poster_remove_x"
+            android:clickable="true"
+            android:contentDescription="Xóa khỏi lịch sử"
+            android:focusable="false"
+            android:gravity="center"
+            android:text="X"
+            android:textColor="#FFE4E6"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Rating Badge -->
         <TextView
             android:id="@+id/txtRatingBadge"

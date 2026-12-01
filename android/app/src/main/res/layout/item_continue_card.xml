@@ -40,6 +40,23 @@
                 app:srcCompat="@drawable/ic_play_arrow_sm" />
         </FrameLayout>
 
+        <TextView
+            android:id="@+id/btnRemoveContinue"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="5dp"
+            android:background="@drawable/bg_poster_remove_x"
+            android:clickable="true"
+            android:contentDescription="Xóa khỏi tiếp tục xem"
+            android:focusable="false"
+            android:gravity="center"
+            android:text="X"
+            android:textColor="#FFE4E6"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <ProgressBar
             android:id="@+id/progressContinue"
             style="?android:attr/progressBarStyleHorizontal"

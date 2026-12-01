@@ -5,7 +5,7 @@ object InitialData {
         DonghuaSource(
             id = "YanHH3DNow",
             name = "YanHH3D Now",
-            url = "https://yanhh3d.now",
+            url = "https://yanhh3d.you",
             type = "Laravel Scraper + StreamRPT",
             ping = "11ms",
             quality = "4K HDR",
@@ -121,8 +121,8 @@ object InitialData {
             genres = listOf("Tu Tiên", "Huyền Huyễn", "Xuyên Không", "Luyện Cấp"),
             scheduleDay = "Chủ Nhật",
             scheduleTime = "09:00",
-            poster = "https://yanhh3d.now/storage/movies/dau-pha-thuong-khung-phan-5-6-1791693464.jpg",
-            thumb = "https://yanhh3d.now/storage/movies/dau-pha-thuong-khung-phan-5-6-1791693464.jpg",
+            poster = "https://yanhh3d.you/storage/movies/dau-pha-thuong-khung-phan-5-6-1791693464.jpg",
+            thumb = "https://yanhh3d.you/storage/movies/dau-pha-thuong-khung-phan-5-6-1791693464.jpg",
             streamIndex = 0
         ),
         DonghuaMovie(
@@ -142,8 +142,8 @@ object InitialData {
             genres = listOf("Tu Tiên", "Kiếm Hiệp", "Luyện Cấp"),
             scheduleDay = "Thứ 7",
             scheduleTime = "10:00",
-            poster = "https://yanhh3d.now/storage/movies/pham-nhan-tu-tien-1782552683.jpg",
-            thumb = "https://yanhh3d.now/storage/movies/pham-nhan-tu-tien-1782552683.jpg",
+            poster = "https://yanhh3d.you/storage/movies/pham-nhan-tu-tien-1782552683.jpg",
+            thumb = "https://yanhh3d.you/storage/movies/pham-nhan-tu-tien-1782552683.jpg",
             streamIndex = 1
         ),
         DonghuaMovie(
@@ -163,8 +163,8 @@ object InitialData {
             genres = listOf("Tu Tiên", "Huyền Huyễn", "Trùng Sinh"),
             scheduleDay = "Thứ 2",
             scheduleTime = "09:30",
-            poster = "https://yanhh3d.now/storage/movies/tien-nghich-1793526733.png",
-            thumb = "https://yanhh3d.now/storage/movies/tien-nghich-1793526733.png",
+            poster = "https://yanhh3d.you/storage/movies/tien-nghich-1793526733.png",
+            thumb = "https://yanhh3d.you/storage/movies/tien-nghich-1793526733.png",
             streamIndex = 2
         ),
         DonghuaMovie(
@@ -184,8 +184,8 @@ object InitialData {
             genres = listOf("Huyền Huyễn", "Tu Tiên", "Thần Thoại"),
             scheduleDay = "Thứ 6",
             scheduleTime = "09:00",
-            poster = "https://yanhh3d.now/storage/movies/the-gioi-hoan-my-1782129775.png",
-            thumb = "https://yanhh3d.now/storage/movies/the-gioi-hoan-my-1782129775.png",
+            poster = "https://yanhh3d.you/storage/movies/the-gioi-hoan-my-1782129775.png",
+            thumb = "https://yanhh3d.you/storage/movies/the-gioi-hoan-my-1782129775.png",
             streamIndex = 3
         ),
         DonghuaMovie(
@@ -205,8 +205,8 @@ object InitialData {
             genres = listOf("Khoa Huyễn", "Tu Tiên", "Luyện Cấp"),
             scheduleDay = "Thứ 4",
             scheduleTime = "10:00",
-            poster = "https://yanhh3d.now/storage/movies/thon-phe-tinh-khong-1794217655.png",
-            thumb = "https://yanhh3d.now/storage/movies/thon-phe-tinh-khong-1794217655.png",
+            poster = "https://yanhh3d.you/storage/movies/thon-phe-tinh-khong-1794217655.png",
+            thumb = "https://yanhh3d.you/storage/movies/thon-phe-tinh-khong-1794217655.png",
             streamIndex = 0
         ),
         DonghuaMovie(
@@ -226,8 +226,8 @@ object InitialData {
             genres = listOf("Huyền Huyễn", "Tu Tiên", "Thần Thoại"),
             scheduleDay = "Thứ 4",
             scheduleTime = "09:30",
-            poster = "https://yanhh3d.now/storage/movies/gia-thien-1782129259.jpg",
-            thumb = "https://yanhh3d.now/storage/movies/gia-thien-1782129259.jpg",
+            poster = "https://yanhh3d.you/storage/movies/gia-thien-1782129259.jpg",
+            thumb = "https://yanhh3d.you/storage/movies/gia-thien-1782129259.jpg",
             streamIndex = 1
         ),
         DonghuaMovie(
@@ -247,8 +247,8 @@ object InitialData {
             genres = listOf("Tu Tiên", "Trùng Sinh", "Huyền Huyễn"),
             scheduleDay = "Thứ 3",
             scheduleTime = "10:00",
-            poster = "https://yanhh3d.now/storage/movies/van-gioi-doc-ton-1784280973.jpg",
-            thumb = "https://yanhh3d.now/storage/movies/van-gioi-doc-ton-1784280973.jpg",
+            poster = "https://yanhh3d.you/storage/movies/van-gioi-doc-ton-1784280973.jpg",
+            thumb = "https://yanhh3d.you/storage/movies/van-gioi-doc-ton-1784280973.jpg",
             streamIndex = 2
         ),
         DonghuaMovie(
@@ -268,8 +268,8 @@ object InitialData {
             genres = listOf("Tu Tiên", "Hài Hước / Luyện Cấp"),
             scheduleDay = "Thứ 5",
             scheduleTime = "10:00",
-            poster = "https://yanhh3d.now/storage/movies/luyen-khi-muoi-van-nam-1737639036.jpg",
-            thumb = "https://yanhh3d.now/storage/movies/luyen-khi-muoi-van-nam-1737639036.jpg",
+            poster = "https://yanhh3d.you/storage/movies/luyen-khi-muoi-van-nam-1737639036.jpg",
+            thumb = "https://yanhh3d.you/storage/movies/luyen-khi-muoi-van-nam-1737639036.jpg",
             streamIndex = 3
         )
     )

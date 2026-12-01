@@ -937,14 +937,19 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             val h = host
             val ctx = parent.context
 
-            continueAdapter = ContinueWatchingAdapter { prog ->
-                val activeHost = host ?: return@ContinueWatchingAdapter
-                val matched = activeHost.resolveMovieForProgress(prog)
-                val matchedSrvIdx = matched.serverGroups
-                    ?.indexOfFirst { it.serverName.equals(prog.server, ignoreCase = true) }
-                    ?.takeIf { it >= 0 } ?: -1
-                activeHost.quickPlayMovie(matched, prog.episode, matchedSrvIdx, prog.currentTime)
-            }
+            continueAdapter = ContinueWatchingAdapter(
+                onQuickPlay = { prog ->
+                    val activeHost = host ?: return@ContinueWatchingAdapter
+                    val matched = activeHost.resolveMovieForProgress(prog)
+                    val matchedSrvIdx = matched.serverGroups
+                        ?.indexOfFirst { it.serverName.equals(prog.server, ignoreCase = true) }
+                        ?.takeIf { it >= 0 } ?: -1
+                    activeHost.quickPlayMovie(matched, prog.episode, matchedSrvIdx, prog.currentTime)
+                },
+                onRemove = { prog ->
+                    host?.removeHistoryItem(prog.donghuaId)
+                }
+            )
             b.rvContinue.layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
             b.rvContinue.adapter = continueAdapter
 

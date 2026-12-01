@@ -346,7 +346,11 @@ class NguonCApiAndRepoTest {
             MovieRepository.getOptimizedPosterUrl("https://phimimg.com/upload/poster.jpg")
         )
         assertEquals(
-            "https://yanhh3d.now/storage/poster.png",
+            "https://yanhh3d.you/storage/poster.png",
+            MovieRepository.getOptimizedPosterUrl("https://yanhh3d.you/storage/poster.png")
+        )
+        assertEquals(
+            "https://yanhh3d.you/storage/poster.png",
             MovieRepository.getOptimizedPosterUrl("https://yanhh3d.now/storage/poster.png")
         )
         assertTrue(

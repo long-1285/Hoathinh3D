@@ -130,7 +130,13 @@ class YanHh3dNowSourceProviderTest {
         )
         assertNotNull(ExoPlayerStreamHelper.createHttpDataSourceFactory(vs))
 
-        assertTrue(InitialData.DEFAULT_BUILT_IN_SOURCES.any { it.id == "YanHH3DNow" && it.url == "https://yanhh3d.now" })
+        assertTrue(InitialData.DEFAULT_BUILT_IN_SOURCES.any { it.id == "YanHH3DNow" && it.url == "https://yanhh3d.you" })
         assertFalse(InitialData.DEFAULT_BUILT_IN_SOURCES.any { it.id == "VSMov" || it.url.contains("vsmov.com", true) })
+        assertTrue(YanHh3dNowScraper.isYanNowUrl("https://yanhh3d.you/tien-nghich"))
+        assertTrue(YanHh3dNowScraper.isYanNowUrl("https://yanhh3d.now/tien-nghich"))
+        assertEquals(
+            "https://yanhh3d.you/tien-nghich/tap-1",
+            YanHh3dNowScraper.migrateLegacyDomainUrl("https://yanhh3d.now/tien-nghich/tap-1")
+        )
     }
 }

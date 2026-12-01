@@ -410,13 +410,14 @@ class PrefsStoreTest {
             .apply()
         PrefsStore.initForTest(v58Prefs)
         val upgradedSources = PrefsStore.getSources()
+        assertTrue(upgradedSources.any { it.id == "YanHH3DNow" && it.url == "https://yanhh3d.you" })
         assertTrue(upgradedSources.any { it.id == "Phim500" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "NguonC" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "KKPhim" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "custom1" && it.isCustom })
         assertFalse(upgradedSources.any { it.id == "VSMov" })
 
-        // Verify v70 migration removes legacy VSMov built-in and resets preferredSource if it was VSMov
+        // Verify v70 + v79 migration removes legacy VSMov built-in, resets preferredSource, and upgrades yanhh3d.now -> yanhh3d.you
         val v69Prefs = InMemorySharedPrefs()
         v69Prefs.edit()
             .putString(PrefsStore.Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
@@ -425,14 +426,34 @@ class PrefsStoreTest {
             .putString(PrefsStore.Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
             .putString(
                 PrefsStore.Keys.SOURCES,
-                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"","enabled":true,"isCustom":false},{"id":"VSMov","name":"VSMov","url":"https://vsmov.com","type":"JSON","ping":"15ms","quality":"FHD","desc":"","enabled":true,"isCustom":false}]"""
+                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"yanhh3d.now","enabled":false,"isCustom":false},{"id":"VSMov","name":"VSMov","url":"https://vsmov.com","type":"JSON","ping":"15ms","quality":"FHD","desc":"","enabled":true,"isCustom":false}]"""
             )
             .putString(PrefsStore.Keys.SETTINGS, """{"preferredSource":"VSMov"}""")
             .apply()
         PrefsStore.initForTest(v69Prefs)
         val v70Sources = PrefsStore.getSources()
         assertFalse(v70Sources.any { it.id == "VSMov" })
+        val migratedYan = v70Sources.first { it.id == "YanHH3DNow" }
+        assertEquals("https://yanhh3d.you", migratedYan.url)
+        assertFalse(migratedYan.enabled)
         assertEquals("YanHH3DNow", PrefsStore.getSettings().preferredSource)
+
+        // Verify v79 migration updates already-upgraded v70 saved sources from yanhh3d.now -> yanhh3d.you
+        val v78Prefs = InMemorySharedPrefs()
+        v78Prefs.edit()
+            .putString(PrefsStore.Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+            .putString(PrefsStore.Keys.SOURCES_V57_WITH_VSMOV, "1")
+            .putString(PrefsStore.Keys.SOURCES_V59_WITH_500PHIM, "1")
+            .putString(PrefsStore.Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+            .putString(PrefsStore.Keys.SOURCES_V70_NO_VSMOV, "1")
+            .putString(
+                PrefsStore.Keys.SOURCES,
+                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"","enabled":true,"isCustom":false}]"""
+            )
+            .apply()
+        PrefsStore.initForTest(v78Prefs)
+        val v79Sources = PrefsStore.getSources()
+        assertEquals("https://yanhh3d.you", v79Sources.first { it.id == "YanHH3DNow" }.url)
     }
 
     @Test

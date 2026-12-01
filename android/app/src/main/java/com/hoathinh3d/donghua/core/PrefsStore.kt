@@ -56,6 +56,7 @@ object PrefsStore {
         const val SOURCES_V59_WITH_500PHIM = "hh3d_sources_v59_with_500phim"
         const val SOURCES_V61_WITH_NGUONC_KKPHIM = "hh3d_sources_v61_with_nguonc_kkphim"
         const val SOURCES_V70_NO_VSMOV = "hh3d_sources_v70_no_vsmov"
+        const val SOURCES_V79_YAN_YOU = "hh3d_sources_v79_yan_you"
         const val APPEARANCE_DEFAULTS_V45 = "hh3d_appearance_defaults_v45"
         const val APPEARANCE_TWO_MODES_V51 = "hh3d_appearance_2modes_v51"
         const val QUALITY_AUTO_DEFAULT_V55 = "hh3d_quality_auto_default_v55"
@@ -802,6 +803,7 @@ object PrefsStore {
                                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
+                                .putString(Keys.SOURCES_V79_YAN_YOU, "1")
                                 .apply()
                             cachedSources = migrated
                             return migrated
@@ -809,11 +811,22 @@ object PrefsStore {
                         if (!prefs.contains(Keys.SOURCES_V57_WITH_VSMOV) ||
                             !prefs.contains(Keys.SOURCES_V59_WITH_500PHIM) ||
                             !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM) ||
-                            !prefs.contains(Keys.SOURCES_V70_NO_VSMOV)
+                            !prefs.contains(Keys.SOURCES_V70_NO_VSMOV) ||
+                            !prefs.contains(Keys.SOURCES_V79_YAN_YOU)
                         ) {
                             val cleaned = list.filterNot {
                                 !it.isCustom && (it.id.equals("VSMov", ignoreCase = true) ||
                                     it.url.contains("vsmov.com", ignoreCase = true))
+                            }.map { src ->
+                                if (src.id == "YanHH3DNow" || src.url.contains("yanhh3d.now", ignoreCase = true)) {
+                                    src.copy(
+                                        url = com.hoathinh3d.donghua.data.source.YanHh3dNowScraper.migrateLegacyDomainUrl(src.url)
+                                            .ifBlank { com.hoathinh3d.donghua.data.source.YanHh3dNowScraper.YAN_NOW_BASE },
+                                        desc = src.desc.replace("yanhh3d.now", "yanhh3d.you", ignoreCase = true)
+                                    )
+                                } else {
+                                    src
+                                }
                             }
                             val existingIds = cleaned.map { it.id }.toHashSet()
                             val missingBuiltIns = InitialData.DEFAULT_BUILT_IN_SOURCES.filter { !existingIds.contains(it.id) }
@@ -828,6 +841,7 @@ object PrefsStore {
                                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
+                                .putString(Keys.SOURCES_V79_YAN_YOU, "1")
                                 .apply()
                             cachedSources = merged
                             return merged
@@ -845,6 +859,7 @@ object PrefsStore {
                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
+                .putString(Keys.SOURCES_V79_YAN_YOU, "1")
                 .apply()
             saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
             return InitialData.DEFAULT_BUILT_IN_SOURCES

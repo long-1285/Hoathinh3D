@@ -24,7 +24,7 @@ import java.text.Normalizer
 import kotlin.math.floor
 
 /**
- * Scraper & Stream Resolver chuyên sâu cho https://yanhh3d.now (Laravel + StreamRPT1/FB/StreamC).
+ * Scraper & Stream Resolver chuyên sâu cho https://yanhh3d.you (Laravel + StreamRPT1/FB/StreamC).
  * Hỗ trợ:
  * - Lấy toàn bộ 18+ phân loại, lọc trang chủ, tìm kiếm và phân trang
  * - Lấy lịch chiếu 7 ngày qua CSRF + AJAX `/ajax/sever/load-lich-chieu`
@@ -32,7 +32,21 @@ import kotlin.math.floor
  * - Giải mã trực tiếp streamrpt1 `data-obf -> pU (stream-plain)` (#EXTM3U) và `play-fb-v8 -> cccc` (.mp4)
  */
 object YanHh3dNowScraper {
-    const val YAN_NOW_BASE = "https://yanhh3d.now"
+    const val YAN_NOW_BASE = "https://yanhh3d.you"
+    private const val LEGACY_YAN_NOW_HOST = "yanhh3d.now"
+    private val LEGACY_YAN_NOW_REGEX = Regex("""https?://(www\.)?yanhh3d\.now""", RegexOption.IGNORE_CASE)
+
+    fun isYanNowUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return url.contains("yanhh3d.you", ignoreCase = true) ||
+            url.contains(LEGACY_YAN_NOW_HOST, ignoreCase = true)
+    }
+
+    fun migrateLegacyDomainUrl(url: String): String {
+        if (url.isBlank() || !url.contains(LEGACY_YAN_NOW_HOST, ignoreCase = true)) return url
+        return url.replace(LEGACY_YAN_NOW_REGEX, YAN_NOW_BASE)
+            .replace(LEGACY_YAN_NOW_HOST, "yanhh3d.you", ignoreCase = true)
+    }
     private const val CACHE_TTL_MS = 60L * 60L * 1000L
     private const val STREAM_CACHE_TTL_MS = 6L * 60L * 1000L
     private const val WATCH_BTNS_CACHE_TTL_MS = 15L * 60L * 1000L
@@ -967,8 +981,8 @@ object YanHh3dNowScraper {
         fallbackDesc: String = "",
         preloadedHtml: String? = null
     ): MovieDetailResult {
-        val cleanBase = baseUrl.trimEnd('/')
-        var targetDetailUrl = movieUrl?.takeIf { it.startsWith("http") }
+        val cleanBase = migrateLegacyDomainUrl(baseUrl).trimEnd('/')
+        var targetDetailUrl = movieUrl?.takeIf { it.startsWith("http") }?.let { migrateLegacyDomainUrl(it) }
         var prefetchedDetailHtml = preloadedHtml?.takeIf { it.isNotBlank() }.orEmpty()
         if (targetDetailUrl == null) {
             val resolved = resolveDetailPageWithHtml(slug, movieTitle, cleanBase) ?: return MovieDetailResult()
@@ -1175,16 +1189,17 @@ object YanHh3dNowScraper {
         context: Context? = null
     ): StreamResult {
         if (watchPageUrl.isBlank()) return StreamResult()
+        val normalizedWatchUrl = migrateLegacyDomainUrl(watchPageUrl)
         val btnName = serverKey.removePrefix("now:")
-        val cacheKey = "now_stream_${watchPageUrl}_$btnName"
+        val cacheKey = "now_stream_${normalizedWatchUrl}_$btnName"
         getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotBlank()) return it }
 
         return try {
-            val btns = watchButtonsCache.get(watchPageUrl)?.takeIf { it.isNotEmpty() } ?: run {
-                val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(watchPageUrl, referer = "$refererBase/", timeoutMs = 7500L)
+            val btns = watchButtonsCache.get(normalizedWatchUrl)?.takeIf { it.isNotEmpty() } ?: run {
+                val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(normalizedWatchUrl, referer = "$refererBase/", timeoutMs = 7500L)
                 parseWatchButtons(watchHtml).sortedBy { serverPriorityScore(it) }.also { parsed ->
                     if (parsed.isNotEmpty()) {
-                        watchButtonsCache.put(watchPageUrl, parsed, WATCH_BTNS_CACHE_TTL_MS)
+                        watchButtonsCache.put(normalizedWatchUrl, parsed, WATCH_BTNS_CACHE_TTL_MS)
                     }
                 }
             }
@@ -1192,12 +1207,12 @@ object YanHh3dNowScraper {
                 ?: btns.firstOrNull()
                 ?: return StreamResult()
 
-            var result = resolveDataSrc(chosen.dataSrc, watchPageUrl, context = context)
+            var result = resolveDataSrc(chosen.dataSrc, normalizedWatchUrl, context = context)
             // Nếu nút máy chủ được chọn không trả luồng trực tiếp, thử lần lượt các nút native khác cùng tập
             if (result.linkM3u8.isBlank()) {
                 for (alt in btns) {
                     if (alt.dataSrc == chosen.dataSrc || !isDirectNativeServer(alt)) continue
-                    val altRes = resolveDataSrc(alt.dataSrc, watchPageUrl, context = context)
+                    val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
                     if (altRes.linkM3u8.isNotBlank()) {
                         result = altRes
                         break
@@ -1209,7 +1224,7 @@ object YanHh3dNowScraper {
                     HeadlessWebViewSniffer.sniffVideoStream(
                         context = context,
                         embedUrl = chosen.dataSrc,
-                        refererUrl = watchPageUrl,
+                        refererUrl = normalizedWatchUrl,
                         adBlock = true,
                         timeoutMs = 6000L
                     )

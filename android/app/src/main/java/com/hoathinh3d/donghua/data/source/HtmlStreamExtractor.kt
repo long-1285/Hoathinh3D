@@ -102,8 +102,8 @@ object HtmlStreamExtractor {
     fun buildEmbedHeaders(embedUrl: String, userAgent: String = HttpClientProvider.DEFAULT_UA): Map<String, String> {
         val origin = runCatching {
             val u = URI(embedUrl)
-            if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else "https://yanhh3d.now"
-        }.getOrDefault("https://yanhh3d.now")
+            if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else "https://yanhh3d.you"
+        }.getOrDefault("https://yanhh3d.you")
         return mapOf(
             "Referer" to "$origin/",
             "Origin" to origin,
