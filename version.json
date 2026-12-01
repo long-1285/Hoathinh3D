@@ -1,11 +1,11 @@
 {
-    "versionCode":  78,
-    "versionName":  "3.8.8-v78",
-    "tag":  "v78",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v78/HoatHinh3d.apk",
+    "versionCode":  79,
+    "versionName":  "3.8.9-v79",
+    "tag":  "v79",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v79/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "bbba07fce155142156737a3878bdf386115e397d309eedd0263cfb0c88d5757b",
-    "apkSizeBytes":  12534666,
-    "changelog":  "v3.8.8-v78: Tự động ưu tiên 1080p trên thiết bị Ultra-Low RAM (MiTV4) cho YanHH3D Now và bổ sung lưu mốc Skip Outro / Auto-Next thông minh ở cuối tập.",
-    "releasedAt":  "2026-12-01T07:38:06Z"
+    "sha256":  "ae1455726c859374df3453402e1fd3bf9ad25ccec77f3dd2f21dc507c2e2d1c7",
+    "apkSizeBytes":  12538235,
+    "changelog":  "v3.8.9-v79: Chuyen doi ten mien YanHH3D Now sang https://yanhh3d.you/ (tu dong migrate du lieu cu) va them nut dau X tren goc poster Tiep tuc xem / Lich su xem de xoa tung phim.",
+    "releasedAt":  "2026-12-01T09:30:04Z"
 }
