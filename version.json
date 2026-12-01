@@ -1,11 +1,11 @@
 {
-    "versionCode":  71,
-    "versionName":  "3.8.1-v71",
-    "tag":  "v71",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v71/HoatHinh3d.apk",
+    "versionCode":  72,
+    "versionName":  "3.8.2-v72",
+    "tag":  "v72",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v72/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "543b343b01ba490f7665d139f4437896dd456b184b5468009a69773f75b343c3",
-    "apkSizeBytes":  12497662,
-    "changelog":  "v3.8.1-v71: Khai thác triệt để yanhh3d.ee qua MovieSourceProvider, sửa lỗi co dòng Cài đặt \u0026 Yêu thích trên điện thoại, làm nổi bật nút Thoát MiTV4 và tăng độ mờ nền bảng Chọn nguồn \u0026 thanh điều hướng đáy.",
-    "releasedAt":  "2026-12-01T02:39:42Z"
+    "sha256":  "c6692123b369d9baec113681edda939390d3d9c606fe0c1e9a6833209945da82",
+    "apkSizeBytes":  12497887,
+    "changelog":  "v3.8.2-v72: Bo 3 muc thua tren thanh trai MiTV4, doi nut goc phai thanh Tim kiem, tu dong chuyen tab khi focus khong can bam OK, sua de chu Tiep tuc xem \u0026 trung lap phim",
+    "releasedAt":  "2026-12-01T03:38:11Z"
 }
