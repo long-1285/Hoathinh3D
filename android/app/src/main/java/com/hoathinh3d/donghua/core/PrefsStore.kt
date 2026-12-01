@@ -54,6 +54,7 @@ object PrefsStore {
         const val SOURCES_V57_WITH_VSMOV = "hh3d_sources_v57_with_vsmov"
         const val SOURCES_V59_WITH_500PHIM = "hh3d_sources_v59_with_500phim"
         const val SOURCES_V61_WITH_NGUONC_KKPHIM = "hh3d_sources_v61_with_nguonc_kkphim"
+        const val SOURCES_V70_NO_VSMOV = "hh3d_sources_v70_no_vsmov"
         const val APPEARANCE_DEFAULTS_V45 = "hh3d_appearance_defaults_v45"
         const val APPEARANCE_TWO_MODES_V51 = "hh3d_appearance_2modes_v51"
         const val QUALITY_AUTO_DEFAULT_V55 = "hh3d_quality_auto_default_v55"
@@ -749,26 +750,33 @@ object PrefsStore {
                                 .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
                                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                                .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                                 .apply()
                             cachedSources = migrated
                             return migrated
                         }
                         if (!prefs.contains(Keys.SOURCES_V57_WITH_VSMOV) ||
                             !prefs.contains(Keys.SOURCES_V59_WITH_500PHIM) ||
-                            !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM)
+                            !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM) ||
+                            !prefs.contains(Keys.SOURCES_V70_NO_VSMOV)
                         ) {
-                            val existingIds = list.map { it.id }.toHashSet()
+                            val cleaned = list.filterNot {
+                                !it.isCustom && (it.id.equals("VSMov", ignoreCase = true) ||
+                                    it.url.contains("vsmov.com", ignoreCase = true))
+                            }
+                            val existingIds = cleaned.map { it.id }.toHashSet()
                             val missingBuiltIns = InitialData.DEFAULT_BUILT_IN_SOURCES.filter { !existingIds.contains(it.id) }
                             val merged = if (missingBuiltIns.isNotEmpty()) {
-                                list.filter { !it.isCustom } + missingBuiltIns + list.filter { it.isCustom }
+                                cleaned.filter { !it.isCustom } + missingBuiltIns + cleaned.filter { it.isCustom }
                             } else {
-                                list
+                                cleaned
                             }
                             saveSources(merged)
                             prefs.edit()
                                 .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
                                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                                .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                                 .apply()
                             cachedSources = merged
                             return merged
@@ -785,6 +793,7 @@ object PrefsStore {
                 .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+                .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                 .apply()
             saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
             return InitialData.DEFAULT_BUILT_IN_SOURCES

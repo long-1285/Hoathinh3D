@@ -64,10 +64,6 @@ object CustomSourceParser {
                     hintCount = Regex("\"slug\"").findAll(trimmed).count().coerceAtLeast(10)
                     "KKPhim API + HLS"
                 }
-                normalized.contains("vsmov.com", ignoreCase = true) -> {
-                    hintCount = Regex("\"slug\"").findAll(trimmed).count().coerceAtLeast(10)
-                    "JSON API + StreamVSMov"
-                }
                 normalized.contains("yanhh3d.now", ignoreCase = true) -> {
                     hintCount = Jsoup.parse(body, normalized).select(".flw-item").size
                     "Laravel Scraper + StreamRPT"
@@ -227,9 +223,6 @@ object CustomSourceParser {
             if (url.contains("kkphim", ignoreCase = true) || url.contains("phimapi.com", ignoreCase = true)) {
                 return KKPhimSourceProvider.fetchCategoriesForApp(forceRefresh = forceRefresh)
             }
-            if (url.contains("vsmov.com", ignoreCase = true)) {
-                return VsmovSourceProvider.fetchCategoriesForApp(forceRefresh = forceRefresh)
-            }
             if (url.contains("yanhh3d.now", ignoreCase = true)) {
                 return YanHh3dNowScraper.fetchCategories(origin, source.name, forceRefresh = forceRefresh)
             }
@@ -372,12 +365,6 @@ object CustomSourceParser {
             }
             return KKPhimSourceProvider.fetchGenreCatalogForApp(genre, page)
         }
-        if (origin.contains("vsmov.com", ignoreCase = true)) {
-            if (rawSpec.isBlank() || genre.id == "Tất cả") {
-                return VsmovSourceProvider.fetchHomeCatalogForApp(page)
-            }
-            return VsmovSourceProvider.fetchGenreCatalogForApp(genre, page)
-        }
         if (rawSpec.isBlank() || genre.id == "Tất cả") {
             return fetchMoviesByUrl(normalizeUrl(source.url), source, page = page, forcedGenre = null)
         }
@@ -482,9 +469,6 @@ object CustomSourceParser {
                 }
                 url.contains("kkphim", ignoreCase = true) || url.contains("phimapi.com", ignoreCase = true) -> {
                     KKPhimSourceProvider.searchAsDonghuaMovies(query)
-                }
-                url.contains("vsmov.com", ignoreCase = true) -> {
-                    VsmovSourceProvider.searchAsDonghuaMovies(query)
                 }
                 url.contains("yanhh3d.now", ignoreCase = true) -> {
                     YanHh3dNowScraper.searchMovies(query, extractOrigin(url), source.name)

@@ -80,7 +80,6 @@ import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
 import com.hoathinh3d.donghua.data.source.SourceHealthTracker
-import com.hoathinh3d.donghua.data.source.VsmovSourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import com.hoathinh3d.donghua.databinding.ActivityPlayerBinding
@@ -1468,15 +1467,12 @@ class PlayerActivity : AppCompatActivity() {
             (!epItem?.linkEmbed.isNullOrBlank() || !wpPageUrl.isNullOrBlank())
         val isKkPhimServer = wpServerType == KKPhimSourceProvider.SERVER_TYPE_KKPHIM &&
             (!epItem?.linkEmbed.isNullOrBlank() || !wpPageUrl.isNullOrBlank())
-        val isVsmovServer = wpServerType == VsmovSourceProvider.SERVER_TYPE_VSMOV &&
-            (!epItem?.linkEmbed.isNullOrBlank() || !wpPageUrl.isNullOrBlank())
-        val isProviderServer = isPhim500Server || isNguonCServer || isKkPhimServer || isVsmovServer
+        val isProviderServer = isPhim500Server || isNguonCServer || isKkPhimServer
         val isNowServer = !wpServerType.isNullOrBlank() && wpServerType.startsWith("now:") && !wpPageUrl.isNullOrBlank()
         val wpKey = when {
             isPhim500Server -> "p500_${wpPageUrl?.ifBlank { epItem?.linkEmbed }.orEmpty()}"
             isNguonCServer -> "nguonc_${wpPageUrl?.ifBlank { epItem?.linkEmbed }.orEmpty()}"
             isKkPhimServer -> "kkphim_${wpPageUrl?.ifBlank { epItem?.linkEmbed }.orEmpty()}"
-            isVsmovServer -> "vsmov_${epItem?.linkEmbed?.ifBlank { wpPageUrl }.orEmpty()}"
             isNowServer -> "${wpBaseUrl}_${wpPageUrl}_$wpServerType"
             wpPostId != null && !wpEpSlug.isNullOrBlank() && !wpServerType.isNullOrBlank() ->
                 "${wpBaseUrl}_${wpPostId}_${wpEpSlug}_${wpServerType}_$wpServerSv"
@@ -1494,16 +1490,11 @@ class PlayerActivity : AppCompatActivity() {
             if (m3u8.isBlank() && isProviderServer) {
                 val cachedResolved = resolvedStreams[wpKey]
                 val res = cachedResolved ?: runCatching {
-                    val targetPlayUrl = if (isVsmovServer) {
-                        embed.ifBlank { wpPageUrl.orEmpty() }
-                    } else {
-                        wpPageUrl.orEmpty().ifBlank { embed }
-                    }
+                    val targetPlayUrl = wpPageUrl.orEmpty().ifBlank { embed }
                     when {
                         isPhim500Server -> Phim500SourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
                         isNguonCServer -> NguonCSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
-                        isKkPhimServer -> KKPhimSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
-                        else -> VsmovSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
+                        else -> KKPhimSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
                     }
                 }.getOrNull()
                 if (res != null && (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank())) {
@@ -1537,7 +1528,8 @@ class PlayerActivity : AppCompatActivity() {
                             YanHh3dNowScraper.resolveStream(
                                 watchPageUrl = wpPageUrl!!,
                                 serverKey = wpServerType!!,
-                                refererBase = wpBaseUrl
+                                refererBase = wpBaseUrl,
+                                context = this@PlayerActivity
                             )
                         } else {
                             YanHh3dScraper.resolveStream(
@@ -1554,6 +1546,9 @@ class PlayerActivity : AppCompatActivity() {
                         resolvedStreams[wpKey] = res
                         m3u8 = res.linkM3u8
                         embed = res.linkEmbed
+                        if (m3u8.isNotBlank() && res.headers.isNotEmpty()) {
+                            HlsCacheProvider.registerStreamHeaders(m3u8, res.headers)
+                        }
                     }
                 }
             }
@@ -1895,21 +1890,15 @@ class PlayerActivity : AppCompatActivity() {
         if (wpServerType in setOf(
                 Phim500SourceProvider.SERVER_TYPE_500PHIM,
                 NguonCSourceProvider.SERVER_TYPE_NGUONC,
-                KKPhimSourceProvider.SERVER_TYPE_KKPHIM,
-                VsmovSourceProvider.SERVER_TYPE_VSMOV
+                KKPhimSourceProvider.SERVER_TYPE_KKPHIM
             )
         ) {
-            val playUrl = if (wpServerType == VsmovSourceProvider.SERVER_TYPE_VSMOV) {
-                nextEp.linkEmbed.ifBlank { wpPageUrl.orEmpty() }
-            } else {
-                wpPageUrl.orEmpty().ifBlank { nextEp.linkEmbed }
-            }
+            val playUrl = wpPageUrl.orEmpty().ifBlank { nextEp.linkEmbed }
             if (playUrl.isBlank()) return
             val keyPrefix = when (wpServerType) {
                 Phim500SourceProvider.SERVER_TYPE_500PHIM -> "p500"
                 NguonCSourceProvider.SERVER_TYPE_NGUONC -> "nguonc"
-                KKPhimSourceProvider.SERVER_TYPE_KKPHIM -> "kkphim"
-                else -> "vsmov"
+                else -> "kkphim"
             }
             val cacheKey = "${keyPrefix}_$playUrl"
             val existing = resolvedStreams[cacheKey]
@@ -1927,8 +1916,7 @@ class PlayerActivity : AppCompatActivity() {
                     val res = when (wpServerType) {
                         Phim500SourceProvider.SERVER_TYPE_500PHIM -> Phim500SourceProvider.resolveStreamResult(playUrl)
                         NguonCSourceProvider.SERVER_TYPE_NGUONC -> NguonCSourceProvider.resolveStreamResult(playUrl)
-                        KKPhimSourceProvider.SERVER_TYPE_KKPHIM -> KKPhimSourceProvider.resolveStreamResult(playUrl)
-                        else -> VsmovSourceProvider.resolveStreamResult(playUrl)
+                        else -> KKPhimSourceProvider.resolveStreamResult(playUrl)
                     }
                     if (res.linkM3u8.isNotBlank()) {
                         resolvedStreams[cacheKey] = res
@@ -1956,6 +1944,9 @@ class PlayerActivity : AppCompatActivity() {
                     val res = YanHh3dNowScraper.resolveStream(wpPageUrl!!, wpServerType, wpBaseUrl)
                     if (res.linkM3u8.isNotBlank()) {
                         resolvedStreams[nowKey] = res
+                        if (res.headers.isNotEmpty()) {
+                            HlsCacheProvider.registerStreamHeaders(res.linkM3u8, res.headers)
+                        }
                         HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, res.linkM3u8)
                     }
                 }

@@ -19,7 +19,6 @@ import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
-import com.hoathinh3d.donghua.data.source.VsmovSourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import kotlinx.coroutines.CancellationException
@@ -139,15 +138,12 @@ class OfflineDownloadService : Service() {
             ep.wpServerType == KKPhimSourceProvider.SERVER_TYPE_KKPHIM -> {
                 KKPhimSourceProvider.resolveStreamResult(playUrl, context = applicationContext)
             }
-            ep.wpServerType == VsmovSourceProvider.SERVER_TYPE_VSMOV -> {
-                val embedUrl = ep.linkEmbed.ifBlank { ep.wpPageUrl.orEmpty() }
-                VsmovSourceProvider.resolveStreamResult(embedUrl, context = applicationContext)
-            }
             ep.wpServerType?.startsWith("now:") == true && !ep.wpPageUrl.isNullOrBlank() -> {
                 YanHh3dNowScraper.resolveStream(
                     watchPageUrl = ep.wpPageUrl,
                     serverKey = ep.wpServerType,
-                    refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE
+                    refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE,
+                    context = applicationContext
                 )
             }
             !ep.wpServerType.isNullOrBlank() && ep.wpPostId != null -> {

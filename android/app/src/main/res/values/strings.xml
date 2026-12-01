@@ -24,6 +24,7 @@
     <string name="search_hot_header">TỪ KHÓA THỊNH HÀNH</string>
     <string name="search_recent_header">TÌM KIẾM GẦN ĐÂY</string>
     <string name="source_picker_title">Chọn nguồn phim</string>
+    <string name="source_picker_subtitle">Chọn kho phim để duyệt, tìm kiếm &amp; phát</string>
     <string name="source_picker_close_desc">Đóng chọn nguồn</string>
     <string name="genre_picker_title">Thể loại phim</string>
     <string name="genre_sync_btn">↻ Đồng bộ</string>

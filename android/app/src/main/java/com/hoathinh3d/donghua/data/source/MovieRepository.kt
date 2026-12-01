@@ -609,14 +609,6 @@ object MovieRepository {
                 return normalized
             }
         }
-        if (sourceId == VsmovSourceProvider.SOURCE_ID) {
-            val cats = VsmovSourceProvider.fetchCategoriesForApp(forceRefresh = forceRefresh)
-            if (cats.isNotEmpty()) {
-                val normalized = normalizeLeadingGenre(cats)
-                setCached(cacheKey, normalized, CAT_CACHE_TTL_MS)
-                return normalized
-            }
-        }
         if (sourceId == "YanHH3DNow") {
             val cats = YanHh3dNowScraper.fetchCategories(
                 YanHh3dNowScraper.YAN_NOW_BASE,
@@ -666,8 +658,6 @@ object MovieRepository {
                 NguonCSourceProvider.fetchGenreCatalogForApp(genre, page)
             } else if (sourceId == KKPhimSourceProvider.SOURCE_ID) {
                 KKPhimSourceProvider.fetchGenreCatalogForApp(genre, page)
-            } else if (sourceId == VsmovSourceProvider.SOURCE_ID) {
-                VsmovSourceProvider.fetchGenreCatalogForApp(genre, page)
             } else if (sourceId == "YanHH3DNow") {
                 resolveNowTopicPage(topicSlug, genre.id, page, forceRefresh)
             } else if (topicSlug == "yanhh3d-moi-cap-nhat" || topicSlug == "top-yanhh3d-xem-nhieu") {
@@ -890,7 +880,6 @@ object MovieRepository {
                 Phim500SourceProvider.SOURCE_ID -> Phim500SourceProvider.fetchHomeCatalogForApp(page)
                 NguonCSourceProvider.SOURCE_ID -> NguonCSourceProvider.fetchHomeCatalogForApp(page)
                 KKPhimSourceProvider.SOURCE_ID -> KKPhimSourceProvider.fetchHomeCatalogForApp(page)
-                VsmovSourceProvider.SOURCE_ID -> VsmovSourceProvider.fetchHomeCatalogForApp(page)
                 "YanHH3D" -> {
                     val res = YanHh3dScraper.fetchMovies(YanHh3dScraper.YAN_BASE, "YanHH3D", page, limit, bypassCache = bypassCache)
                     CatalogPageResult(res.movies, page, res.totalPages.coerceAtLeast(if (res.movies.isNotEmpty()) page else 1))
@@ -971,10 +960,6 @@ object MovieRepository {
                         page
                     )
                     KKPhimSourceProvider.SOURCE_ID -> KKPhimSourceProvider.fetchGenreCatalogForApp(
-                        GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
-                        page
-                    )
-                    VsmovSourceProvider.SOURCE_ID -> VsmovSourceProvider.fetchGenreCatalogForApp(
                         GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
                         page
                     )
@@ -1116,13 +1101,6 @@ object MovieRepository {
             if (kkTop.isNotEmpty()) return kkTop
         }
 
-        if (preferredSourceId == VsmovSourceProvider.SOURCE_ID) {
-            val vsmovTop = runCatching {
-                VsmovSourceProvider.fetchTrendingTop10ForApp()
-            }.getOrDefault(emptyList())
-            if (vsmovTop.isNotEmpty()) return vsmovTop
-        }
-
         if (preferredSourceId == "YanHH3D") {
             val yanTop = runCatching {
                 YanHh3dScraper.fetchArchiveHtmlMovies(
@@ -1200,10 +1178,6 @@ object MovieRepository {
             } == true
         val isKkPhimEnabled = allSources.any { it.id == KKPhimSourceProvider.SOURCE_ID && it.enabled }
 
-        val isVsmovMovie = movie?.sources?.contains(VsmovSourceProvider.SOURCE_ID) == true ||
-            movie?.wpSources?.any { it.baseUrl.contains("vsmov.com", ignoreCase = true) } == true
-        val isVsmovEnabled = allSources.any { it.id == VsmovSourceProvider.SOURCE_ID && it.enabled }
-
         val isYanNowMovie = movie?.sources?.any { it.contains("YanHH3D Now", true) || it == "YanHH3DNow" } == true ||
             movie?.yanUrl?.contains("yanhh3d.now", ignoreCase = true) == true ||
             movie?.wpSources?.any { it.baseUrl == YanHh3dNowScraper.YAN_NOW_BASE } == true
@@ -1276,14 +1250,6 @@ object MovieRepository {
                     if ((slug.isNotBlank() || !movie?.title.isNullOrBlank()) && (isKkPhimMovie || isKkPhimEnabled)) {
                         val res = withTimeoutOrNull(6000L) {
                             KKPhimSourceProvider.fetchDetailForApp(slug, movie?.title)
-                        } ?: MovieDetailResult()
-                        onProviderPart(res)
-                    }
-                },
-                async {
-                    if (slug.isNotBlank() && (isVsmovMovie || isVsmovEnabled)) {
-                        val res = withTimeoutOrNull(5000L) {
-                            VsmovSourceProvider.fetchDetailForApp(slug)
                         } ?: MovieDetailResult()
                         onProviderPart(res)
                     }
@@ -1416,7 +1382,6 @@ object MovieRepository {
         val isPhim500Enabled = allSources.any { it.id == Phim500SourceProvider.SOURCE_ID && it.enabled }
         val isNguonCEnabled = allSources.any { it.id == NguonCSourceProvider.SOURCE_ID && it.enabled }
         val isKkPhimEnabled = allSources.any { it.id == KKPhimSourceProvider.SOURCE_ID && it.enabled }
-        val isVsmovEnabled = allSources.any { it.id == VsmovSourceProvider.SOURCE_ID && it.enabled }
         val enabledCustomSources = allSources.filter { it.enabled && it.isCustom }
         val allLists = coroutineScope {
             val builtInTasks = queries.flatMap { kw ->
@@ -1437,13 +1402,6 @@ object MovieRepository {
                                     perPage = 20,
                                     search = kw
                                 ).movies
-                            }.getOrDefault(emptyList())
-                        } else emptyList()
-                    },
-                    async {
-                        if (isVsmovEnabled) {
-                            runCatching {
-                                VsmovSourceProvider.searchAsDonghuaMovies(kw, limit = 20)
                             }.getOrDefault(emptyList())
                         } else emptyList()
                     },

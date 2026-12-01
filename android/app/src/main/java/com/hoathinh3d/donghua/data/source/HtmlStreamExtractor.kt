@@ -1,6 +1,7 @@
 package com.hoathinh3d.donghua.data.source
 
 import android.net.Uri
+import com.hoathinh3d.donghua.core.HttpClientProvider
 import java.net.URI
 
 /**
@@ -96,5 +97,74 @@ object HtmlStreamExtractor {
             .findAll(unescaped)
             .map { it.groupValues[1] }
             .firstOrNull { !isAdHost(it) && !isEncryptedEmbedHost(it) }
+    }
+
+    fun buildEmbedHeaders(embedUrl: String, userAgent: String = HttpClientProvider.DEFAULT_UA): Map<String, String> {
+        val origin = runCatching {
+            val u = URI(embedUrl)
+            if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else "https://yanhh3d.now"
+        }.getOrDefault("https://yanhh3d.now")
+        return mapOf(
+            "Referer" to "$origin/",
+            "Origin" to origin,
+            "User-Agent" to userAgent
+        )
+    }
+
+    /**
+     * Bóc tách trực tiếp `.m3u8` / `.mp4`, `subtitleUrl` và `thumb` storyboard từ HTML trang embed
+     * hoặc bất kỳ iframe player chuẩn nào (JWPlayer, Video.js, HLS.js, playerOptions...).
+     */
+    fun extractStreamFromEmbedHtml(
+        html: String,
+        embedUrl: String,
+        userAgent: String = HttpClientProvider.DEFAULT_UA
+    ): VideoStream? {
+        if (html.isBlank()) return null
+        val trimmed = html.trimStart()
+        val headers = buildEmbedHeaders(embedUrl, userAgent)
+
+        if (trimmed.startsWith("#EXTM3U")) {
+            return VideoStream(streamUrl = embedUrl, headers = headers)
+        }
+
+        val unescaped = html.replace("\\/", "/").replace("\\u0026", "&")
+
+        val signedMaster = Regex("""signedMasterUrl\s*:\s*["']([^"']+\.m3u8[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .find(unescaped)?.groupValues?.getOrNull(1)?.trim()
+
+        val constructedMaster = if (signedMaster.isNullOrBlank()) {
+            val baseU = Regex("""const\s+baseUrl\s*=\s*["']([^"']+)["']""").find(unescaped)?.groupValues?.getOrNull(1)
+            val hash = Regex("""const\s+videoHash\s*=\s*["']([^"']+)["']""").find(unescaped)?.groupValues?.getOrNull(1)
+            if (!baseU.isNullOrBlank() && !hash.isNullOrBlank()) {
+                "${baseU.trimEnd('/')}/stream/$hash/master.m3u8"
+            } else null
+        } else null
+
+        val genericM3u8 = extractM3u8FromHtml(unescaped)
+        val genericMp4 = Regex("""["'](https?://[^"'\s\\<>]+\.mp4(?:\?[^"'\s\\<>]*)?)["']""", RegexOption.IGNORE_CASE)
+            .findAll(unescaped)
+            .map { it.groupValues[1] }
+            .firstOrNull { !isAdHost(it) }
+
+        val resolvedUrl = signedMaster?.takeIf { it.isNotBlank() }
+            ?: constructedMaster?.takeIf { it.isNotBlank() }
+            ?: genericM3u8?.takeIf { it.isNotBlank() }
+            ?: genericMp4?.takeIf { it.isNotBlank() }
+            ?: return null
+
+        val subBlock = Regex("""subtitles\s*:\s*\[([^\]]*)\]""", RegexOption.DOT_MATCHES_ALL)
+            .find(unescaped)?.groupValues?.getOrNull(1).orEmpty()
+        val subtitleUrl = Regex("""https?://[^"'\s\\<>]+\.(?:vtt|srt)(?:\?[^"'\s\\<>]*)?""", RegexOption.IGNORE_CASE)
+            .find(subBlock)?.value
+        val storyboardUrl = Regex("""thumb\s*:\s*["'](https?://[^"']+\.(?:vtt|jpg|webp)[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .find(unescaped)?.groupValues?.getOrNull(1)
+
+        return VideoStream(
+            streamUrl = resolvedUrl,
+            headers = headers,
+            subtitleUrl = subtitleUrl,
+            storyboardUrl = storyboardUrl
+        )
     }
 }

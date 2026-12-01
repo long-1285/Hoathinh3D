@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Helper dùng chung CookieJar giới hạn host, OkHttpClient, Retry backoff và BoundedLruCache
- * cho các nguồn JSON/SSR (KKPhim, NguonC, 500Phim, VSMov), tránh lặp code và tránh rò rỉ RAM trên MiTV4.
+ * cho các nguồn JSON/SSR (YanHH3D Now, KKPhim, NguonC, 500Phim), tránh lặp code và tránh rò rỉ RAM trên MiTV4.
  */
 class BaseSourceHttpClient(
     private val tag: String,

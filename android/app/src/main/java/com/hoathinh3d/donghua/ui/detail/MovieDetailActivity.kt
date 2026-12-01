@@ -29,7 +29,6 @@ import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
-import com.hoathinh3d.donghua.data.source.VsmovSourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.databinding.ActivityMovieDetailBinding
 import com.hoathinh3d.donghua.player.HlsCacheProvider
@@ -293,15 +292,12 @@ class MovieDetailActivity : AppCompatActivity() {
                         val playUrl = ep.wpPageUrl.orEmpty().ifBlank { ep.linkEmbed }
                         KKPhimSourceProvider.resolveStreamResult(playUrl)
                     }
-                    ep.wpServerType == VsmovSourceProvider.SERVER_TYPE_VSMOV -> {
-                        val embedUrl = ep.linkEmbed.ifBlank { ep.wpPageUrl.orEmpty() }
-                        VsmovSourceProvider.resolveStreamResult(embedUrl)
-                    }
                     ep.wpServerType?.startsWith("now:") == true && !ep.wpPageUrl.isNullOrBlank() -> {
                         YanHh3dNowScraper.resolveStream(
                             watchPageUrl = ep.wpPageUrl,
                             serverKey = ep.wpServerType,
-                            refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE
+                            refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE,
+                            context = this@MovieDetailActivity
                         )
                     }
                     else -> null

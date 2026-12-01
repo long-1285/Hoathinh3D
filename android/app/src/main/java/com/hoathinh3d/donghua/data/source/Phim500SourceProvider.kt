@@ -912,7 +912,7 @@ object Phim500SourceProvider : MovieSourceProvider {
                     timeoutMs = 6500L,
                     maxAttempts = 1
                 )
-                VsmovSourceProvider.extractStreamFromEmbedHtml(embHtml, extracted.link)
+                HtmlStreamExtractor.extractStreamFromEmbedHtml(embHtml, extracted.link, MOBILE_UA)
             }.getOrNull()
             if (directFromEmbed != null && directFromEmbed.streamUrl.isNotBlank()) {
                 val merged = directFromEmbed.copy(

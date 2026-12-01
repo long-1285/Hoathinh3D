@@ -25,17 +25,6 @@ object InitialData {
             isCustom = false
         ),
         DonghuaSource(
-            id = "VSMov",
-            name = "VSMov",
-            url = "https://vsmov.com",
-            type = "JSON API + StreamVSMov",
-            ping = "15ms",
-            quality = "FHD / HDR",
-            desc = "Kho 21.000+ Phim & Hoạt Hình (VSMov API chính chủ), đa thể loại & tự khử PNG-TS",
-            enabled = true,
-            isCustom = false
-        ),
-        DonghuaSource(
             id = "Phim500",
             name = "500Phim",
             url = "https://www.500phim.net",

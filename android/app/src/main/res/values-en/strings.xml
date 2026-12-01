@@ -24,6 +24,7 @@
     <string name="search_hot_header">TRENDING KEYWORDS</string>
     <string name="search_recent_header">RECENT SEARCHES</string>
     <string name="source_picker_title">Select Video Source</string>
+    <string name="source_picker_subtitle">Pick a source to browse, search &amp; stream</string>
     <string name="source_picker_close_desc">Close source picker</string>
     <string name="genre_picker_title">Genres</string>
     <string name="genre_sync_btn">↻ Sync</string>

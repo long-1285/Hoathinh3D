@@ -1,5 +1,6 @@
 package com.hoathinh3d.donghua.data.source
 
+import android.content.Context
 import android.util.Base64
 import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.BoundedLruCache
@@ -11,6 +12,7 @@ import com.hoathinh3d.donghua.data.model.MovieDetailResult
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.model.WpSourceRef
+import com.hoathinh3d.donghua.player.HeadlessWebViewSniffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -139,6 +141,204 @@ object YanHh3dNowScraper {
         val audioLabel: String,
         val episodes: List<EpisodeItem>
     )
+
+    data class DetailMetadata(
+        val title: String = "",
+        val originTitle: String = "",
+        val description: String = "",
+        val posterUrl: String = "",
+        val status: String = "",
+        val genres: List<String> = emptyList(),
+        val countries: List<String> = emptyList(),
+        val year: Int = 0,
+        val latestEp: Int = 0,
+        val totalEp: Int = 0,
+        val quality: String = "4K HDR"
+    )
+
+    fun parseDetailMetadata(
+        html: String,
+        baseUrl: String = YAN_NOW_BASE,
+        fallbackDesc: String = ""
+    ): DetailMetadata {
+        if (html.isBlank()) return DetailMetadata(description = fallbackDesc)
+        val cleanBase = baseUrl.trimEnd('/')
+        val doc = Jsoup.parse(html, cleanBase)
+
+        val h1 = doc.selectFirst("h1.film-name, .anisc-detail .film-name")
+        val title = h1?.text()?.trim().orEmpty()
+        val dataJName = h1?.attr("data-jname")?.trim().orEmpty()
+            .ifBlank { doc.selectFirst(".breadcrumb-item.active")?.attr("data-jname")?.trim().orEmpty() }
+        val originTitle = if (dataJName.isNotBlank() && !dataJName.equals(title, ignoreCase = true)) {
+            dataJName
+        } else {
+            title
+        }
+
+        val description = doc.selectFirst(".film-description .text, .film-description")?.text()?.trim()
+            ?.ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim().orEmpty() }
+            ?.ifBlank { fallbackDesc }
+            .orEmpty()
+
+        val rawPoster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
+            ?.ifBlank { MovieRepository.extractPosterUrl(doc.selectFirst(".film-poster-img"), cleanBase) }
+            .orEmpty()
+        val poster = if (rawPoster.startsWith("http", true)) rawPoster else ""
+
+        var status = ""
+        var year = 0
+        var latestEp = 0
+        var totalEp = 0
+        val genres = mutableListOf<String>()
+        val countries = mutableListOf<String>()
+
+        for (item in doc.select(".anisc-info .item, .film-infor .item")) {
+            val headText = item.selectFirst(".item-head")?.text()?.trim().orEmpty()
+            val fullText = item.text().trim()
+            val valueText = if (headText.isNotBlank() && fullText.startsWith(headText)) {
+                fullText.removePrefix(headText).trim()
+            } else {
+                fullText.substringAfter(':', fullText).trim()
+            }
+            val lowHead = headText.ifBlank { fullText.substringBefore(':') }.lowercase()
+
+            when {
+                lowHead.contains("thời lượng") -> {
+                    val ratio = Regex("""(\d+)\s*/\s*(\d+)""").find(valueText)
+                    if (ratio != null) {
+                        latestEp = maxOf(latestEp, ratio.groupValues[1].toIntOrNull() ?: 0)
+                        totalEp = maxOf(totalEp, ratio.groupValues[2].toIntOrNull() ?: 0)
+                    } else {
+                        YanHh3dScraper.parseTickRateBadge(valueText)?.let { tm ->
+                            latestEp = maxOf(latestEp, tm.latestEp)
+                            totalEp = maxOf(totalEp, tm.totalEp)
+                        }
+                    }
+                }
+                lowHead.contains("trạng thái") -> {
+                    status = valueText
+                }
+                lowHead.contains("tập mới nhất") -> {
+                    val epNum = Regex("""(\d+)""").find(valueText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    latestEp = maxOf(latestEp, epNum)
+                }
+                lowHead.contains("thể loại") -> {
+                    val links = item.select("a")
+                    if (links.isNotEmpty()) {
+                        links.mapNotNull { it.text().trim().takeIf { t -> t.isNotEmpty() } }.forEach { genres.add(it) }
+                    } else if (valueText.isNotBlank()) {
+                        genres.add(valueText)
+                    }
+                }
+                lowHead.contains("quốc gia") -> {
+                    val links = item.select("a")
+                    if (links.isNotEmpty()) {
+                        links.mapNotNull { it.text().trim().takeIf { t -> t.isNotEmpty() } }.forEach { countries.add(it) }
+                    } else if (valueText.isNotBlank()) {
+                        countries.add(valueText)
+                    }
+                }
+                lowHead.contains("năm") -> {
+                    year = Regex("""\b(19\d{2}|20\d{2})\b""").find(valueText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                }
+            }
+        }
+
+        if (countries.isEmpty() && genres.any { it.contains("CN", true) || it.contains("Trung", true) }) {
+            countries.add("Trung Quốc")
+        }
+
+        val badgeText = doc.selectFirst(".tick-rate, .tick-quality")?.text().orEmpty()
+        val quality = YanHh3dScraper.parseTickRateBadge(badgeText)?.quality?.takeIf { it.isNotBlank() } ?: "4K HDR"
+
+        return DetailMetadata(
+            title = title,
+            originTitle = originTitle,
+            description = description,
+            posterUrl = poster,
+            status = status,
+            genres = genres.distinct(),
+            countries = countries.distinct(),
+            year = year,
+            latestEp = latestEp,
+            totalEp = totalEp,
+            quality = quality
+        )
+    }
+
+    fun parseSpotlightHtml(
+        html: String,
+        baseUrl: String = YAN_NOW_BASE,
+        sourceName: String = "YanHH3D Now"
+    ): List<DonghuaMovie> {
+        if (html.isBlank()) return emptyList()
+        val cleanBase = baseUrl.trimEnd('/')
+        val doc = Jsoup.parse(html, cleanBase)
+        val slides = doc.select("#trending-home .flw-item.swiper-slide, .block_area_trending .flw-item")
+        if (slides.isEmpty()) return emptyList()
+        val wrapperHtml = slides.joinToString("\n") { it.outerHtml() }
+        return parseMoviesListHtml(wrapperHtml, cleanBase, sourceName, forcedGenre = "Phim Hot").movies
+    }
+
+    fun parseAjaxSearchSuggestJson(
+        jsonText: String,
+        baseUrl: String = YAN_NOW_BASE,
+        sourceName: String = "YanHH3D Now"
+    ): List<DonghuaMovie> {
+        val trimmed = jsonText.trim()
+        if (!trimmed.startsWith("{")) return emptyList()
+        return try {
+            val obj = JSONObject(trimmed)
+            val dataHtml = obj.optString("data")
+            if (dataHtml.isBlank()) return emptyList()
+            val cleanBase = baseUrl.trimEnd('/')
+            val doc = Jsoup.parse(dataHtml, cleanBase)
+            val out = mutableListOf<DonghuaMovie>()
+            val seen = HashSet<String>()
+            for ((idx, a) in doc.select("li a[href], a[href]").withIndex()) {
+                val rawHref = a.absUrl("href").ifBlank {
+                    val rel = a.attr("href")
+                    if (rel.startsWith("http")) rel else "$cleanBase/${rel.trimStart('/')}"
+                }
+                val slug = rawHref.trimEnd('/').substringAfterLast('/').substringBefore('?')
+                if (slug.isBlank() || !seen.add(slug.lowercase())) continue
+                val imgEl = a.selectFirst("img")
+                val poster = MovieRepository.extractPosterUrl(imgEl, cleanBase)
+                val title = a.attr("title").trim()
+                    .ifBlank { imgEl?.attr("alt")?.trim().orEmpty() }
+                    .ifBlank { a.text().trim() }
+                if (title.isBlank()) continue
+                out.add(
+                    DonghuaMovie(
+                        id = "yannow_$slug",
+                        slug = slug,
+                        title = title,
+                        originalTitle = "$sourceName • $title",
+                        yanUrl = rawHref,
+                        wpSources = listOf(WpSourceRef(cleanBase, 0, rawHref, sourceName)),
+                        studio = "$sourceName • 4K HDR",
+                        latestEp = 1,
+                        totalEp = 0,
+                        rating = 9.7,
+                        views = "4K VIP",
+                        viewsNum = (50 - idx).coerceAtLeast(1).toDouble(),
+                        quality = "4K HDR",
+                        audioModes = listOf("Thuyết Minh", "Vietsub"),
+                        sources = listOf(sourceName),
+                        genres = listOf("Hoạt Hình 3D"),
+                        scheduleDay = "Hàng ngày",
+                        scheduleTime = "10:00",
+                        poster = poster,
+                        thumb = poster,
+                        streamIndex = idx % 4
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     fun parseCategoriesFromHtml(html: String): List<GenreItem> {
         val merged = LinkedHashMap<String, GenreItem>()
@@ -440,12 +640,7 @@ object YanHh3dNowScraper {
             if (page > 1) append("?page=$page")
         }
         return try {
-            val headers = if (bypassCache) {
-                mapOf("Referer" to "$cleanBase/", "Cache-Control" to "no-cache", "Pragma" to "no-cache")
-            } else {
-                mapOf("Referer" to "$cleanBase/")
-            }
-            val html = HttpClientProvider.getText(targetUrl, headers, 8000L)
+            val html = YanHh3dNowSourceProvider.fetchPageHtml(targetUrl, referer = "$cleanBase/", bypassCache = bypassCache, timeoutMs = 8000L)
             val parsed = parseMoviesListHtml(html, cleanBase, sourceName, forcedGenre)
             if (parsed.movies.isNotEmpty()) setCache(cacheKey, parsed)
             parsed
@@ -469,14 +664,22 @@ object YanHh3dNowScraper {
 
         return try {
             val encoded = URLEncoder.encode(q, "UTF-8")
-            val html = HttpClientProvider.getText(
-                "$cleanBase/search?keysearch=$encoded",
-                mapOf("Referer" to "$cleanBase/"),
-                7500L
-            )
-            val parsed = parseMoviesListHtml(html, cleanBase, sourceName)
-            if (parsed.movies.isNotEmpty()) setCache(cacheKey, parsed.movies)
-            parsed.movies
+            val html = runCatching {
+                YanHh3dNowSourceProvider.fetchPageHtml("$cleanBase/search?keysearch=$encoded", referer = "$cleanBase/", timeoutMs = 7500L)
+            }.getOrDefault("")
+            val parsed = if (html.isNotBlank()) {
+                parseMoviesListHtml(html, cleanBase, sourceName).movies
+            } else emptyList()
+            val finalMovies = if (parsed.isNotEmpty()) {
+                parsed
+            } else {
+                val sugJson = runCatching {
+                    YanHh3dNowSourceProvider.fetchJsonAjax("$cleanBase/ajax/search/suggest?ajaxSearch=1&keysearch=$encoded", "$cleanBase/")
+                }.getOrDefault("")
+                parseAjaxSearchSuggestJson(sugJson, cleanBase, sourceName)
+            }
+            if (finalMovies.isNotEmpty()) setCache(cacheKey, finalMovies)
+            finalMovies
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
@@ -508,7 +711,7 @@ object YanHh3dNowScraper {
                 val req = Request.Builder()
                     .url("$cleanBase/ajax/sever/load-lich-chieu")
                     .post(formBody)
-                    .header("User-Agent", HttpClientProvider.DEFAULT_UA)
+                    .header("User-Agent", YanHh3dNowSourceProvider.MOBILE_UA)
                     .header("Referer", "$cleanBase/")
                     .header("X-CSRF-TOKEN", cachedCsrfToken)
                     .header("X-Requested-With", "XMLHttpRequest")
@@ -560,7 +763,7 @@ object YanHh3dNowScraper {
             withContext(Dispatchers.IO) {
                 val req = Request.Builder()
                     .url("$cleanBase/")
-                    .header("User-Agent", HttpClientProvider.DEFAULT_UA)
+                    .header("User-Agent", YanHh3dNowSourceProvider.MOBILE_UA)
                     .header("Referer", "$cleanBase/")
                     .build()
                 HttpClientProvider.okHttpClient.newCall(req).execute().use { resp ->
@@ -756,7 +959,7 @@ object YanHh3dNowScraper {
         if (slug.isNotBlank()) {
             val directUrl = "$cleanBase/$slug"
             val html = runCatching {
-                HttpClientProvider.getText(directUrl, mapOf("Referer" to "$cleanBase/"), 5000L)
+                YanHh3dNowSourceProvider.fetchPageHtml(directUrl, referer = "$cleanBase/", timeoutMs = 5000L)
             }.getOrNull()
             if (!html.isNullOrBlank() && (html.contains("film-description") || html.contains("/$slug/"))) {
                 return directUrl
@@ -792,15 +995,11 @@ object YanHh3dNowScraper {
         getCache<MovieDetailResult>(cacheKey)?.let { if (it.serverGroups.isNotEmpty()) return it }
 
         return try {
-            val detailHtml = HttpClientProvider.getText(targetDetailUrl, mapOf("Referer" to "$cleanBase/"), 7500L)
+            val detailHtml = YanHh3dNowSourceProvider.fetchPageHtml(targetDetailUrl, referer = "$cleanBase/", timeoutMs = 7500L)
             val doc = Jsoup.parse(detailHtml, cleanBase)
-
-            val description = doc.selectFirst(".film-description .text, .film-description")?.text()?.trim()
-                ?.ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim().orEmpty() }
-                ?.ifBlank { fallbackDesc }
-                .orEmpty()
-            val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
-                ?.ifBlank { doc.selectFirst(".film-poster-img")?.absUrl("src").orEmpty() }
+            val meta = parseDetailMetadata(detailHtml, cleanBase, fallbackDesc)
+            val description = meta.description
+            val poster = meta.posterUrl.ifBlank { null }
 
             val targetSlug = targetDetailUrl.trimEnd('/').substringAfterLast('/')
             val watchCandidates = doc.select("a[href]").mapNotNull { a ->
@@ -813,12 +1012,24 @@ object YanHh3dNowScraper {
             val watchHref = watchCandidates.firstOrNull { (h, text) ->
                 !isTrailerLabelOrSlug(text, h.substringAfterLast('/'))
             }?.first ?: watchCandidates.firstOrNull()?.first
-                ?: return MovieDetailResult(emptyList(), description.ifBlank { null }, poster)
+                ?: return MovieDetailResult(
+                    emptyList(),
+                    description.ifBlank { null },
+                    poster,
+                    totalEp = meta.totalEp.takeIf { it > 0 },
+                    latestEp = meta.latestEp.takeIf { it > 0 }
+                )
 
-            val watchHtml = HttpClientProvider.getText(watchHref, mapOf("Referer" to targetDetailUrl), 7500L)
+            val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(watchHref, referer = targetDetailUrl, timeoutMs = 7500L)
             val audioTabs = parseWatchPageEpisodes(watchHtml, cleanBase)
             if (audioTabs.isEmpty()) {
-                return MovieDetailResult(emptyList(), description.ifBlank { null }, poster)
+                return MovieDetailResult(
+                    emptyList(),
+                    description.ifBlank { null },
+                    poster,
+                    totalEp = meta.totalEp.takeIf { it > 0 },
+                    latestEp = meta.latestEp.takeIf { it > 0 }
+                )
             }
 
             val primaryBtns = parseWatchButtons(watchHtml).sortedBy { serverPriorityScore(it) }
@@ -835,7 +1046,7 @@ object YanHh3dNowScraper {
                             primarySampleUrl = primarySampleUrl,
                             primaryBtns = primaryBtns
                         ) { epUrl ->
-                            HttpClientProvider.getText(epUrl, mapOf("Referer" to targetDetailUrl), 6000L)
+                            YanHh3dNowSourceProvider.fetchPageHtml(epUrl, referer = targetDetailUrl, timeoutMs = 6000L)
                         }
                         idx to btns
                     }
@@ -878,12 +1089,14 @@ object YanHh3dNowScraper {
             }
 
             val maxEps = serverGroups.maxOfOrNull { it.episodes.size } ?: 0
+            val outLatest = maxOf(meta.latestEp, maxEps)
+            val outTotal = maxOf(meta.totalEp, outLatest)
             val out = MovieDetailResult(
                 serverGroups = serverGroups,
                 description = description.ifBlank { null },
                 poster = poster?.ifBlank { null },
-                totalEp = if (maxEps > 0) maxEps else null,
-                latestEp = if (maxEps > 0) maxEps else null
+                totalEp = if (outTotal > 0) outTotal else null,
+                latestEp = if (outLatest > 0) outLatest else null
             )
             if (out.serverGroups.isNotEmpty()) setCache(cacheKey, out)
             out
@@ -968,7 +1181,8 @@ object YanHh3dNowScraper {
     suspend fun resolveStream(
         watchPageUrl: String,
         serverKey: String,
-        refererBase: String = YAN_NOW_BASE
+        refererBase: String = YAN_NOW_BASE,
+        context: Context? = null
     ): StreamResult {
         if (watchPageUrl.isBlank()) return StreamResult()
         val btnName = serverKey.removePrefix("now:")
@@ -976,22 +1190,42 @@ object YanHh3dNowScraper {
         getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotBlank()) return it }
 
         return try {
-            val watchHtml = HttpClientProvider.getText(watchPageUrl, mapOf("Referer" to "$refererBase/"), 7500L)
+            val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(watchPageUrl, referer = "$refererBase/", timeoutMs = 7500L)
             val btns = parseWatchButtons(watchHtml).sortedBy { serverPriorityScore(it) }
             val chosen = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) || it.label.equals(btnName, ignoreCase = true) }
                 ?: btns.firstOrNull()
                 ?: return StreamResult()
 
-            var result = resolveDataSrc(chosen.dataSrc, watchPageUrl)
+            var result = resolveDataSrc(chosen.dataSrc, watchPageUrl, context = context)
             // Nếu nút máy chủ được chọn không trả luồng trực tiếp, thử lần lượt các nút native khác cùng tập
             if (result.linkM3u8.isBlank()) {
                 for (alt in btns) {
                     if (alt.dataSrc == chosen.dataSrc || !isDirectNativeServer(alt)) continue
-                    val altRes = resolveDataSrc(alt.dataSrc, watchPageUrl)
+                    val altRes = resolveDataSrc(alt.dataSrc, watchPageUrl, context = context)
                     if (altRes.linkM3u8.isNotBlank()) {
                         result = altRes
                         break
                     }
+                }
+            }
+            if (result.linkM3u8.isBlank() && context != null && !isDirectNativeServer(chosen)) {
+                val sniffed = runCatching {
+                    HeadlessWebViewSniffer.sniffVideoStream(
+                        context = context,
+                        embedUrl = chosen.dataSrc,
+                        refererUrl = watchPageUrl,
+                        adBlock = true,
+                        timeoutMs = 6000L
+                    )
+                }.getOrNull()
+                if (sniffed != null && sniffed.streamUrl.isNotBlank()) {
+                    result = StreamResult(
+                        linkEmbed = chosen.dataSrc,
+                        linkM3u8 = sniffed.streamUrl,
+                        headers = sniffed.headers,
+                        subtitleUrl = sniffed.subtitleUrl,
+                        storyboardUrl = sniffed.storyboardUrl
+                    )
                 }
             }
             if (result.linkM3u8.isNotBlank()) {
@@ -1007,48 +1241,60 @@ object YanHh3dNowScraper {
         }
     }
 
-    suspend fun resolveDataSrc(dataSrc: String, refererUrl: String): StreamResult {
+    suspend fun resolveDataSrc(
+        dataSrc: String,
+        refererUrl: String,
+        context: Context? = null
+    ): StreamResult {
         val low = dataSrc.lowercase()
         return when {
-            low.endsWith(".mp4") -> StreamResult(linkEmbed = dataSrc, linkM3u8 = dataSrc)
+            low.endsWith(".mp4") -> StreamResult(
+                linkEmbed = dataSrc,
+                linkM3u8 = dataSrc,
+                headers = YanHh3dNowSourceProvider.buildStreamHeaders(dataSrc, refererUrl)
+            )
             low.contains("streamrpt1") && low.contains("play-fb") -> {
                 val html = runCatching {
-                    HttpClientProvider.getText(dataSrc, mapOf("Referer" to refererUrl), 6500L)
+                    YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 6500L)
                 }.getOrNull().orEmpty()
-                val mp4 = extractFbCcccMp4(html)
-                StreamResult(linkEmbed = dataSrc, linkM3u8 = mp4.orEmpty())
-            }
-            low.contains("streamrpt1") && low.contains("/embed/") -> {
-                val html = runCatching {
-                    HttpClientProvider.getText(dataSrc, mapOf("Referer" to refererUrl), 6500L)
-                }.getOrNull().orEmpty()
-                val m3u8 = if (html.trimStart().startsWith("#EXTM3U")) {
-                    dataSrc
-                } else {
-                    decodeStreamrptObf(html) ?: extractEmbedMasterM3u8(html).orEmpty()
-                }
-                StreamResult(linkEmbed = dataSrc, linkM3u8 = m3u8)
+                val mp4 = extractFbCcccMp4(html).orEmpty()
+                StreamResult(
+                    linkEmbed = dataSrc,
+                    linkM3u8 = mp4,
+                    headers = if (mp4.isNotBlank()) YanHh3dNowSourceProvider.buildStreamHeaders(mp4, dataSrc) else emptyMap()
+                )
             }
             low.contains("streamrpt1") -> {
                 val body = runCatching {
-                    HttpClientProvider.getText(dataSrc, mapOf("Referer" to refererUrl), 6500L)
+                    YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 6500L)
                 }.getOrNull().orEmpty()
                 val directM3u8 = if (body.trimStart().startsWith("#EXTM3U")) {
                     dataSrc
                 } else {
                     decodeStreamrptObf(body) ?: extractEmbedMasterM3u8(body).orEmpty()
                 }
-                StreamResult(linkEmbed = dataSrc, linkM3u8 = directM3u8)
+                val resolvedHeaders = if (directM3u8.isNotBlank()) {
+                    YanHh3dNowSourceProvider.buildStreamHeaders(directM3u8, dataSrc)
+                } else emptyMap()
+                if (directM3u8.isNotBlank()) {
+                    StreamResult(linkEmbed = dataSrc, linkM3u8 = directM3u8, headers = resolvedHeaders)
+                } else {
+                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
+                }
             }
             low.contains(".m3u8") -> {
                 val html = runCatching {
-                    HttpClientProvider.getText(dataSrc, mapOf("Referer" to refererUrl), 5000L)
+                    YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 5000L)
                 }.getOrNull().orEmpty()
                 val direct = if (html.trimStart().startsWith("#EXTM3U")) dataSrc
                 else extractEmbedMasterM3u8(html).orEmpty()
-                StreamResult(linkEmbed = dataSrc, linkM3u8 = direct)
+                StreamResult(
+                    linkEmbed = dataSrc,
+                    linkM3u8 = direct,
+                    headers = if (direct.isNotBlank()) YanHh3dNowSourceProvider.buildStreamHeaders(direct, dataSrc) else emptyMap()
+                )
             }
-            else -> StreamResult(linkEmbed = dataSrc, linkM3u8 = "")
+            else -> YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
         }
     }
 }

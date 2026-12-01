@@ -60,13 +60,13 @@ class PrefsStoreTest {
     @Test
     fun defaultSourcesAndSettings_matchWebDefaults() {
         val sources = PrefsStore.getSources()
-        assertEquals(6, sources.size)
+        assertEquals(5, sources.size)
         assertEquals("YanHH3DNow", sources[0].id)
         assertEquals("YanHH3D", sources[1].id)
-        assertEquals("VSMov", sources[2].id)
-        assertEquals("Phim500", sources[3].id)
-        assertEquals("NguonC", sources[4].id)
-        assertEquals("KKPhim", sources[5].id)
+        assertEquals("Phim500", sources[2].id)
+        assertEquals("NguonC", sources[3].id)
+        assertEquals("KKPhim", sources[4].id)
+        assertFalse(sources.any { it.id == "VSMov" })
 
         val settings = PrefsStore.getSettings()
         assertEquals("YanHH3DNow", settings.preferredSource)
@@ -413,6 +413,25 @@ class PrefsStoreTest {
         assertTrue(upgradedSources.any { it.id == "NguonC" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "KKPhim" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "custom1" && it.isCustom })
+        assertFalse(upgradedSources.any { it.id == "VSMov" })
+
+        // Verify v70 migration removes legacy VSMov built-in and resets preferredSource if it was VSMov
+        val v69Prefs = InMemorySharedPrefs()
+        v69Prefs.edit()
+            .putString(PrefsStore.Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+            .putString(PrefsStore.Keys.SOURCES_V57_WITH_VSMOV, "1")
+            .putString(PrefsStore.Keys.SOURCES_V59_WITH_500PHIM, "1")
+            .putString(PrefsStore.Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
+            .putString(
+                PrefsStore.Keys.SOURCES,
+                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"","enabled":true,"isCustom":false},{"id":"VSMov","name":"VSMov","url":"https://vsmov.com","type":"JSON","ping":"15ms","quality":"FHD","desc":"","enabled":true,"isCustom":false}]"""
+            )
+            .putString(PrefsStore.Keys.SETTINGS, """{"preferredSource":"VSMov"}""")
+            .apply()
+        PrefsStore.initForTest(v69Prefs)
+        val v70Sources = PrefsStore.getSources()
+        assertFalse(v70Sources.any { it.id == "VSMov" })
+        assertEquals("YanHH3DNow", PrefsStore.getSettings().preferredSource)
     }
 
     @Test

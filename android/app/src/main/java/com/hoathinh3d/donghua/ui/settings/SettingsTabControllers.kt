@@ -704,6 +704,7 @@ class SourcesSettingsTabController {
 
         for (src in st.sources) {
             val isPreferred = st.settings.preferredSource == src.id
+            val isCurrentActive = st.activeSourceId == src.id
             val item = SettingsUiKit.cardContainer(ctx, p, 14f, isCard = true)
             val srcHeader = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -711,14 +712,37 @@ class SourcesSettingsTabController {
             }
             val srcTitleCol = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = ThemeManager.dp(ctx, 8f)
+                }
             }
-            srcTitleCol.addView(SettingsUiKit.headingText(ctx, "${src.name} (${src.ping}) • ${src.quality}", p, 13.5f))
-            srcTitleCol.addView(SettingsUiKit.mutedText(ctx, src.url.ifBlank { src.desc }, p, 11f))
+            val roleLabel = when {
+                src.isCustom -> "+Web"
+                isPreferred -> "Mặc định"
+                else -> "Chính thức"
+            }
+            val statusFlag = if (isCurrentActive) " • Đang phát" else ""
+            srcTitleCol.addView(SettingsUiKit.headingText(ctx, "${src.name} [$roleLabel$statusFlag]", p, 13.5f))
+            val domain = src.url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+            srcTitleCol.addView(
+                SettingsUiKit.mutedText(ctx, "$domain • ${src.quality} • Ping: ${src.ping}", p, 11.5f).apply {
+                    if (src.ping.contains("Lỗi", ignoreCase = true)) {
+                        setTextColor(Color.parseColor("#F43F5E"))
+                    }
+                }
+            )
+            if (src.desc.isNotBlank()) {
+                srcTitleCol.addView(
+                    SettingsUiKit.mutedText(ctx, src.desc, p, 10.5f).apply {
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+                )
+            }
             val sw = SwitchCompat(ctx).apply {
                 tag = "src_sw_${src.id}"
                 isChecked = src.enabled
-                text = if (src.enabled) "Bật" else "Tắt"
+                text = if (src.enabled) "Đang bật" else "Đã tắt"
                 setTextColor(p.textMain)
                 isFocusable = true
                 setOnCheckedChangeListener { _, _ ->
@@ -743,7 +767,7 @@ class SourcesSettingsTabController {
                 setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
             }
             row.addView(
-                SettingsUiKit.styledButton(ctx, if (isPreferred) "Đang ưu tiên ✓" else "Đặt ưu tiên", p, isPreferred) {
+                SettingsUiKit.styledButton(ctx, if (isPreferred) "★ Đang ưu tiên" else "Đặt ưu tiên", p, isPreferred) {
                     tc.onSetPendingFocusTag("src_pref_${src.id}")
                     h.selectSource(src.id)
                 }.apply { tag = "src_pref_${src.id}" }

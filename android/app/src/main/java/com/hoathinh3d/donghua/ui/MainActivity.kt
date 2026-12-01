@@ -1024,6 +1024,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         sp.floatingSourcePickerContainer.background =
             ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite)
         sp.txtSourcePickerTitle.setTextColor(p.textMain)
+        sp.txtSourcePickerSubtitle.setTextColor(p.textMuted)
         sp.txtSourcePickerCount.background = ThemeManager.navTabDrawable(this, p, active = true, 10f, liteRender = isLite)
         sp.txtSourcePickerCount.setTextColor(p.accentFrom)
         sp.btnCloseSourcePicker.background = ThemeManager.pillDrawable(this, p, active = false, 12f, liteRender = isLite)
@@ -1033,12 +1034,12 @@ class MainActivity : AppCompatActivity(), AppHost {
         val lp = sp.floatingSourcePickerContainer.layoutParams as FrameLayout.LayoutParams
         val maxAvailW = (dm.widthPixels - ThemeManager.dp(this, 24f)).coerceAtLeast(ThemeManager.dp(this, 240f))
         if (isTv) {
-            lp.width = minOf(ThemeManager.dp(this, 440f), maxAvailW)
+            lp.width = minOf(ThemeManager.dp(this, 500f), maxAvailW)
             lp.gravity = android.view.Gravity.CENTER
             lp.topMargin = 0
             lp.rightMargin = 0
         } else {
-            lp.width = minOf(ThemeManager.dp(this, 320f), maxAvailW)
+            lp.width = minOf(ThemeManager.dp(this, 360f), maxAvailW)
             lp.gravity = android.view.Gravity.TOP or android.view.Gravity.END
             lp.rightMargin = ThemeManager.dp(this, 12f) + insetRightPx
             lp.topMargin = if (isChromeCollapsed) {
@@ -1049,9 +1050,9 @@ class MainActivity : AppCompatActivity(), AppHost {
         }
         sp.floatingSourcePickerContainer.layoutParams = lp
 
-        val maxListH = minOf((dm.heightPixels * 0.56f).toInt(), ThemeManager.dp(this, 360f))
+        val maxListH = minOf((dm.heightPixels * 0.58f).toInt(), ThemeManager.dp(this, 390f))
         val scrollLp = sp.sourcePickerScrollView.layoutParams
-        if (enabled.size > 5) {
+        if (enabled.size > 4) {
             scrollLp.height = maxListH
         } else {
             scrollLp.height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1083,19 +1084,57 @@ class MainActivity : AppCompatActivity(), AppHost {
         focusTarget?.post { focusTarget.requestFocus() }
     }
 
+    private fun sourceBadgeCode(src: com.hoathinh3d.donghua.data.model.DonghuaSource): String = when {
+        src.id == "YanHH3DNow" -> "YN"
+        src.id == "YanHH3D" -> "YV"
+        src.id == "Phim500" -> "500"
+        src.id == "NguonC" -> "NC"
+        src.id == "KKPhim" -> "KK"
+        src.isCustom -> "WEB"
+        else -> src.name.take(2).uppercase()
+    }
+
+    private fun extractDomainLabel(url: String): String {
+        if (url.isBlank()) return ""
+        return runCatching {
+            java.net.URI(url).host?.removePrefix("www.")?.takeIf { it.isNotBlank() } ?: url
+        }.getOrDefault(url.removePrefix("https://").removePrefix("http://").substringBefore('/'))
+    }
+
+    private fun pingDisplayColor(ping: String, p: ThemePalette): Int {
+        val ms = Regex("""\d+""").find(ping)?.value?.toIntOrNull()
+        return when {
+            ping.contains("Lỗi", ignoreCase = true) -> Color.parseColor("#F43F5E")
+            ms != null && ms <= 150 -> Color.parseColor(if (p.isDark) "#34D399" else "#059669")
+            ms != null -> Color.parseColor("#F59E0B")
+            else -> p.textMuted
+        }
+    }
+
     private fun renderSourcePickerContent(): View? {
         val sp = sourcePickerBinding ?: return null
         val enabled = state.sources.filter { it.enabled }
+        val disabledCount = (state.sources.size - enabled.size).coerceAtLeast(0)
         val p = getPalette()
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         val countLabel = formatSourceCountLabel(enabled.size, state.sources.size)
+        val activeName = enabled.firstOrNull { it.id == state.activeSourceId }?.name ?: state.activeSourceId
+        sp.txtSourcePickerSubtitle.text = "Đang dùng: $activeName • Nhấn để chuyển kho phim"
         sp.txtSourcePickerCount.text = countLabel
+        if (disabledCount > 0) {
+            sp.txtSourcePickerHint.visibility = View.VISIBLE
+            sp.txtSourcePickerHint.text = "Đã ẩn $disabledCount nguồn đang tắt (bật lại trong Quản lý nguồn Web)"
+            sp.txtSourcePickerHint.setTextColor(p.textMuted)
+        } else {
+            sp.txtSourcePickerHint.visibility = View.GONE
+        }
         sp.sourcePickerListContainer.removeAllViews()
         var activeRowView: View? = null
 
         val rowViews = ArrayList<LinearLayout>(enabled.size)
         enabled.forEachIndexed { idx, src ->
             val selected = src.id == state.activeSourceId
+            val isPreferredDefault = src.id == state.settings.preferredSource
             val row = LinearLayout(this).apply {
                 id = View.generateViewId()
                 orientation = LinearLayout.HORIZONTAL
@@ -1118,11 +1157,35 @@ class MainActivity : AppCompatActivity(), AppHost {
                     }
                 }
             }
+
+            val iconBoxSize = ThemeManager.dp(this, 38f)
+            val iconTv = TextView(this).apply {
+                text = sourceBadgeCode(src)
+                textSize = if (sourceBadgeCode(src).length >= 3) 10.5f else 12.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                gravity = android.view.Gravity.CENTER
+                if (selected) {
+                    setTextColor(Color.WHITE)
+                    background = ThemeManager.accentGradientDrawable(this@MainActivity, p, 12f, liteRender = isLite)
+                } else {
+                    setTextColor(p.accentFrom)
+                    background = ThemeManager.pillDrawable(this@MainActivity, p, active = false, 12f, liteRender = isLite)
+                }
+                layoutParams = LinearLayout.LayoutParams(iconBoxSize, iconBoxSize).apply {
+                    marginEnd = ThemeManager.dp(this@MainActivity, 10f)
+                }
+            }
+            row.addView(iconTv)
+
             val textCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = ThemeManager.dp(this@MainActivity, 8f)
                 }
+            }
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
             }
             val nameTv = TextView(this).apply {
                 text = src.name
@@ -1131,31 +1194,88 @@ class MainActivity : AppCompatActivity(), AppHost {
                 setTextColor(if (selected) p.accentFrom else p.textMain)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = ThemeManager.dp(this@MainActivity, 6f) }
             }
-            val roleTag = if (src.isCustom) "Tùy chỉnh" else if (idx == 0) "Nguồn chính" else "Dự phòng"
-            val metaTv = TextView(this).apply {
-                text = "${src.quality} • ${src.ping} • $roleTag"
+            val roleText = when {
+                src.isCustom -> "+WEB"
+                isPreferredDefault -> "MẶC ĐỊNH"
+                idx == 0 -> "CHÍNH"
+                else -> "CHÍNH THỨC"
+            }
+            val roleBadge = TextView(this).apply {
+                text = roleText
+                textSize = 9f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(if (isPreferredDefault || selected) p.accentFrom else p.textMuted)
+                background = ThemeManager.pillDrawable(this@MainActivity, p, active = false, 8f, liteRender = isLite)
+                setPadding(ThemeManager.dp(context, 6f), ThemeManager.dp(context, 2f), ThemeManager.dp(context, 6f), ThemeManager.dp(context, 2f))
+            }
+            titleRow.addView(nameTv)
+            titleRow.addView(roleBadge)
+
+            val domainLabel = extractDomainLabel(src.url)
+            val metaRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = ThemeManager.dp(this@MainActivity, 2f) }
+            }
+            val hostQualityTv = TextView(this).apply {
+                text = buildString {
+                    if (domainLabel.isNotBlank()) append(domainLabel).append(" • ")
+                    append(src.quality)
+                }
                 textSize = 11f
                 setTextColor(p.textMuted)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            textCol.addView(nameTv)
-            textCol.addView(metaTv)
+            val pingTv = TextView(this).apply {
+                text = " • ${src.ping}"
+                textSize = 11f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(pingDisplayColor(src.ping, p))
+                maxLines = 1
+            }
+            metaRow.addView(hostQualityTv)
+            metaRow.addView(pingTv)
+
+            textCol.addView(titleRow)
+            textCol.addView(metaRow)
+            if (src.desc.isNotBlank()) {
+                val descTv = TextView(this).apply {
+                    text = src.desc
+                    textSize = 10.5f
+                    setTextColor(p.textMuted)
+                    alpha = 0.85f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = ThemeManager.dp(this@MainActivity, 2f) }
+                }
+                textCol.addView(descTv)
+            }
             row.addView(textCol)
 
             val badge = TextView(this).apply {
-                text = if (selected) "✓ Đang dùng" else "Chọn ›"
+                text = if (selected) "✓ Đang dùng" else "Chuyển ›"
                 textSize = 10.5f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 if (selected) {
                     setTextColor(Color.WHITE)
                     background = ThemeManager.accentGradientDrawable(this@MainActivity, p, 10f, liteRender = isLite)
                 } else {
-                    setTextColor(p.textMuted)
+                    setTextColor(p.textMain)
                     background = ThemeManager.pillDrawable(this@MainActivity, p, active = false, 10f, liteRender = isLite)
                 }
-                setPadding(ThemeManager.dp(context, 9f), ThemeManager.dp(context, 4f), ThemeManager.dp(context, 9f), ThemeManager.dp(context, 4f))
+                setPadding(ThemeManager.dp(context, 9f), ThemeManager.dp(context, 5f), ThemeManager.dp(context, 9f), ThemeManager.dp(context, 5f))
             }
             row.addView(badge)
             if (selected) activeRowView = row

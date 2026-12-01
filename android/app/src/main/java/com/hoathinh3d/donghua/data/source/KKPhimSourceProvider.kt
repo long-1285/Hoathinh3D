@@ -609,7 +609,7 @@ object KKPhimSourceProvider : MovieSourceProvider {
 
         val fromHtml = runCatching {
             val html = executeGetWithRetry(playUrl, referer = "$WEB_BASE/", accept = "text/html", timeoutMs = 6500L, maxAttempts = 1)
-            VsmovSourceProvider.extractStreamFromEmbedHtml(html, playUrl)
+            HtmlStreamExtractor.extractStreamFromEmbedHtml(html, playUrl, MOBILE_UA)
                 ?: HtmlStreamExtractor.extractM3u8FromHtml(html)?.let { m3u8 ->
                     VideoStream(streamUrl = m3u8, headers = buildStreamHeaders(m3u8, playUrl))
                 }

@@ -577,7 +577,7 @@ object NguonCSourceProvider : MovieSourceProvider {
                 timeoutMs = 7000L,
                 maxAttempts = 1
             )
-            VsmovSourceProvider.extractStreamFromEmbedHtml(html, playUrl)
+            HtmlStreamExtractor.extractStreamFromEmbedHtml(html, playUrl, MOBILE_UA)
                 ?: HtmlStreamExtractor.extractM3u8FromHtml(html)?.let { direct ->
                     VideoStream(streamUrl = direct, headers = buildStreamHeaders(direct, playUrl))
                 }
