@@ -2,6 +2,7 @@ package com.hoathinh3d.donghua.ui.home
 
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -25,6 +26,7 @@ import com.hoathinh3d.donghua.data.model.CatalogSortMode
 import com.hoathinh3d.donghua.data.model.CatalogStatusFilter
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
+import com.hoathinh3d.donghua.data.model.WatchProgress
 import com.hoathinh3d.donghua.data.source.CatalogQueryEngine
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.databinding.FragmentHomeBinding
@@ -147,6 +149,46 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         }
 
         refreshUi()
+    }
+
+    private fun removeContinueWatchingMovie(prog: WatchProgress) {
+        val activeHost = host ?: return
+        val key = MovieRepository.canonicalTitleKey(prog.title)
+        val matchingIds = if (key.isNotBlank()) {
+            activeHost.getState().watchHistory.values
+                .filter { MovieRepository.canonicalTitleKey(it.title) == key }
+                .map { it.donghuaId }
+                .ifEmpty { listOf(prog.donghuaId) }
+        } else {
+            listOf(prog.donghuaId)
+        }
+        activeHost.removeHistoryItems(matchingIds, "Đã xóa khỏi Tiếp tục xem")
+    }
+
+    private fun showContinueItemActions(prog: WatchProgress) {
+        val activeHost = host ?: return
+        val options = arrayOf(
+            "▶ Tiếp tục Tập ${prog.episode}",
+            "ℹ Chi tiết & Danh sách tập",
+            "Xóa khỏi Tiếp tục xem"
+        )
+        AlertDialog.Builder(requireContext())
+            .setTitle(prog.title)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val matched = activeHost.resolveMovieForProgress(prog)
+                        val matchedSrvIdx = matched.serverGroups
+                            ?.indexOfFirst { it.serverName.equals(prog.server, ignoreCase = true) }
+                            ?.takeIf { it >= 0 } ?: -1
+                        activeHost.quickPlayMovie(matched, prog.episode, matchedSrvIdx, prog.currentTime)
+                    }
+                    1 -> activeHost.openMovieDetail(activeHost.resolveMovieForProgress(prog))
+                    2 -> removeContinueWatchingMovie(prog)
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun homeHorizontalPadPx(profile: ResolvedDeviceProfile): Int = ThemeManager.dp(
@@ -947,7 +989,10 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                     activeHost.quickPlayMovie(matched, prog.episode, matchedSrvIdx, prog.currentTime)
                 },
                 onRemove = { prog ->
-                    host?.removeHistoryItem(prog.donghuaId)
+                    removeContinueWatchingMovie(prog)
+                },
+                onLongSelect = { prog ->
+                    showContinueItemActions(prog)
                 }
             )
             b.rvContinue.layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)

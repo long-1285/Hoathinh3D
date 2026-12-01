@@ -238,6 +238,18 @@ class PrefsStoreTest {
         assertFalse(hist.containsKey("a"))
         assertTrue(hist.containsKey("b"))
 
+        PrefsStore.saveProgress(
+            WatchProgress("c1", "Tiên Nghịch", "", 10, 40.0, 200.0, 20, "Srv1", "Thuyết Minh", 300L)
+        )
+        PrefsStore.saveProgress(
+            WatchProgress("c2", "Tiên Nghịch", "", 5, 10.0, 200.0, 5, "Srv2", "Vietsub", 250L)
+        )
+        PrefsStore.removeHistoryItems(listOf("c1", "c2"))
+        val afterBatch = PrefsStore.getHistory()
+        assertFalse(afterBatch.containsKey("c1"))
+        assertFalse(afterBatch.containsKey("c2"))
+        assertTrue(afterBatch.containsKey("b"))
+
         val saved = PrefsStore.saveSettings(AppSettings(playbackSpeed = 0.25f))
         assertEquals(0.25f, saved.playbackSpeed, 0.001f)
         assertEquals(0.25f, PrefsStore.getSettings().playbackSpeed, 0.001f)

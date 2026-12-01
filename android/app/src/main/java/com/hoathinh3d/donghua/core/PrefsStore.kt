@@ -231,10 +231,19 @@ object PrefsStore {
     }
 
     fun removeHistoryItem(donghuaId: String) {
-        if (donghuaId.isBlank()) return
+        removeHistoryItems(listOf(donghuaId))
+    }
+
+    fun removeHistoryItems(donghuaIds: Collection<String>) {
+        val cleanIds = donghuaIds.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
         synchronized(writeLock) {
             ensureHistoryLoaded()
-            if (historyRam.remove(donghuaId) == null) return
+            var removed = false
+            for (id in cleanIds) {
+                if (historyRam.remove(id) != null) removed = true
+            }
+            if (!removed) return
             dirtyHistory = true
             scheduleDebouncedPersist()
         }

@@ -96,6 +96,7 @@ interface AppHost {
     fun playOfflineRecord(record: OfflineEpisodeRecord)
     fun removeOfflineRecord(key: String)
     fun removeHistoryItem(donghuaId: String)
+    fun removeHistoryItems(donghuaIds: Collection<String>, toastMessage: String = "Đã xóa phim khỏi lịch sử xem")
     fun clearHistory()
     fun clearSearch()
     fun updateSettings(transform: (AppSettings) -> AppSettings)
@@ -1976,6 +1977,13 @@ class MainActivity : AppCompatActivity(), AppHost {
     override fun removeHistoryItem(donghuaId: String) {
         viewModel.removeHistoryItem(donghuaId)
         showToast("Đã xóa phim khỏi lịch sử xem")
+    }
+
+    override fun removeHistoryItems(donghuaIds: Collection<String>, toastMessage: String) {
+        viewModel.removeHistoryItems(donghuaIds)
+        if (toastMessage.isNotBlank()) {
+            showToast(toastMessage)
+        }
     }
 
     override fun clearHistory() {

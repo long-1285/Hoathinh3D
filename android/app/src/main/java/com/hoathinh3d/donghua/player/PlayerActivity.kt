@@ -359,6 +359,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         wakeHud()
+        binding.btnPlayPause.post { focusDefaultPlayPause() }
         mainHandler.post(progressTicker)
     }
 
@@ -533,13 +534,13 @@ class PlayerActivity : AppCompatActivity() {
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 14f * dp
-            setStroke((2f * dp).toInt().coerceAtLeast(2), Color.WHITE)
+            setStroke((2.5f * dp).toInt().coerceAtLeast(3), Color.WHITE)
         }
         val playNormal = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 14f * dp
-            setColor(Color.argb(54, Color.red(accent), Color.green(accent), Color.blue(accent)))
-            setStroke((1.2f * dp).toInt().coerceAtLeast(1), themeAccentStroke)
+            setColor(Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setStroke((1f * dp).toInt().coerceAtLeast(1), Color.argb(85, 255, 255, 255))
         }
         binding.btnPlayPause.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), playFocused)
@@ -1170,6 +1171,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnUnlockScreen.visibility = View.GONE
             binding.hudContainer.visibility = View.VISIBLE
             wakeHud()
+            focusDefaultPlayPause()
             showToast("Đã mở khóa màn hình trình phát")
         }
         binding.btnPipOrSpeed.setOnClickListener {
@@ -2194,6 +2196,35 @@ class PlayerActivity : AppCompatActivity() {
         for (i in 0 until row.childCount) {
             row.getChildAt(i)?.nextFocusUpId = R.id.seekBar
         }
+        focusDefaultPlayPause(onlyWhenUninitialized = true)
+    }
+
+    private fun isViewInside(view: View?, container: View): Boolean {
+        var cur: Any? = view
+        while (cur is View) {
+            if (cur === container) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun focusDefaultPlayPause(onlyWhenUninitialized: Boolean = false) {
+        if (isLocked || activeDrawer != PlayerDrawerType.NONE) return
+        if (autoNextOverlayBinding?.autoNextOverlay?.visibility == View.VISIBLE) return
+        if (errorOverlayBinding?.errorOverlay?.visibility == View.VISIBLE) return
+        if (binding.hudContainer.visibility != View.VISIBLE) return
+        val cur = currentFocus
+        if (onlyWhenUninitialized && cur != null && cur !== binding.btnBack && isViewInside(cur, binding.hudContainer)) {
+            return
+        }
+        binding.btnPlayPause.requestFocus()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            focusDefaultPlayPause(onlyWhenUninitialized = true)
+        }
     }
 
     private fun drawerItemBackground(
@@ -2241,15 +2272,13 @@ class PlayerActivity : AppCompatActivity() {
         activeDrawer = PlayerDrawerType.NONE
         drawerBinding?.playerDrawer?.visibility = View.GONE
         binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (isTvProfile) {
-            val prev = lastFocusedBeforeDrawer
-            lastFocusedBeforeDrawer = null
-            binding.hudContainer.post {
-                if (prev != null && prev.isShown && prev.isFocusable) {
-                    prev.requestFocus()
-                } else {
-                    binding.btnPlayPause.requestFocus()
-                }
+        val prev = lastFocusedBeforeDrawer
+        lastFocusedBeforeDrawer = null
+        binding.hudContainer.post {
+            if (prev != null && prev.isShown && prev.isFocusable && prev !== binding.btnBack) {
+                prev.requestFocus()
+            } else {
+                focusDefaultPlayPause()
             }
         }
     }
@@ -2283,7 +2312,7 @@ class PlayerActivity : AppCompatActivity() {
                     binding.btnUnlockScreen.visibility = View.GONE
                     binding.hudContainer.visibility = View.VISIBLE
                     wakeHud()
-                    if (isTvProfile) binding.btnPlayPause.requestFocus()
+                    focusDefaultPlayPause()
                 }
                 else -> finish()
             }
@@ -2310,28 +2339,32 @@ class PlayerActivity : AppCompatActivity() {
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 val focused = currentFocus
-                if (!wasHudVisible || focused == null || focused == binding.seekBar) {
+                if (!wasHudVisible || focused == null || focused === binding.seekBar) {
                     seekByStep(-seekStep)
+                    if (!wasHudVisible) focusDefaultPlayPause()
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val focused = currentFocus
-                if (!wasHudVisible || focused == null || focused == binding.seekBar) {
+                if (!wasHudVisible || focused == null || focused === binding.seekBar) {
                     seekByStep(seekStep)
+                    if (!wasHudVisible) focusDefaultPlayPause()
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (!wasHudVisible || currentFocus == null) {
-                    if (isTvProfile) binding.btnPlayPause.requestFocus()
+                val focused = currentFocus
+                if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
+                    focusDefaultPlayPause()
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (!wasHudVisible || currentFocus == null) {
+                val focused = currentFocus
+                if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
                     togglePlayPause()
-                    if (isTvProfile) binding.btnPlayPause.requestFocus()
+                    focusDefaultPlayPause()
                     return true
                 }
             }
@@ -2448,8 +2481,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun wakeHud() {
         if (isLocked) return
+        val wasVisible = showHud && binding.hudContainer.visibility == View.VISIBLE
         showHud = true
         binding.hudContainer.visibility = View.VISIBLE
+        if (!wasVisible) {
+            focusDefaultPlayPause()
+            binding.btnPlayPause.post { focusDefaultPlayPause(onlyWhenUninitialized = true) }
+        } else {
+            focusDefaultPlayPause(onlyWhenUninitialized = true)
+        }
         hudHideRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             if (exoPlayer?.isPlaying == true && activeDrawer == PlayerDrawerType.NONE) {

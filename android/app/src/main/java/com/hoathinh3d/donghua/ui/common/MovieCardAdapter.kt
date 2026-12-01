@@ -181,12 +181,12 @@ class MovieCardAdapter(
                 width = heartSize
                 height = heartSize
             }
-            val removeSize = ThemeManager.dp(ctx, if (isCompactPhoneGrid) 23f else 26f)
+            val removeSize = ThemeManager.dp(ctx, if (isCompactPhoneGrid) 25f else 28f)
             b.btnRemoveCard.layoutParams = b.btnRemoveCard.layoutParams.apply {
                 width = removeSize
                 height = removeSize
             }
-            b.btnRemoveCard.textSize = if (isCompactPhoneGrid) 9.5f else 10.5f
+            b.btnRemoveCard.textSize = if (isCompactPhoneGrid) 10f else 11f
         }
 
         val cardKey = "${palette.preset.wireValue}_${palette.isDark}_${palette.glassOpacityPct}_${isTvMode}_$reducedMotion"
@@ -307,8 +307,7 @@ class MovieCardAdapter(
             b.btnRemoveCard.setOnClickListener { onRemove.invoke(movie) }
             if (favLp != null && favLp.gravity != (Gravity.BOTTOM or Gravity.END)) {
                 favLp.gravity = Gravity.BOTTOM or Gravity.END
-                favLp.bottomMargin = ThemeManager.dp(ctx, 10f)
-                favLp.marginEnd = ThemeManager.dp(ctx, 6f)
+                favLp.setMargins(0, 0, ThemeManager.dp(ctx, 6f), ThemeManager.dp(ctx, 10f))
                 b.btnFavHeart.layoutParams = favLp
             }
         } else {
@@ -316,9 +315,8 @@ class MovieCardAdapter(
             b.btnRemoveCard.setOnClickListener(null)
             if (favLp != null && favLp.gravity != (Gravity.TOP or Gravity.END)) {
                 favLp.gravity = Gravity.TOP or Gravity.END
-                favLp.topMargin = ThemeManager.dp(ctx, 6f)
-                favLp.bottomMargin = 0
-                favLp.marginEnd = ThemeManager.dp(ctx, 6f)
+                val m = ThemeManager.dp(ctx, 6f)
+                favLp.setMargins(0, m, m, 0)
                 b.btnFavHeart.layoutParams = favLp
             }
         }
@@ -328,7 +326,8 @@ class MovieCardAdapter(
 
 class ContinueWatchingAdapter(
     private val onQuickPlay: (WatchProgress) -> Unit,
-    private val onRemove: ((WatchProgress) -> Unit)? = null
+    private val onRemove: ((WatchProgress) -> Unit)? = null,
+    private val onLongSelect: ((WatchProgress) -> Unit)? = null
 ) : ListAdapter<WatchProgress, ContinueWatchingAdapter.VH>(DIFF) {
 
     var palette: ThemePalette = ThemeManager.palette("pearl")
@@ -400,6 +399,14 @@ class ContinueWatchingAdapter(
             b.btnRemoveContinue.setOnClickListener(null)
         }
         b.continueCardRoot.setOnClickListener { onQuickPlay(prog) }
+        b.continueCardRoot.setOnLongClickListener(
+            if (onLongSelect != null) {
+                View.OnLongClickListener {
+                    onLongSelect.invoke(prog)
+                    true
+                }
+            } else null
+        )
         ThemeManager.attachTvCardFocusEffect(b.continueCardRoot, enableScale = isTvMode && !reducedMotion)
     }
 }

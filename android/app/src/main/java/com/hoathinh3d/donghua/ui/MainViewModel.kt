@@ -786,6 +786,12 @@ class MainViewModel : ViewModel() {
         maybeAutoCloudSync()
     }
 
+    fun removeHistoryItems(donghuaIds: Collection<String>) {
+        PrefsStore.removeHistoryItems(donghuaIds)
+        _state.update { it.copy(watchHistory = PrefsStore.getHistory()) }
+        maybeAutoCloudSync()
+    }
+
     fun clearHistory() {
         PrefsStore.clearHistory()
         _state.update { it.copy(watchHistory = emptyMap()) }
