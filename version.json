@@ -1,11 +1,11 @@
 {
-    "versionCode":  75,
-    "versionName":  "3.8.5-v75",
-    "tag":  "v75",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v75/HoatHinh3d.apk",
+    "versionCode":  76,
+    "versionName":  "3.8.6-v76",
+    "tag":  "v76",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v76/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "d43ab536a12fcaf3b33c353bcaad56ae92eecb33210912045a5e9c23e14abdcf",
-    "apkSizeBytes":  12513164,
-    "changelog":  "v3.8.5-v75: Huy man cho Poster 2s khi Play, xep hang server nguon phim theo suc khoe CDN va Thuyet Minh, prefetch nen trang 2 va toi uu giao dien/font MiTV4",
-    "releasedAt":  "2026-12-01T05:04:06Z"
+    "sha256":  "521382c2d245eb64225a3275bf62eadf9090c2f281b0e4bb70c3991aa7b1348b",
+    "apkSizeBytes":  12520387,
+    "changelog":  "v3.8.6-v76: Tối ưu toàn diện 2 nguồn YanHH3D Now \u0026 YanHH3D VIP (vượt chặn DoH, bỏ 5 route 404, cache nút server giảm tải HTML, giảm 97% payload WP-JSON trên yanhh3d.ee, sửa lấy server thật).",
+    "releasedAt":  "2026-12-01T06:40:41Z"
 }
