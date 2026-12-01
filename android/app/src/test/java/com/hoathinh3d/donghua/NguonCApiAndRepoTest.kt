@@ -510,6 +510,27 @@ class NguonCApiAndRepoTest {
         }
         assertFalse(com.hoathinh3d.donghua.core.AppUpdateChecker.isValidApkArchive(badApk))
         assertTrue(com.hoathinh3d.donghua.core.AppUpdateChecker.isValidApkArchive(goodApk))
+
+        val v72Json = """
+            {
+              "versionCode": 72,
+              "versionName": "3.8.2-v72",
+              "apkUrl": "https://github.com/long-1285/Hoathinh3D/releases/download/v72/HoatHinh3d.apk",
+              "fallbackApkUrl": "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
+              "apkSizeBytes": 12497887,
+              "sha256": "$sampleSha"
+            }
+        """.trimIndent()
+        val parsedV72 = com.hoathinh3d.donghua.core.AppUpdateChecker.parseManifestJson(v72Json)
+        assertEquals(
+            "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
+            parsedV72?.fallbackApkUrl
+        )
+        assertEquals(12497887L, parsedV72?.apkSizeBytes)
+        val candidates = com.hoathinh3d.donghua.core.AppUpdateChecker.buildCandidateDownloadUrls(parsedV72!!)
+        assertEquals(2, candidates.size)
+        assertEquals("https://github.com/long-1285/Hoathinh3D/releases/download/v72/HoatHinh3d.apk", candidates[0])
+        assertEquals("https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk", candidates[1])
     }
 
     @Test

@@ -240,6 +240,14 @@ object HttpClientProvider {
         }
     }
 
+    internal val dohFirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val doh = resolveViaDoh(hostname)
+            if (doh.isNotEmpty()) return doh
+            return cachedDns.lookup(hostname)
+        }
+    }
+
     val okHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
             maxRequests = maxConcurrentRequests

@@ -2279,10 +2279,10 @@ class MainActivity : AppCompatActivity(), AppHost {
         progressDialog.show()
 
         lifecycleScope.launch {
-            val apkFile = withContext(Dispatchers.IO) {
-                com.hoathinh3d.donghua.core.AppUpdateChecker.downloadApkToCache(
+            val dlResult = withContext(Dispatchers.IO) {
+                com.hoathinh3d.donghua.core.AppUpdateChecker.downloadApkDetailed(
                     this@MainActivity,
-                    manifest.apkUrl
+                    manifest
                 ) { pct, downloaded, total ->
                     val dlMb = String.format(java.util.Locale.US, "%.1f", downloaded / (1024.0 * 1024.0))
                     val line = if (pct >= 0 && total > 0L) {
@@ -2298,9 +2298,17 @@ class MainActivity : AppCompatActivity(), AppHost {
                     }
                 }
             }
-            if (apkFile == null || !apkFile.exists()) {
+            val apkFile = when (dlResult) {
+                is com.hoathinh3d.donghua.core.ApkDownloadResult.Success -> dlResult.file
+                is com.hoathinh3d.donghua.core.ApkDownloadResult.Failure -> {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    showOtaFailureDialog(manifest, dlResult.userMessage, dlResult.technicalDetail, dlResult.fallbackBrowserUrl)
+                    return@launch
+                }
+            }
+            if (!apkFile.exists()) {
                 if (progressDialog.isShowing) progressDialog.dismiss()
-                showToast("Tải APK cập nhật thất bại!")
+                showOtaFailureDialog(manifest, "Tệp APK đã tải không còn trên bộ nhớ tạm.", "File missing", manifest.apkUrl)
                 return@launch
             }
             if (manifest.sha256.isNotBlank()) {
@@ -2316,7 +2324,10 @@ class MainActivity : AppCompatActivity(), AppHost {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Lỗi bảo mật cập nhật")
                         .setMessage("Tệp APK tải về không khớp mã kiểm tra toàn vẹn SHA-256. Đã hủy cài đặt để đảm bảo an toàn.")
-                        .setPositiveButton("Đóng", null)
+                        .setPositiveButton("Thử tải lại") { _, _ ->
+                            startDownloadAndInstallUpdate(manifest)
+                        }
+                        .setNegativeButton("Đóng", null)
                         .show()
                     return@launch
                 }
@@ -2324,16 +2335,87 @@ class MainActivity : AppCompatActivity(), AppHost {
             if (progressDialog.isShowing) {
                 progressDialog.dismiss()
             }
-            runCatching {
-                val installIntent = com.hoathinh3d.donghua.core.AppUpdateChecker.buildInstallIntent(
-                    this@MainActivity,
-                    apkFile
+            val primaryLaunch = runCatching {
+                startActivity(
+                    com.hoathinh3d.donghua.core.AppUpdateChecker.buildInstallIntent(
+                        this@MainActivity,
+                        apkFile
+                    )
                 )
-                startActivity(installIntent)
-            }.onFailure { err ->
-                showToast("Không mở được trình cài đặt APK: ${err.message ?: "Lỗi"}")
+            }
+            if (primaryLaunch.isFailure) {
+                val fallbackLaunch = runCatching {
+                    startActivity(
+                        com.hoathinh3d.donghua.core.AppUpdateChecker.buildFallbackInstallIntent(
+                            this@MainActivity,
+                            apkFile
+                        )
+                    )
+                }
+                if (fallbackLaunch.isFailure) {
+                    val errMsg = primaryLaunch.exceptionOrNull()?.message
+                        ?: fallbackLaunch.exceptionOrNull()?.message
+                        ?: "Thiết bị chặn cài đặt tự động"
+                    showInstallPermissionOrFallbackDialog(manifest, errMsg)
+                }
             }
         }
+    }
+
+    private fun openExternalDownloadUrl(url: String) {
+        val launched = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }
+        if (launched.isFailure) {
+            showToast("Không có trình duyệt trên thiết bị để mở liên kết tải APK.")
+        }
+    }
+
+    private fun showOtaFailureDialog(
+        manifest: com.hoathinh3d.donghua.core.UpdateManifest,
+        userMessage: String,
+        technicalDetail: String,
+        browserUrl: String
+    ) {
+        if (isFinishing || isDestroyed) return
+        val detailNote = if (technicalDetail.isNotBlank()) "\n\nChi tiết: $technicalDetail" else ""
+        AlertDialog.Builder(this)
+            .setTitle("Không tải được bản cập nhật")
+            .setMessage(
+                "$userMessage$detailNote\n\nBạn có thể bấm 'Thử lại' hoặc chọn 'Mở trình duyệt' để tải trực tiếp tệp HoatHinh3d.apk."
+            )
+            .setPositiveButton("Thử lại") { _, _ ->
+                startDownloadAndInstallUpdate(manifest)
+            }
+            .setNeutralButton("Mở trình duyệt") { _, _ ->
+                openExternalDownloadUrl(browserUrl)
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun showInstallPermissionOrFallbackDialog(
+        manifest: com.hoathinh3d.donghua.core.UpdateManifest,
+        errMsg: String
+    ) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Không mở được trình cài đặt APK")
+            .setMessage(
+                "Lỗi: $errMsg\n\nNếu đang dùng MiTV4 / Android 6, hãy kiểm tra bật 'Nguồn không xác định' trong Cài đặt -> Bảo mật, hoặc tải bằng trình duyệt."
+            )
+            .setPositiveButton("Mở Bảo mật") { _, _ ->
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
+                }.onFailure {
+                    showToast("Vui lòng vào Cài đặt hệ thống -> Bảo mật -> Bật Nguồn không xác định")
+                }
+            }
+            .setNeutralButton("Mở trình duyệt") { _, _ ->
+                openExternalDownloadUrl(manifest.apkUrl)
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     override fun navigateTab(tab: MainTab) {
