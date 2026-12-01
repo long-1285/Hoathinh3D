@@ -135,9 +135,33 @@ object MovieRepository {
             low.contains("dub")
     }
 
+    @Volatile
+    var prefer1080pOnUltraLowRam: Boolean = false
+
+    private fun shouldPrefer1080pDefault(): Boolean {
+        if (prefer1080pOnUltraLowRam) return true
+        val presetH = runCatching {
+            com.hoathinh3d.donghua.player.PlayerUtils.maxHeightForQualityPreset(PrefsStore.getSettings().defaultQuality)
+        }.getOrNull()
+        return presetH != null && presetH <= 1080
+    }
+
+    internal fun serverQualityScore(serverName: String?, prefer1080p: Boolean): Int {
+        if (!prefer1080p) return 0
+        val low = (serverName ?: "").lowercase()
+        return when {
+            low.contains("1080+") || Regex("""\(1080p?\)""").containsMatchIn(low) ||
+                (low.contains("1080") && !low.contains("1080-")) -> 3
+            low.contains("1080-") -> 2
+            low.contains("4k") || low.contains("2160") -> 1
+            else -> 0
+        }
+    }
+
     fun selectPreferredServerIdx(
         serverGroups: List<ServerGroup>,
-        preferredAudio: String = "Thuyết Minh"
+        preferredAudio: String = "Thuyết Minh",
+        prefer1080p: Boolean = shouldPrefer1080pDefault()
     ): Int {
         if (serverGroups.isEmpty()) return 0
 
@@ -147,6 +171,7 @@ object MovieRepository {
             val hasDirectHls: Boolean,
             val failurePenalty: Int,
             val sourceTier: Int,
+            val qualityScore: Int,
             val isDubbed: Boolean,
             val isExactThuyetMinh: Boolean
         )
@@ -165,6 +190,7 @@ object MovieRepository {
                 hasDirectHls = g.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" },
                 failurePenalty = SourceHealthTracker.failurePenalty(name),
                 sourceTier = tier,
+                qualityScore = serverQualityScore(name, prefer1080p),
                 isDubbed = isDubbedServerName(name),
                 isExactThuyetMinh = lowName.contains("thuyết")
             )
@@ -172,7 +198,7 @@ object MovieRepository {
 
         val wantDubbed = preferredAudio == "Thuyết Minh"
         // Luôn ưu tiên âm thanh mặc định (Thuyết Minh / Lồng Tiếng) trước,
-        // trong nhóm đó ưu tiên luồng trực tiếp > máy chủ khỏe (không lỗi gần đây) > nguồn gốc nhiều gương CDN > nhiều tập nhất.
+        // trong nhóm đó ưu tiên luồng trực tiếp > máy chủ khỏe (không lỗi gần đây) > nguồn gốc nhiều gương CDN > nhiều tập nhất > 1080p trên máy Ultra-Low RAM.
         val matching = indexed.filter { if (wantDubbed) it.isDubbed else !it.isDubbed }
         val pool = matching.ifEmpty { indexed }
 
@@ -182,6 +208,7 @@ object MovieRepository {
                 if (a.failurePenalty != b.failurePenalty) return@Comparator a.failurePenalty - b.failurePenalty
                 if (b.sourceTier != a.sourceTier) return@Comparator b.sourceTier - a.sourceTier
                 if (b.epCount != a.epCount) return@Comparator b.epCount - a.epCount
+                if (b.qualityScore != a.qualityScore) return@Comparator b.qualityScore - a.qualityScore
                 if (wantDubbed && b.isExactThuyetMinh != a.isExactThuyetMinh) {
                     return@Comparator if (b.isExactThuyetMinh) 1 else -1
                 }
@@ -193,11 +220,12 @@ object MovieRepository {
 
     /**
      * Khử trùng và xếp hạng lại danh sách Server theo sức khỏe CDN, luồng HLS trực tiếp,
-     * nhóm âm thanh ưu tiên (Thuyết Minh) và độ đầy đủ số tập.
+     * nhóm âm thanh ưu tiên (Thuyết Minh), độ đầy đủ số tập và khóa 1080p cho thiết bị Ultra-Low RAM.
      */
     fun rankServerGroups(
         serverGroups: List<ServerGroup>,
-        preferredAudio: String = "Thuyết Minh"
+        preferredAudio: String = "Thuyết Minh",
+        prefer1080p: Boolean = shouldPrefer1080pDefault()
     ): List<ServerGroup> {
         if (serverGroups.size <= 1) return serverGroups
         val deduped = serverGroups.distinctBy { it.serverName.trim().lowercase() }
@@ -229,6 +257,9 @@ object MovieRepository {
                 }
                 if (tierB != tierA) return@Comparator tierB - tierA
                 if (gb.episodes.size != ga.episodes.size) return@Comparator gb.episodes.size - ga.episodes.size
+                val qA = serverQualityScore(ga.serverName, prefer1080p)
+                val qB = serverQualityScore(gb.serverName, prefer1080p)
+                if (qB != qA) return@Comparator qB - qA
                 a.index - b.index
             }
         ).map { it.value }

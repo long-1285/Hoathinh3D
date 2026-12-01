@@ -164,6 +164,8 @@ data class AppSettings(
     val cloudAutoSync: Boolean = true,
     val autoNext: Boolean = true,
     val autoSkipIntro: Boolean = false,
+    val autoSkipOutro: Boolean = false,
+    val defaultOutroSec: Int = 20,
     val seekStep: Int = 10,
     val bilingualSub: Boolean = false,
     val defaultAudio: String = "Thuyết Minh",

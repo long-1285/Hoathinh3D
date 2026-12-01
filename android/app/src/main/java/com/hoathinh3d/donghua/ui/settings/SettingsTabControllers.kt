@@ -413,16 +413,44 @@ class PlayerSettingsTabController {
             }
         )
 
+        val outroOptions = listOf(15, 20, 25, 30)
+        val curOutroLabel = "${s.defaultOutroSec.coerceIn(10, 90)} giây cuối"
+        box.addView(
+            SettingsUiKit.spinnerRow(
+                ctx,
+                "Mốc chuyển tập cuối (Bỏ qua Outro)",
+                outroOptions.map { "$it giây cuối" },
+                curOutroLabel,
+                p,
+                tc.onSetPendingFocusTag
+            ) { picked ->
+                val sec = picked.substringBefore(" ").toIntOrNull() ?: 20
+                h.updateSettings { it.copy(defaultOutroSec = sec) }
+                h.showToast("Đã đặt mốc Outro mặc định: $sec giây cuối")
+            }
+        )
+
         val switches = listOf(
             SettingsUiKit.switchRow(ctx, "Tự động bỏ qua Mở đầu (+85s)", "Tự nhảy +85s khi vào đoạn nhạc dạo đầu tập", s.autoSkipIntro, p, tc.onSetPendingFocusTag) { checked ->
                 h.updateSettings { it.copy(autoSkipIntro = checked) }
                 h.showToast(if (checked) "Đã bật Auto Skip Intro (+85s)" else "Đã tắt Auto Skip Intro")
             },
+            SettingsUiKit.switchRow(
+                ctx,
+                "Tự động bỏ qua Outro (${s.defaultOutroSec}s cuối)",
+                "Đếm ngược chuyển tập khi bước vào phần kết/credit cuối tập",
+                s.autoSkipOutro,
+                p,
+                tc.onSetPendingFocusTag
+            ) { checked ->
+                h.updateSettings { it.copy(autoSkipOutro = checked) }
+                h.showToast(if (checked) "Đã bật tự chuyển tập bỏ qua Outro (${s.defaultOutroSec}s cuối)" else "Đã tắt tự bỏ qua Outro")
+            },
             SettingsUiKit.switchRow(ctx, "Tự động chuyển tập tiếp theo", "Đếm ngược 5s khi kết thúc tập", s.autoNext, p, tc.onSetPendingFocusTag) { checked ->
                 h.updateSettings { it.copy(autoNext = checked) }
                 h.showToast(if (checked) "Đã bật tự động chuyển tập tiếp theo" else "Đã tắt tự động chuyển tập")
             },
-            SettingsUiKit.switchRow(ctx, "🌙 Chế độ Ban Đêm (Night Mode DRC)", "Cân bằng âm lượng tiếng nổ lớn & lời thoại nhỏ khi xem đêm", s.nightModeDrc, p, tc.onSetPendingFocusTag) { checked ->
+            SettingsUiKit.switchRow(ctx, "Chế độ Ban Đêm (Night Mode DRC)", "Cân bằng âm lượng tiếng nổ lớn & lời thoại nhỏ khi xem đêm", s.nightModeDrc, p, tc.onSetPendingFocusTag) { checked ->
                 h.updateSettings { it.copy(nightModeDrc = checked) }
                 h.showToast(if (checked) "Đã bật Chế độ Ban Đêm (DRC)" else "Đã tắt Chế độ Ban Đêm")
             }

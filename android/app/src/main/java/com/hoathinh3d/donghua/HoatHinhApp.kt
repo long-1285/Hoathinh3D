@@ -28,6 +28,8 @@ class HoatHinhApp : Application() {
         installCrashRecorder()
         PrefsStore.init(this)
         HttpClientProvider.init(this)
+        com.hoathinh3d.donghua.data.source.MovieRepository.prefer1080pOnUltraLowRam =
+            DeviceProfileResolver.isUltraLowRamDevice(this)
         val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
         AppCacheCleanupManager.runStartupCleanupIfNeeded(this, autoClear)
         registerAppLifecycleCallbacks()

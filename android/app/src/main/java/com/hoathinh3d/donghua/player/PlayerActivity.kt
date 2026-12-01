@@ -186,6 +186,8 @@ class PlayerActivity : AppCompatActivity() {
     private var hasSkippedIntro = false
     private var autoSkippedEpKey: String? = null
     private var skipIntroShownEpKey: String? = null
+    private var outroTriggeredEpKey: String? = null
+    private var outroCancelledEpKey: String? = null
     private var brightness = 1.0f
     private var lastSeekBarCommitMs = 0L
     private var isUserDraggingSeekBar = false
@@ -195,6 +197,9 @@ class PlayerActivity : AppCompatActivity() {
     private var skipIntroSec: Int
         get() = viewModel.current.skipIntroSec
         set(value) = viewModel.setSkipIntroSec(value)
+    private var skipOutroSec: Int
+        get() = viewModel.current.skipOutroSec
+        set(value) = viewModel.setSkipOutroSec(value)
     private var lastProgressPersistMs = 0L
     private var lastWatchedMarkedEp = -1
     private var streamLoadStartedAtMs = 0L
@@ -308,6 +313,7 @@ class PlayerActivity : AppCompatActivity() {
         playbackSpeed = settings.playbackSpeed.coerceIn(0.25f, 2.0f)
         aspectMode = AspectMode.fromWire(settings.aspectRatio)
         skipIntroSec = PrefsStore.getMovieSkipIntroSec(movie.id)
+        skipOutroSec = PrefsStore.getMovieSkipOutroSec(movie.id, settings)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         intent.getStringExtra(EXTRA_STORYBOARD_URL)?.trim()?.takeIf { it.isNotEmpty() }?.let { sbUrl ->
             loadStoryboardVtt(sbUrl)
@@ -745,6 +751,20 @@ class PlayerActivity : AppCompatActivity() {
                     showToast("Đã đặt Skip Intro cho bộ này: +${sec}s")
                 }
 
+                override fun onSelectSkipOutro(sec: Int) {
+                    skipOutroSec = sec
+                    PrefsStore.setMovieSkipOutroSec(movie.id, sec)
+                    outroTriggeredEpKey = null
+                    outroCancelledEpKey = null
+                    renderDrawer()
+                    val msg = if (sec <= 0) {
+                        "Đã đặt tự chuyển khi chạy hết tập"
+                    } else {
+                        "Đã lưu mốc Skip Outro cho bộ này: ${sec}s cuối"
+                    }
+                    showToast(msg)
+                }
+
                 override fun onSelectSleepTimer(minutes: Int) {
                     applySleepTimer(minutes)
                     renderDrawer()
@@ -798,10 +818,10 @@ class PlayerActivity : AppCompatActivity() {
         autoNextOverlayBinding = inflated
         styleAutoNextOverlayBinding(inflated)
         inflated.btnCancelAutoNext.setOnClickListener {
-            cancelAutoNextCountdown()
+            cancelAutoNextCountdown(userCancelled = true)
         }
         inflated.btnPlayNextNow.setOnClickListener {
-            cancelAutoNextCountdown()
+            cancelAutoNextCountdown(userCancelled = false)
             if (currentEpIdx < totalEpisodesCount() - 1) {
                 switchToEpisode(currentEpIdx + 1)
             }
@@ -949,9 +969,10 @@ class PlayerActivity : AppCompatActivity() {
             val builder = buildUponParameters()
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !biOn)
             val isBestPreset = PlayerUtils.isBestQualityPreset(settings.defaultQuality)
-            builder.setForceHighestSupportedBitrate(isBestPreset)
+            val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this@PlayerActivity)
             val presetMaxH = PlayerUtils.maxHeightForQualityPreset(settings.defaultQuality)
             val deviceCapH = DeviceProfileResolver.recommendedMaxVideoHeight(this@PlayerActivity, presetMaxH)
+            builder.setForceHighestSupportedBitrate(isBestPreset && !(isUltraLow && presetMaxH == null))
             deviceCapH?.let { maxH ->
                 builder.setMaxVideoSize(Int.MAX_VALUE, maxH)
                 if (presetMaxH != null && maxH < presetMaxH) {
@@ -1030,7 +1051,11 @@ class PlayerActivity : AppCompatActivity() {
                             persistWatchProgressNow()
                         }
                         updatePlayPauseButton()
-                        if (settings.autoNext && currentEpIdx < totalEpisodesCount() - 1) {
+                        val epKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
+                        if (settings.autoNext &&
+                            currentEpIdx < totalEpisodesCount() - 1 &&
+                            outroCancelledEpKey != epKey
+                        ) {
                             startAutoNextCountdown()
                         }
                     }
@@ -1442,6 +1467,10 @@ class PlayerActivity : AppCompatActivity() {
 
         hasSkippedIntro = false
         skipIntroShownEpKey = null
+        outroTriggeredEpKey = null
+        outroCancelledEpKey = null
+        autoNextJob?.cancel()
+        autoNextOverlayBinding?.autoNextOverlay?.visibility = View.GONE
         hideSkipIntroPillImmediate()
         epRangeIdx = -1
 
@@ -2053,6 +2082,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val posSec = posMs / 1000L
         maybeShowSkipIntroForFiveSeconds(posSec)
+        maybeTriggerOutroAutoNext(posMs, durMs)
 
         // Update live resolution badge when HUD is visible (tốc độ nguồn phát đã được bỏ theo yêu cầu)
         if (showHud) {
@@ -2244,7 +2274,10 @@ class PlayerActivity : AppCompatActivity() {
 
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
             when {
-                autoNextOverlayBinding?.autoNextOverlay?.visibility == View.VISIBLE -> cancelAutoNextCountdown()
+                autoNextOverlayBinding?.autoNextOverlay?.visibility == View.VISIBLE -> {
+                    cancelAutoNextCountdown(userCancelled = true)
+                    return true
+                }
                 isLocked -> {
                     isLocked = false
                     binding.btnUnlockScreen.visibility = View.GONE
@@ -2341,19 +2374,59 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     // =====================================================
-    // Auto-Next 5s, HUD Timers & PiP
+    // Auto-Next 5s (cuối tập & Skip Outro thông minh), HUD Timers & PiP
     // =====================================================
-    private fun startAutoNextCountdown() {
+    private fun maybeTriggerOutroAutoNext(posMs: Long, durMs: Long) {
+        if (pendingResumeSeekMs > 0L || isUserDraggingSeekBar || isLocked || activeDrawer != PlayerDrawerType.NONE) {
+            return
+        }
+        val player = exoPlayer ?: return
+        if (!player.isPlaying) return
+        val epKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
+        val alreadyHandled = (outroTriggeredEpKey == epKey || outroCancelledEpKey == epKey)
+        if (!PlayerUtils.shouldTriggerOutroCountdown(
+                posMs = posMs,
+                durMs = durMs,
+                outroSec = skipOutroSec,
+                autoNextEnabled = settings.autoNext,
+                hasNextEpisode = currentEpIdx < totalEpisodesCount() - 1,
+                alreadyTriggered = alreadyHandled
+            )
+        ) {
+            return
+        }
+        outroTriggeredEpKey = epKey
+        val epNum = currentEpisodeNum()
+        if (lastWatchedMarkedEp != epNum) {
+            lastWatchedMarkedEp = epNum
+            PrefsStore.markEpisodeWatched(movie.id, epNum)
+        }
+        persistWatchProgressNow()
+        val remainingSec = ((durMs - posMs) / 1000L).toInt().coerceIn(1, 5)
+        startAutoNextCountdown(outroSec = skipOutroSec, initialCountdownSec = minOf(5, remainingSec))
+    }
+
+    private fun startAutoNextCountdown(outroSec: Int = 0, initialCountdownSec: Int = 5) {
         autoNextJob?.cancel()
         val nextName = episodesList().getOrNull(currentEpIdx + 1)?.name ?: "Tập ${currentEpIdx + 2}"
         binding.hudContainer.visibility = View.GONE
         val ab = ensureAutoNextOverlayBinding()
+        ab.txtAutoNextLabel.text = if (outroSec > 0) {
+            "BỎ QUA OUTRO (${outroSec}s CUỐI) • TẬP TIẾP THEO"
+        } else {
+            getString(com.hoathinh3d.donghua.R.string.player_auto_next_title)
+        }
         ab.autoNextOverlay.visibility = View.VISIBLE
         if (isTvProfile) ab.btnPlayNextNow.post { ab.btnPlayNextNow.requestFocus() }
 
+        val totalSec = initialCountdownSec.coerceIn(1, 5)
         autoNextJob = lifecycleScope.launch {
-            for (sec in 5 downTo 1) {
-                ab.txtAutoNextCountdown.text = "$nextName sẽ phát sau ${sec}s"
+            for (sec in totalSec downTo 1) {
+                ab.txtAutoNextCountdown.text = if (outroSec > 0) {
+                    "$nextName sẽ phát sau ${sec}s (bỏ qua phần kết)"
+                } else {
+                    "$nextName sẽ phát sau ${sec}s"
+                }
                 delay(1000L)
             }
             ab.autoNextOverlay.visibility = View.GONE
@@ -2363,7 +2436,10 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun cancelAutoNextCountdown() {
+    private fun cancelAutoNextCountdown(userCancelled: Boolean = false) {
+        if (userCancelled) {
+            outroCancelledEpKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
+        }
         autoNextJob?.cancel()
         autoNextJob = null
         autoNextOverlayBinding?.autoNextOverlay?.visibility = View.GONE

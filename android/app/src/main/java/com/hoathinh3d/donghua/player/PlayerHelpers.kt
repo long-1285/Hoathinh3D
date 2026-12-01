@@ -196,6 +196,30 @@ object PlayerUtils {
         }
     }
 
+    val OUTRO_PRESET_SECONDS = listOf(0, 15, 20, 25, 30)
+
+    fun formatOutroPresetLabel(sec: Int): String =
+        if (sec <= 0) "Hết tập" else "${sec}s cuối"
+
+    /**
+     * Kiểm tra điều kiện kích hoạt bảng đếm ngược chuyển tập thông minh khi video bước vào
+     * khoảng [outroSec] giây cuối (phần credit/outro). Chặn kích hoạt nhầm trên clip/trailer ngắn < 90s.
+     */
+    fun shouldTriggerOutroCountdown(
+        posMs: Long,
+        durMs: Long,
+        outroSec: Int,
+        autoNextEnabled: Boolean,
+        hasNextEpisode: Boolean,
+        alreadyTriggered: Boolean
+    ): Boolean {
+        if (!autoNextEnabled || !hasNextEpisode || alreadyTriggered || outroSec <= 0) return false
+        val minEpisodeDurMs = maxOf((outroSec + 45) * 1000L, 90_000L)
+        if (durMs < minEpisodeDurMs || posMs <= 0L) return false
+        val remainingMs = durMs - posMs
+        return remainingMs in 1_000L..(outroSec * 1000L)
+    }
+
     fun formatSeekDelta(deltaMs: Long): String {
         val deltaSec = deltaMs / 1000L
         return when {

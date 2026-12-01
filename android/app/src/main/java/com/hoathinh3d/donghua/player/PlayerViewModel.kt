@@ -25,6 +25,7 @@ data class PlayerState(
     val playbackSpeed: Float = 1.0f,
     val aspectMode: AspectMode = AspectMode.FIT,
     val skipIntroSec: Int = 85,
+    val skipOutroSec: Int = 0,
     val sleepTimerMinutes: Int = 0,
     val sleepTimerEndAtMs: Long = 0L,
     val isPortraitLocked: Boolean = false,
@@ -58,6 +59,7 @@ class PlayerViewModel : ViewModel() {
     fun setPlaybackSpeed(value: Float) = _state.update { it.copy(playbackSpeed = value) }
     fun setAspectMode(value: AspectMode) = _state.update { it.copy(aspectMode = value) }
     fun setSkipIntroSec(value: Int) = _state.update { it.copy(skipIntroSec = value) }
+    fun setSkipOutroSec(value: Int) = _state.update { it.copy(skipOutroSec = value) }
     fun setSleepTimer(minutes: Int, endAtMs: Long) = _state.update {
         it.copy(sleepTimerMinutes = minutes, sleepTimerEndAtMs = endAtMs)
     }

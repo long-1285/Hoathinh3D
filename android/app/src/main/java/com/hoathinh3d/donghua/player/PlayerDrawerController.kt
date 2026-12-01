@@ -68,6 +68,7 @@ class PlayerDrawerController(
         fun onApplyExternalSubtitleOffset(deltaMs: Long)
         fun onToggleNightDrc()
         fun onSelectSkipIntro(sec: Int)
+        fun onSelectSkipOutro(sec: Int)
         fun onSelectSleepTimer(minutes: Int)
         fun onTogglePortraitLock()
         fun onSelectQuality(opt: QualityTrackOption)
@@ -496,7 +497,7 @@ class PlayerDrawerController(
 
         val drcBtn = Button(context).apply {
             val enabled = settings.nightModeDrc
-            text = if (enabled) "🌙 Chế độ Ban Đêm (DRC âm thanh): ĐANG BẬT" else "🌙 Chế độ Ban Đêm (DRC âm thanh): Tắt"
+            text = if (enabled) "Chế độ Ban Đêm (DRC âm thanh): ĐANG BẬT" else "Chế độ Ban Đêm (DRC âm thanh): Tắt"
             isAllCaps = false
             textSize = 12f
             setTextColor(if (enabled) textOnFill else Color.WHITE)
@@ -541,13 +542,42 @@ class PlayerDrawerController(
         }
         drawerBinding.drawerContentContainer.addView(skipRow)
 
+        val outroLabel = PlayerUtils.formatOutroPresetLabel(st.skipOutroSec)
+        drawerBinding.drawerContentContainer.addView(TextView(context).apply {
+            text = "Tự chuyển tập ở cuối tập / Bỏ qua Outro ($outroLabel)"
+            setTextColor(accent)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, (12 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val outroRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((idx, sec) in PlayerUtils.OUTRO_PRESET_SECONDS.withIndex()) {
+            val active = st.skipOutroSec == sec
+            val oBtn = Button(context).apply {
+                text = if (sec <= 0) "Hết tập" else "${sec}s"
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(if (active) textOnFill else Color.WHITE)
+                background = callbacks.drawerItemBackground(if (active) accent else Color.parseColor("#151B26"))
+                isFocusable = true
+                setOnClickListener { callbacks.onSelectSkipOutro(sec) }
+            }
+            outroRow.addView(
+                oBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = (4 * dp).toInt()
+                }
+            )
+        }
+        drawerBinding.drawerContentContainer.addView(outroRow)
+
         val remSleepMin = if (st.sleepTimerMinutes > 0 && st.sleepTimerEndAtMs > System.currentTimeMillis()) {
             (((st.sleepTimerEndAtMs - System.currentTimeMillis()) / 60_000L) + 1L).toInt()
         } else {
             0
         }
         drawerBinding.drawerContentContainer.addView(TextView(context).apply {
-            text = if (remSleepMin > 0) "⏰ Hẹn giờ tắt (Còn ~${remSleepMin} phút)" else "⏰ Hẹn giờ tắt (Đang tắt)"
+            text = if (remSleepMin > 0) "Hẹn giờ tắt (Còn ~${remSleepMin} phút)" else "Hẹn giờ tắt (Đang tắt)"
             setTextColor(accent)
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)

@@ -128,7 +128,7 @@ object DeviceProfileResolver {
         hardwareMaxHeight: Int? = null
     ): Int? {
         var cap = presetMaxHeight
-        if (totalRamMb in 1..2560L && screenHeightPx in 1..1088) {
+        if (isUltraLowRamMb(totalRamMb) || (totalRamMb in 1..2560L && screenHeightPx in 1..1088)) {
             cap = minOf(cap ?: 1080, 1080)
         }
         if (hardwareMaxHeight != null && hardwareMaxHeight > 0 && hardwareMaxHeight < 2160) {

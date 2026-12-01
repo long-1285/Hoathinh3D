@@ -43,6 +43,7 @@ object PrefsStore {
         const val OFFLINE_EPISODES = "hh3d_offline_episodes_v1"
         const val WATCHED_EPISODES = "hh3d_watched_episodes_v1"
         const val SKIP_INTRO_MAP = "hh3d_skip_intro_sec_v1"
+        const val SKIP_OUTRO_MAP = "hh3d_skip_outro_sec_v1"
         const val SOURCES = "hh3d_sources_list_v2"
         const val CUSTOM_MOVIES = "hh3d_custom_movies_v2"
         const val SETTINGS = "hh3d_app_settings_v2"
@@ -74,6 +75,7 @@ object PrefsStore {
     @Volatile private var favoriteMoviesLoaded = false
     @Volatile private var cachedSearchHistory: List<String>? = null
     @Volatile private var cachedSkipIntroMap: Map<String, Int>? = null
+    @Volatile private var cachedSkipOutroMap: Map<String, Int>? = null
     @Volatile private var cachedFavorites: List<String>? = null
     @Volatile private var cachedFavoriteMeta: Map<String, FavoriteEpisodeMeta>? = null
     @Volatile private var cachedOfflineEpisodes: Map<String, OfflineEpisodeRecord>? = null
@@ -98,6 +100,7 @@ object PrefsStore {
             favoriteMoviesLoaded = false
             cachedSearchHistory = null
             cachedSkipIntroMap = null
+            cachedSkipOutroMap = null
             cachedFavorites = null
             cachedFavoriteMeta = null
             cachedOfflineEpisodes = null
@@ -451,6 +454,53 @@ object PrefsStore {
                 obj.put(k, v)
             }
             prefs.edit().putString(Keys.SKIP_INTRO_MAP, obj.toString()).apply()
+        }
+    }
+
+    private fun getSkipOutroMap(): Map<String, Int> {
+        cachedSkipOutroMap?.let { return it }
+        synchronized(writeLock) {
+            cachedSkipOutroMap?.let { return it }
+            val raw = prefs.getString(Keys.SKIP_OUTRO_MAP, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                try {
+                    val obj = JSONObject(raw)
+                    val map = LinkedHashMap<String, Int>()
+                    for (k in obj.keys()) {
+                        map[k] = obj.optInt(k, 0).coerceIn(0, 90)
+                    }
+                    java.util.Collections.unmodifiableMap(map)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            }
+            cachedSkipOutroMap = parsed
+            return parsed
+        }
+    }
+
+    fun getMovieSkipOutroSec(donghuaId: String, settings: AppSettings = getSettings()): Int {
+        if (donghuaId.isBlank()) {
+            return if (settings.autoSkipOutro) settings.defaultOutroSec.coerceIn(10, 90) else 0
+        }
+        val custom = getSkipOutroMap()[donghuaId]
+        return custom ?: if (settings.autoSkipOutro) settings.defaultOutroSec.coerceIn(10, 90) else 0
+    }
+
+    fun setMovieSkipOutroSec(donghuaId: String, sec: Int) {
+        if (donghuaId.isBlank()) return
+        val clamped = sec.coerceIn(0, 90)
+        synchronized(writeLock) {
+            val current = getSkipOutroMap().toMutableMap()
+            current[donghuaId] = clamped
+            cachedSkipOutroMap = java.util.Collections.unmodifiableMap(current)
+            val obj = JSONObject()
+            for ((k, v) in current) {
+                obj.put(k, v)
+            }
+            prefs.edit().putString(Keys.SKIP_OUTRO_MAP, obj.toString()).apply()
         }
     }
 
@@ -917,6 +967,8 @@ object PrefsStore {
                     cloudAutoSync = obj.optBoolean("cloudAutoSync", true),
                     autoNext = obj.optBoolean("autoNext", true),
                     autoSkipIntro = obj.optBoolean("autoSkipIntro", false),
+                    autoSkipOutro = obj.optBoolean("autoSkipOutro", false),
+                    defaultOutroSec = obj.optInt("defaultOutroSec", 20).coerceIn(10, 90),
                     seekStep = obj.optInt("seekStep", 10),
                     bilingualSub = obj.optBoolean("bilingualSub", false),
                     defaultAudio = defaultAudio,
@@ -1096,6 +1148,7 @@ object PrefsStore {
         val customArr = JSONArray().apply { getCustomMovies().forEach { put(movieToJson(it)) } }
         val watchedRaw = prefs.getString(Keys.WATCHED_EPISODES, null)
         val skipIntroRaw = prefs.getString(Keys.SKIP_INTRO_MAP, null)
+        val skipOutroRaw = prefs.getString(Keys.SKIP_OUTRO_MAP, null)
 
         val payload = JSONObject().apply {
             put("version", "3.5.0-universal")
@@ -1111,6 +1164,9 @@ object PrefsStore {
             }
             if (!skipIntroRaw.isNullOrBlank()) {
                 runCatching { JSONObject(skipIntroRaw) }.getOrNull()?.let { put("skipIntroSec", it) }
+            }
+            if (!skipOutroRaw.isNullOrBlank()) {
+                runCatching { JSONObject(skipOutroRaw) }.getOrNull()?.let { put("skipOutroSec", it) }
             }
             getUser()?.let { u ->
                 put("user", JSONObject().apply {
@@ -1149,6 +1205,7 @@ object PrefsStore {
                 payload.optJSONObject("user")?.let { ed.putString(Keys.GOOGLE_USER, it.toString()) }
                 payload.optJSONObject("watchedEpisodes")?.let { ed.putString(Keys.WATCHED_EPISODES, it.toString()) }
                 payload.optJSONObject("skipIntroSec")?.let { ed.putString(Keys.SKIP_INTRO_MAP, it.toString()) }
+                payload.optJSONObject("skipOutroSec")?.let { ed.putString(Keys.SKIP_OUTRO_MAP, it.toString()) }
                 ed.apply()
                 invalidateInMemoryCaches()
             }
@@ -1332,6 +1389,8 @@ object PrefsStore {
         put("cloudAutoSync", s.cloudAutoSync)
         put("autoNext", s.autoNext)
         put("autoSkipIntro", s.autoSkipIntro)
+        put("autoSkipOutro", s.autoSkipOutro)
+        put("defaultOutroSec", s.defaultOutroSec)
         put("seekStep", s.seekStep)
         put("bilingualSub", s.bilingualSub)
         put("defaultAudio", s.defaultAudio)

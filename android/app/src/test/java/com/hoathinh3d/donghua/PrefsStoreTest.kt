@@ -479,4 +479,29 @@ class PrefsStoreTest {
         assertTrue(backing.getString(PrefsStore.Keys.WATCHED_EPISODES, null)?.contains("ram1") == true)
         assertTrue(backing.getString(PrefsStore.Keys.FAVORITES, null)?.contains("ram1") == true)
     }
+
+    @Test
+    fun skipOutroSec_persistsPerMovie_respectsGlobalAutoOutro_andRoundTripsBackup() {
+        // Mặc định tắt khi chưa cấu hình riêng và autoSkipOutro = false
+        assertEquals(0, PrefsStore.getMovieSkipOutroSec("tiennghich"))
+
+        // Bật autoSkipOutro toàn cục với mốc 25s -> phim chưa chỉnh riêng tự dùng 25s
+        PrefsStore.saveSettings(AppSettings(autoSkipOutro = true, defaultOutroSec = 25))
+        assertEquals(25, PrefsStore.getMovieSkipOutroSec("tiennghich"))
+
+        // Lưu mốc riêng 15s cho Tiên Nghịch và 0s (hết tập) cho Đấu Phá
+        PrefsStore.setMovieSkipOutroSec("tiennghich", 15)
+        PrefsStore.setMovieSkipOutroSec("dptk", 0)
+        assertEquals(15, PrefsStore.getMovieSkipOutroSec("tiennghich"))
+        assertEquals(0, PrefsStore.getMovieSkipOutroSec("dptk"))
+
+        // Export & Import khôi phục đầy đủ mốc Skip Outro + global settings
+        val backup = PrefsStore.exportFullBackup()
+        PrefsStore.initForTest(InMemorySharedPrefs())
+        assertTrue(PrefsStore.importFullBackup(backup))
+        assertTrue(PrefsStore.getSettings().autoSkipOutro)
+        assertEquals(25, PrefsStore.getSettings().defaultOutroSec)
+        assertEquals(15, PrefsStore.getMovieSkipOutroSec("tiennghich"))
+        assertEquals(0, PrefsStore.getMovieSkipOutroSec("dptk"))
+    }
 }

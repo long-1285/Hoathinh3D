@@ -855,4 +855,31 @@ class NguonCApiAndRepoTest {
         assertEquals("YanHH3D (Vietsub)", ranked[1].serverName)
         assertEquals("KKPhim (Thuyết Minh)", ranked[2].serverName)
     }
+
+    @Test
+    fun ultraLowRam_locks1080pBefore4kOnYanHh3dNow_andFallsBackWhen1080Fails() {
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+        val eps = (1..20).map {
+            com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", wpServerSv = "hls")
+        }
+        val srv4k = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (4K)", eps)
+        val srv1080 = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (1080)", eps)
+        val srv1080Minus = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (1080-)", eps)
+        val groups = listOf(srv4k, srv1080, srv1080Minus)
+
+        // Thiết bị thường: giữ nguyên 4K đứng đầu
+        assertEquals(0, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = false))
+
+        // Thiết bị Ultra-Low RAM (MiTV4 <= 1.8GB): tự ưu tiên 1080 trước 4K
+        assertEquals(1, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
+        val rankedLow = MovieRepository.rankServerGroups(groups, "Thuyết Minh", prefer1080p = true)
+        assertEquals("YanHH3D Now • Thuyết Minh (1080)", rankedLow[0].serverName)
+        assertEquals("YanHH3D Now • Thuyết Minh (1080-)", rankedLow[1].serverName)
+        assertEquals("YanHH3D Now • Thuyết Minh (4K)", rankedLow[2].serverName)
+
+        // Nếu server 1080 vừa lỗi, tự động lùi sang 1080-
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordFailure("YanHH3D Now • Thuyết Minh (1080)")
+        assertEquals(2, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+    }
 }

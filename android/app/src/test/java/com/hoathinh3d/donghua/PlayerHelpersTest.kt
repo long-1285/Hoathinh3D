@@ -297,4 +297,55 @@ class PlayerHelpersTest {
         assertTrue(PlayerUtils.isLightColor(0xFFFFFFFF.toInt()))
         assertFalse(PlayerUtils.isLightColor(0xFF000000.toInt()))
     }
+
+    @Test
+    fun shouldTriggerOutroCountdown_and_ultraLowRam4kCap_workSafely() {
+        // Ultra-Low RAM (1600 MB) vẫn khóa trần 1080p ngay cả khi màn hình báo 2160p & preset để null (Best/Auto)
+        assertEquals(
+            1080,
+            com.hoathinh3d.donghua.core.DeviceProfileResolver.capMaxVideoHeightForDevice(null, 1600L, 2160)
+        )
+
+        val epDurMs = 1_200_000L // 20 phút
+        // Chưa tới 20s cuối -> chưa bật countdown
+        assertFalse(
+            PlayerUtils.shouldTriggerOutroCountdown(
+                posMs = 1_150_000L,
+                durMs = epDurMs,
+                outroSec = 20,
+                autoNextEnabled = true,
+                hasNextEpisode = true,
+                alreadyTriggered = false
+            )
+        )
+        // Bước vào 20s cuối (còn 18s) -> bật countdown
+        assertTrue(
+            PlayerUtils.shouldTriggerOutroCountdown(
+                posMs = 1_182_000L,
+                durMs = epDurMs,
+                outroSec = 20,
+                autoNextEnabled = true,
+                hasNextEpisode = true,
+                alreadyTriggered = false
+            )
+        )
+        // Tập ngắn < 90s (trailer/preview) -> không bật nhầm
+        assertFalse(
+            PlayerUtils.shouldTriggerOutroCountdown(
+                posMs = 50_000L,
+                durMs = 60_000L,
+                outroSec = 20,
+                autoNextEnabled = true,
+                hasNextEpisode = true,
+                alreadyTriggered = false
+            )
+        )
+        // Khi outroSec == 0 hoặc đã kích hoạt trước đó -> không bật
+        assertFalse(
+            PlayerUtils.shouldTriggerOutroCountdown(1_185_000L, epDurMs, 0, true, true, false)
+        )
+        assertFalse(
+            PlayerUtils.shouldTriggerOutroCountdown(1_185_000L, epDurMs, 20, true, true, true)
+        )
+    }
 }
