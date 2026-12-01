@@ -1,11 +1,11 @@
 {
-    "versionCode":  77,
-    "versionName":  "3.8.7-v77",
-    "tag":  "v77",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v77/HoatHinh3d.apk",
+    "versionCode":  78,
+    "versionName":  "3.8.8-v78",
+    "tag":  "v78",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v78/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "455a9a8f7a9c45d3e712cd28969c34ff56f526562a0b1e7af41b5dc5ffff8cff",
-    "apkSizeBytes":  12527548,
-    "changelog":  "v3.8.7-v77: Bật mặc định tự động xóa sạch toàn bộ Cache \u0026 bộ nhớ đệm (RAM, HLS, HTTP, Glide, WebView) khi thoát app qua 3 lớp vòng đời, giữ an toàn Phim Offline \u0026 Lịch sử.",
-    "releasedAt":  "2026-12-01T07:21:54Z"
+    "sha256":  "bbba07fce155142156737a3878bdf386115e397d309eedd0263cfb0c88d5757b",
+    "apkSizeBytes":  12534666,
+    "changelog":  "v3.8.8-v78: Tự động ưu tiên 1080p trên thiết bị Ultra-Low RAM (MiTV4) cho YanHH3D Now và bổ sung lưu mốc Skip Outro / Auto-Next thông minh ở cuối tập.",
+    "releasedAt":  "2026-12-01T07:38:06Z"
 }
