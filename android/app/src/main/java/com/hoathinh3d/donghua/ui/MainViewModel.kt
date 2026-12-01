@@ -98,6 +98,7 @@ class MainViewModel : ViewModel() {
     private var genreJob: Job? = null
     private var statusFilterJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var prefetchJob: Job? = null
     private var realtimeTrendingJob: Job? = null
     var lastRealtimeSyncMs: Long = 0L
 
@@ -162,6 +163,7 @@ class MainViewModel : ViewModel() {
         onToast: (String) -> Unit
     ) {
         loadMoreJob?.cancel()
+        prefetchJob?.cancel()
         feedJob?.cancel()
         _state.update { it.copy(isLoadingFeed = true, isLoadingMore = false) }
         feedJob = viewModelScope.launch {
@@ -208,6 +210,15 @@ class MainViewModel : ViewModel() {
                 if (moviesTask.isNotEmpty()) {
                     if (!silentOnSuccess) {
                         onToast("Đã nạp ${moviesTask.size} phim từ nguồn $srcLabel")
+                    }
+                    if (pageRes.page == 1 && pageRes.totalPages > 1) {
+                        prefetchJob?.cancel()
+                        prefetchJob = viewModelScope.launch {
+                            delay(700L)
+                            if (_state.value.activeSourceId == sourceId) {
+                                runCatching { MovieRepository.fetchDonghuaPage(2, 30, sourceId) }
+                            }
+                        }
                     }
                     val favs = PrefsStore.getFavorites()
                     if (favs.isNotEmpty()) {
@@ -638,6 +649,7 @@ class MainViewModel : ViewModel() {
     fun selectSource(sourceId: String, onToast: (String) -> Unit) {
         val sourceChanged = _state.value.activeSourceId != sourceId
         feedJob?.cancel()
+        prefetchJob?.cancel()
         genreJob?.cancel()
         loadMoreJob?.cancel()
         statusFilterJob?.cancel()

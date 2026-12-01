@@ -421,13 +421,13 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                 b.tvCarouselsContainer.removeAllViews()
                 tvRowAdapters.clear()
                 val rowDefs = listOf(
-                    Triple("🎙 Thuyết Minh & Lồng Tiếng Hot", "D-Pad Trái/Phải") { m: DonghuaMovie ->
+                    Triple("Thuyết Minh & Lồng Tiếng Hot", "D-Pad Trái/Phải") { m: DonghuaMovie ->
                         CatalogQueryEngine.matchesAudioFilter(m, CatalogAudioFilter.DUBBED)
                     },
-                    Triple("✨ Tu Tiên • Tiên Hiệp Đỉnh Cao", "D-Pad Trái/Phải") { m: DonghuaMovie ->
+                    Triple("Tu Tiên • Tiên Hiệp Đỉnh Cao", "D-Pad Trái/Phải") { m: DonghuaMovie ->
                         m.genres.any { it.lowercase().contains("tu tiên") || it.lowercase().contains("tiên hiệp") }
                     },
-                    Triple("🐉 Huyền Huyễn • Nghịch Thiên", "D-Pad Trái/Phải") { m: DonghuaMovie ->
+                    Triple("Huyền Huyễn • Nghịch Thiên", "D-Pad Trái/Phải") { m: DonghuaMovie ->
                         m.genres.any { it.lowercase().contains("huyền huyễn") || it.lowercase().contains("trùng sinh") }
                     }
                 ).take(maxRows)
@@ -832,20 +832,21 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         }
         b.catalogFooterContainer.visibility = View.VISIBLE
         if (hasMore || st.isLoadingMore) {
+            val isLite = DeviceProfileResolver.shouldUseReducedMotion(ctx, st.resolvedDevice, st.settings.reducedMotion)
             b.btnLoadMoreCatalog.visibility = View.VISIBLE
             b.btnLoadMoreCatalog.isEnabled = !st.isLoadingMore
             b.btnLoadMoreCatalog.text = if (st.isLoadingMore) {
-                "⏳ Đang tải trang ${st.activeCatalogPage + 1}/${st.activeCatalogTotalPages}..."
+                "Đang tải trang ${st.activeCatalogPage + 1}/${st.activeCatalogTotalPages}..."
             } else {
-                "⬇ Tải thêm phim (Trang ${st.activeCatalogPage}/${st.activeCatalogTotalPages})"
+                "Tải thêm phim (Trang ${st.activeCatalogPage}/${st.activeCatalogTotalPages})"
             }
             b.btnLoadMoreCatalog.backgroundTintList = null
-            b.btnLoadMoreCatalog.background = ThemeManager.pillDrawable(ctx, p, active = true, radiusDp = 18f)
+            b.btnLoadMoreCatalog.background = ThemeManager.pillDrawable(ctx, p, active = true, radiusDp = 18f, liteRender = isLite)
             b.btnLoadMoreCatalog.setTextColor(Color.WHITE)
             b.txtCatalogFooterInfo.text = "Đang hiển thị $visibleCount phim • Cuộn xuống hoặc bấm để nạp tiếp"
         } else {
             b.btnLoadMoreCatalog.visibility = View.GONE
-            b.txtCatalogFooterInfo.text = "✓ Đã hiển thị toàn bộ $visibleCount phim (${st.activeCatalogPage}/${st.activeCatalogTotalPages} trang)"
+            b.txtCatalogFooterInfo.text = "Đã hiển thị toàn bộ $visibleCount phim (${st.activeCatalogPage}/${st.activeCatalogTotalPages} trang)"
         }
         b.txtCatalogFooterInfo.setTextColor(p.textMuted)
     }

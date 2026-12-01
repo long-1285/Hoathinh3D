@@ -710,7 +710,7 @@ class SourcesSettingsTabController {
             }
         )
         headerRow.addView(
-            SettingsUiKit.styledButton(ctx, if (isMeasuringPings) "⏳ Đang đo..." else "⚡ Đo Ping Tất Cả", p, false) {
+            SettingsUiKit.styledButton(ctx, if (isMeasuringPings) "Đang đo..." else "Đo Ping Tất Cả", p, false) {
                 if (isMeasuringPings) return@styledButton
                 isMeasuringPings = true
                 tc.onRefreshUi()

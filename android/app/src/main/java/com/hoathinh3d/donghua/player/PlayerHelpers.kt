@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.EpisodeItem
-import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import java.net.URI
 import java.util.Calendar
 import java.util.Locale
@@ -272,23 +271,6 @@ object PlayerUtils {
         val b = argb and 0xFF
         val luminance = (r * 0.299) + (g * 0.587) + (b * 0.114)
         return luminance > 165.0
-    }
-
-    const val PLAY_INTRO_MIN_MS = 2000L
-
-    /** Chỉ hiển thị Poster + Logo mở màn khi Play trên Mobile / Tablet / Giả lập PC (KHÔNG dùng trên TV / MiTV4). */
-    fun shouldShowPlayIntroSplash(deviceProfile: ResolvedDeviceProfile): Boolean =
-        deviceProfile != ResolvedDeviceProfile.TV
-
-    fun resolveIntroBackdropUrl(movie: DonghuaMovie): String =
-        movie.poster.trim().ifBlank { movie.thumb.orEmpty().trim() }
-
-    fun formatIntroLogoSubtitle(movie: DonghuaMovie): String {
-        val orig = movie.originalTitle.trim()
-        if (orig.isNotEmpty() && !orig.equals(movie.title.trim(), ignoreCase = true)) {
-            return orig
-        }
-        return movie.studio.trim()
     }
 }
 

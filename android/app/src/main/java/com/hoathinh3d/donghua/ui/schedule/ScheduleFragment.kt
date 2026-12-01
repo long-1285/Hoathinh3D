@@ -100,7 +100,7 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         val showtimeId = YanHh3dScraper.DAY_TO_SHOWTIME_ID[day] ?: return
         fetchJob?.cancel()
         _binding?.txtLoadingSchedule?.visibility = View.VISIBLE
-        _binding?.txtLoadingSchedule?.text = "⏳ Đang đồng bộ lịch chiếu $day từ YanHH3D Now & VIP..."
+        _binding?.txtLoadingSchedule?.text = "Đang đồng bộ lịch chiếu $day từ YanHH3D Now & VIP..."
         fetchJob = viewLifecycleOwner.lifecycleScope.launch {
             val nowTask = async { runCatching { YanHh3dNowScraper.fetchScheduleByDay(day) }.getOrDefault(emptyList()) }
             val yanTask = async { runCatching { YanHh3dScraper.fetchMovies(showtimeId = showtimeId, perPage = 30).movies }.getOrDefault(emptyList()) }
@@ -156,11 +156,12 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             b.swipeRefreshSchedule.isRefreshing = false
         }
 
-        b.scheduleHeaderPanel.background = ThemeManager.glassPanelDrawable(requireContext(), p, 22f)
+        val isLite = DeviceProfileResolver.shouldUseReducedMotion(requireContext(), st.resolvedDevice, st.settings.reducedMotion)
+        b.scheduleHeaderPanel.background = ThemeManager.glassPanelDrawable(requireContext(), p, 22f, liteRender = isLite)
         b.txtScheduleTitle.setTextColor(p.textMain)
         b.txtScheduleSub.setTextColor(p.textMuted)
-        b.txtScheduleToday.text = "🕒 Hôm nay: $todayName"
-        b.txtScheduleToday.background = ThemeManager.pillDrawable(requireContext(), p, false, 16f)
+        b.txtScheduleToday.text = "Hôm nay: $todayName"
+        b.txtScheduleToday.background = ThemeManager.pillDrawable(requireContext(), p, false, 16f, liteRender = isLite)
         b.txtScheduleToday.setTextColor(p.accentFrom)
         b.txtLoadingSchedule.setTextColor(p.accentFrom)
 
@@ -213,7 +214,7 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
         if (list.isEmpty()) {
             b.txtEmptySchedule.visibility = View.VISIBLE
-            b.txtEmptySchedule.text = "📅 Chưa có lịch phát sóng cho $activeDay"
+            b.txtEmptySchedule.text = "Chưa có lịch phát sóng cho $activeDay"
             b.txtEmptySchedule.setTextColor(p.textMuted)
             b.rvSchedule.visibility = View.GONE
         } else {
@@ -221,8 +222,9 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             b.rvSchedule.visibility = View.VISIBLE
             adapter.palette = p
             adapter.isTvMode = isTv
+            adapter.reducedMotion = isLite
             adapter.submitList(list)
-            val schedSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|${p.liteRender}"
+            val schedSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|$isLite"
             if (schedSig != lastSchedThemeSig) {
                 lastSchedThemeSig = schedSig
                 adapter.notifyDataSetChanged()
@@ -244,6 +246,7 @@ class ScheduleMovieAdapter(
 ) : ListAdapter<DonghuaMovie, ScheduleMovieAdapter.VH>(DIFF) {
     var palette: ThemePalette = ThemeManager.palette("pearl")
     var isTvMode: Boolean = false
+    var reducedMotion: Boolean = false
 
     companion object {
         private val DIFF = object : DiffUtil.ItemCallback<DonghuaMovie>() {
@@ -261,11 +264,11 @@ class ScheduleMovieAdapter(
         val m = getItem(position)
         val b = holder.b
         b.scheduleCardRoot.background =
-            ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true)
+            ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true, liteRender = reducedMotion)
         ThemeManager.applyRoundedOutline(b.imgSchedPoster, 12f)
-        b.txtSchedTime.text = "🕒 ${m.scheduleTime}"
+        b.txtSchedTime.text = m.scheduleTime
         b.txtSchedTime.setTextColor(palette.accentFrom)
-        b.txtSchedTime.background = ThemeManager.pillDrawable(b.root.context, palette, false, 8f)
+        b.txtSchedTime.background = ThemeManager.pillDrawable(b.root.context, palette, false, 8f, liteRender = reducedMotion)
         b.txtSchedStudio.text = m.studio
         b.txtSchedStudio.setTextColor(palette.textMuted)
         b.txtSchedTitle.text = m.title
@@ -297,6 +300,6 @@ class ScheduleMovieAdapter(
                 .into(b.imgSchedPoster)
         }
         b.scheduleCardRoot.setOnClickListener { onClick(m) }
-        ThemeManager.attachTvCardFocusEffect(b.scheduleCardRoot, enableScale = isTvMode)
+        ThemeManager.attachTvCardFocusEffect(b.scheduleCardRoot, enableScale = isTvMode && !reducedMotion)
     }
 }

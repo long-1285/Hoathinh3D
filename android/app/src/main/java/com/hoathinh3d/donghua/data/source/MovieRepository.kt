@@ -191,6 +191,49 @@ object MovieRepository {
         return sorted.first().idx
     }
 
+    /**
+     * Khử trùng và xếp hạng lại danh sách Server theo sức khỏe CDN, luồng HLS trực tiếp,
+     * nhóm âm thanh ưu tiên (Thuyết Minh) và độ đầy đủ số tập.
+     */
+    fun rankServerGroups(
+        serverGroups: List<ServerGroup>,
+        preferredAudio: String = "Thuyết Minh"
+    ): List<ServerGroup> {
+        if (serverGroups.size <= 1) return serverGroups
+        val deduped = serverGroups.distinctBy { it.serverName.trim().lowercase() }
+        val wantDubbed = preferredAudio == "Thuyết Minh"
+        return deduped.withIndex().sortedWith(
+            Comparator { a, b ->
+                val ga = a.value
+                val gb = b.value
+                val penA = SourceHealthTracker.failurePenalty(ga.serverName)
+                val penB = SourceHealthTracker.failurePenalty(gb.serverName)
+                if (penA != penB) return@Comparator penA - penB
+                val hlsA = ga.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" }
+                val hlsB = gb.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" }
+                if (hlsB != hlsA) return@Comparator if (hlsB) 1 else -1
+                val dubA = isDubbedServerName(ga.serverName)
+                val dubB = isDubbedServerName(gb.serverName)
+                if (dubA != dubB) return@Comparator if (dubA == wantDubbed) -1 else 1
+                val lowA = ga.serverName.lowercase()
+                val lowB = gb.serverName.lowercase()
+                val tierA = when {
+                    lowA.contains("yanhh3d now") -> 3
+                    lowA.contains("trình phát tích hợp") -> 2
+                    else -> 1
+                }
+                val tierB = when {
+                    lowB.contains("yanhh3d now") -> 3
+                    lowB.contains("trình phát tích hợp") -> 2
+                    else -> 1
+                }
+                if (tierB != tierA) return@Comparator tierB - tierA
+                if (gb.episodes.size != ga.episodes.size) return@Comparator gb.episodes.size - ga.episodes.size
+                a.index - b.index
+            }
+        ).map { it.value }
+    }
+
     fun serverHasEpisode(srv: ServerGroup, targetEpNum: Int): Boolean {
         return srv.episodes.anyIndexed { idx, ep ->
             if (com.hoathinh3d.donghua.player.PlayerUtils.extractEpisodeNumber(ep, idx) == targetEpNum) {
@@ -1220,8 +1263,9 @@ object MovieRepository {
 
                     if (!fastEmitted && onFastReady != null && serverGroups.any { isDirectStreamServer(it) }) {
                         fastEmitted = true
+                        val prefAudio = runCatching { PrefsStore.getSettings().defaultAudio }.getOrDefault("Thuyết Minh")
                         MovieDetailResult(
-                            serverGroups = serverGroups.toList(),
+                            serverGroups = rankServerGroups(serverGroups, prefAudio),
                             description = description.ifBlank { null },
                             poster = poster.ifBlank { null },
                             totalEp = if (totalEp > 0) totalEp else null,
@@ -1351,7 +1395,8 @@ object MovieRepository {
             )
             tasks.awaitAll()
 
-            val dedupedServers = serverGroups.distinctBy { it.serverName.trim().lowercase() }
+            val prefAudio = runCatching { PrefsStore.getSettings().defaultAudio }.getOrDefault("Thuyết Minh")
+            val dedupedServers = rankServerGroups(serverGroups, prefAudio)
             val maxGroupEps = dedupedServers.maxOfOrNull { it.episodes.size } ?: 0
             latestEp = maxOf(latestEp, maxGroupEps, movie?.latestEp ?: 0)
             totalEp = maxOf(totalEp, latestEp, movie?.totalEp ?: 0)

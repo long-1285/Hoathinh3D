@@ -297,35 +297,4 @@ class PlayerHelpersTest {
         assertTrue(PlayerUtils.isLightColor(0xFFFFFFFF.toInt()))
         assertFalse(PlayerUtils.isLightColor(0xFF000000.toInt()))
     }
-
-    @Test
-    fun playIntroSplash_enabledForMobileAndTabletPc_disabledForMiTv4() {
-        assertEquals(2000L, PlayerUtils.PLAY_INTRO_MIN_MS)
-        assertTrue(PlayerUtils.shouldShowPlayIntroSplash(com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE))
-        assertTrue(PlayerUtils.shouldShowPlayIntroSplash(com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.TABLET))
-        assertFalse(PlayerUtils.shouldShowPlayIntroSplash(com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.TV))
-
-        val movie = com.hoathinh3d.donghua.data.model.DonghuaMovie(
-            id = "m1",
-            title = "Phàm Nhân Tu Tiên",
-            originalTitle = "A Record of a Mortal's Journey",
-            studio = "Bilibili",
-            latestEp = 100,
-            totalEp = 120,
-            rating = 9.9,
-            views = "10M",
-            viewsNum = 10.0,
-            quality = "4K",
-            audioModes = listOf("Thuyết Minh"),
-            sources = listOf("YanHH3DNow"),
-            genres = listOf("Tu Tiên"),
-            scheduleDay = "Chủ Nhật",
-            scheduleTime = "10:00",
-            poster = "",
-            thumb = "https://cdn.example.com/thumb.jpg"
-        )
-        assertEquals("https://cdn.example.com/thumb.jpg", PlayerUtils.resolveIntroBackdropUrl(movie))
-        assertEquals("A Record of a Mortal's Journey", PlayerUtils.formatIntroLogoSubtitle(movie))
-        assertEquals("Bilibili", PlayerUtils.formatIntroLogoSubtitle(movie.copy(originalTitle = "Phàm Nhân Tu Tiên")))
-    }
 }

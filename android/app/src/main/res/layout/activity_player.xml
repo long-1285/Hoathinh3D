@@ -220,14 +220,6 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Full-screen Poster + TMDB-style Title Logo Intro Splash (ViewStub - chỉ inflate trên Mobile / Tablet / PC) -->
-    <ViewStub
-        android:id="@+id/stubIntroSplash"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:inflatedId="@+id/introSplashOverlay"
-        android:layout="@layout/layout_player_intro_splash" />
-
     <!-- Skip Intro Floating Pill (+85s, auto-hides after 5s) -->
     <LinearLayout
         android:id="@+id/btnSkipIntro"

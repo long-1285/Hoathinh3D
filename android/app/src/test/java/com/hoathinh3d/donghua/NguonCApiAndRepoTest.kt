@@ -831,4 +831,28 @@ class NguonCApiAndRepoTest {
             MovieRepository.canonicalTitleKey("Mục Thần Ký (Thuyết Minh - Full)")
         )
     }
+
+    @Test
+    fun rankServerGroups_prioritizesHealthyDirectDubbedServersAndDedupes() {
+        val unhealthyDub = com.hoathinh3d.donghua.data.model.ServerGroup(
+            serverName = "KKPhim (Thuyết Minh)",
+            episodes = (1..20).map { com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", linkM3u8 = "https://cdn.a/ep$it.m3u8") }
+        )
+        val healthySub = com.hoathinh3d.donghua.data.model.ServerGroup(
+            serverName = "YanHH3D (Vietsub)",
+            episodes = (1..30).map { com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", linkM3u8 = "https://cdn.b/ep$it.m3u8") }
+        )
+        val healthyDub = com.hoathinh3d.donghua.data.model.ServerGroup(
+            serverName = "YanHH3D Now (Thuyết Minh)",
+            episodes = (1..25).map { com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", linkM3u8 = "https://cdn.c/ep$it.m3u8") }
+        )
+        val duplicateDub = unhealthyDub.copy(serverName = "  kkphim (thuyết minh)  ")
+
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordFailure("KKPhim (Thuyết Minh)")
+        val ranked = MovieRepository.rankServerGroups(listOf(unhealthyDub, healthySub, healthyDub, duplicateDub))
+        assertEquals(3, ranked.size)
+        assertEquals("YanHH3D Now (Thuyết Minh)", ranked[0].serverName)
+        assertEquals("YanHH3D (Vietsub)", ranked[1].serverName)
+        assertEquals("KKPhim (Thuyết Minh)", ranked[2].serverName)
+    }
 }
