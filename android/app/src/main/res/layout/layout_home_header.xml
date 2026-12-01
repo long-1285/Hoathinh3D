@@ -87,7 +87,7 @@
                         android:backgroundTint="#33F43F5E"
                         android:focusable="true"
                         android:minHeight="0dp"
-                        android:text="✕ Xóa tìm kiếm"
+                        android:text="X Xóa tìm kiếm"
                         android:textAllCaps="false"
                         android:textColor="#F43F5E"
                         android:textSize="11sp"

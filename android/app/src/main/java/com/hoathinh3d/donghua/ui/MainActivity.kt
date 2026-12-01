@@ -13,6 +13,7 @@ import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -123,6 +124,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     private var genrePickerBinding: LayoutMainGenrePickerBinding? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var toastHideRunnable: Runnable? = null
+    private var tvRailFocusRunnable: Runnable? = null
     private var insetTopPx = 0
     private var insetBottomPx = 0
     private var insetLeftPx = 0
@@ -182,13 +184,21 @@ class MainActivity : AppCompatActivity(), AppHost {
                 binding.headerContainer.visibility == View.VISIBLE &&
                 (isTv || binding.bottomNavContainer.visibility == View.VISIBLE)
             ) {
-                val topMeasured = if (binding.headerContainer.bottom > 0) {
-                    binding.headerContainer.bottom + ThemeManager.dp(this, 10f)
+                val headerBottom = if (binding.headerContainer.bottom > 0) {
+                    binding.headerContainer.bottom + ThemeManager.dp(this, if (isTv) 8f else 10f)
                 } else {
-                    insetTopPx + ThemeManager.dp(this, 72f)
+                    insetTopPx + ThemeManager.dp(this, if (isTv) 74f else 72f)
                 }
+                if (isTv) {
+                    val contentLp = binding.contentContainer.layoutParams as FrameLayout.LayoutParams
+                    if (contentLp.topMargin != headerBottom) {
+                        contentLp.topMargin = headerBottom
+                        binding.contentContainer.layoutParams = contentLp
+                    }
+                }
+                val topMeasured = if (isTv) 0 else headerBottom
                 val botMeasured = if (isTv) {
-                    insetBottomPx + ThemeManager.dp(this, 22f)
+                    insetBottomPx + ThemeManager.dp(this, 20f)
                 } else if (binding.bottomNavContainer.height > 0 && binding.rootContainer.height > 0) {
                     (binding.rootContainer.height - binding.bottomNavContainer.top) + ThemeManager.dp(this, 10f)
                 } else {
@@ -198,7 +208,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                     chromeTopPx = topMeasured
                     chromeBottomPx = botMeasured
                     val toastLp = binding.toastBanner.layoutParams as FrameLayout.LayoutParams
-                    toastLp.topMargin = chromeTopPx + ThemeManager.dp(this, 4f)
+                    toastLp.topMargin = (if (isTv) headerBottom else chromeTopPx) + ThemeManager.dp(this, 4f)
                     binding.toastBanner.layoutParams = toastLp
                     val current = supportFragmentManager.findFragmentById(R.id.contentContainer)
                     (current as? ChromeInsetsListener)?.onChromeInsetsChanged(chromeTopPx, chromeBottomPx)
@@ -290,6 +300,8 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     override fun onPause() {
+        tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        tvRailFocusRunnable = null
         PrefsStore.flushPendingWrites()
         super.onPause()
     }
@@ -413,12 +425,89 @@ class MainActivity : AppCompatActivity(), AppHost {
         b.floatingSearchContainer.layoutParams = searchOvLp
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (state.resolvedDevice == ResolvedDeviceProfile.TV &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
+            !isSourcePickerOpen &&
+            !isGenrePickerOpen &&
+            !isSearchOverlayOpen
+        ) {
+            val cur = currentFocus
+            if (cur != null && isDescendantOf(cur, binding.contentContainer)) {
+                val nextLeft = cur.focusSearch(View.FOCUS_LEFT)
+                if (nextLeft == null ||
+                    isDescendantOf(nextLeft, binding.tvNavRail) ||
+                    !isDescendantOf(nextLeft, binding.contentContainer)
+                ) {
+                    tvRailViewForTab(state.activeTab).requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun tvRailViewForTab(tab: MainTab): View = when (tab) {
+        MainTab.HOME -> binding.tvRailHome
+        MainTab.SCHEDULE -> binding.tvRailSchedule
+        MainTab.HISTORY -> binding.tvRailHistory
+        MainTab.FAVORITES -> binding.tvRailFavorites
+        MainTab.SETTINGS -> binding.tvRailSettings
+    }
+
+    private fun isDescendantOf(child: View?, ancestor: View): Boolean {
+        var cur: Any? = child
+        while (cur is View) {
+            if (cur === ancestor) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun findFirstFocusableIn(root: View?): View? {
+        if (root == null || root.visibility != View.VISIBLE) return null
+        val isContainerScroller = root is androidx.recyclerview.widget.RecyclerView ||
+            root is android.widget.ScrollView ||
+            root is android.widget.HorizontalScrollView ||
+            root is androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        if (root is ViewGroup) {
+            if (root.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS) return null
+            if (!isContainerScroller && root.isFocusable && (root.isClickable || root.hasOnClickListeners())) {
+                return root
+            }
+            for (i in 0 until root.childCount) {
+                findFirstFocusableIn(root.getChildAt(i))?.let { return it }
+            }
+        } else if (root.isFocusable) {
+            return root
+        }
+        return null
+    }
+
+    private fun focusActiveTabContent() {
+        binding.contentContainer.post {
+            val fragRoot = supportFragmentManager.findFragmentById(R.id.contentContainer)?.view ?: return@post
+            findFirstFocusableIn(fragRoot)?.requestFocus()
+        }
+    }
+
     private fun setupHeaderAndNav() {
         binding.btnBrandHome.setOnClickListener { navigateTab(MainTab.HOME) }
-        binding.btnQuickTheme.setOnClickListener { toggleQuickDarkMode() }
+        binding.btnQuickTheme.setOnClickListener {
+            if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                openSearchOverlay()
+            } else {
+                toggleQuickDarkMode()
+            }
+        }
         binding.btnQuickTheme.setOnLongClickListener {
-            showQuickThemePickerDialog()
-            true
+            if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                false
+            } else {
+                showQuickThemePickerDialog()
+                true
+            }
         }
         binding.headerSourcePill.setOnClickListener { openSourcePickerOverlay(binding.headerSourcePill) }
         binding.btnBottomSearch.setOnClickListener { openSearchOverlay() }
@@ -431,17 +520,63 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.navFavorites.setOnClickListener { navigateTab(MainTab.FAVORITES) }
         binding.navSettings.setOnClickListener { navigateTab(MainTab.SETTINGS) }
 
-        binding.tvRailHome.setOnClickListener { navigateTab(MainTab.HOME) }
-        binding.tvRailSchedule.setOnClickListener { navigateTab(MainTab.SCHEDULE) }
-        binding.tvRailHistory.setOnClickListener { navigateTab(MainTab.HISTORY) }
-        binding.tvRailFavorites.setOnClickListener { navigateTab(MainTab.FAVORITES) }
-        binding.tvRailSettings.setOnClickListener { navigateTab(MainTab.SETTINGS) }
-        binding.tvRailSearch.setOnClickListener { openSearchOverlay() }
-        binding.tvRailSource.setOnClickListener { openSourcePickerOverlay(binding.tvRailSource) }
-        binding.tvRailTheme.setOnClickListener { toggleQuickDarkMode() }
-        binding.tvRailTheme.setOnLongClickListener {
-            showQuickThemePickerDialog()
-            true
+        val railTabs = listOf(
+            MainTab.HOME to binding.tvRailHome,
+            MainTab.SCHEDULE to binding.tvRailSchedule,
+            MainTab.HISTORY to binding.tvRailHistory,
+            MainTab.FAVORITES to binding.tvRailFavorites,
+            MainTab.SETTINGS to binding.tvRailSettings
+        )
+        for ((tab, railView) in railTabs) {
+            railView.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) {
+                    tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                    tvRailFocusRunnable = null
+                    return@setOnFocusChangeListener
+                }
+                if (state.resolvedDevice == ResolvedDeviceProfile.TV &&
+                    !isSourcePickerOpen &&
+                    !isGenrePickerOpen &&
+                    !isSearchOverlayOpen &&
+                    state.activeTab != tab
+                ) {
+                    tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val pending = Runnable {
+                        tvRailFocusRunnable = null
+                        if (!isFinishing && !isDestroyed && railView.hasFocus() && state.activeTab != tab) {
+                            navigateTab(tab)
+                        }
+                    }
+                    tvRailFocusRunnable = pending
+                    mainHandler.postDelayed(pending, 75L)
+                }
+            }
+            railView.setOnClickListener {
+                tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                tvRailFocusRunnable = null
+                if (state.activeTab != tab) {
+                    navigateTab(tab)
+                }
+                if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                    focusActiveTabContent()
+                }
+            }
+            railView.setOnKeyListener { _, keyCode, event ->
+                if (state.resolvedDevice == ResolvedDeviceProfile.TV &&
+                    event.action == KeyEvent.ACTION_DOWN &&
+                    keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                ) {
+                    tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                    tvRailFocusRunnable = null
+                    if (state.activeTab != tab) {
+                        navigateTab(tab)
+                    }
+                    focusActiveTabContent()
+                    true
+                } else {
+                    false
+                }
+            }
         }
         binding.tvRailExit.setOnClickListener { showExitConfirmDialog() }
 
@@ -472,8 +607,17 @@ class MainActivity : AppCompatActivity(), AppHost {
         val tvRailOffset = if (isTv) ThemeManager.dp(this, 174f) else 0
 
         val contentLp = binding.contentContainer.layoutParams as FrameLayout.LayoutParams
-        if (contentLp.leftMargin != tvRailOffset + (if (isTv) insetLeftPx else 0)) {
-            contentLp.leftMargin = tvRailOffset + (if (isTv) insetLeftPx else 0)
+        val targetLeft = tvRailOffset + (if (isTv) insetLeftPx else 0)
+        val targetTop = if (isTv) {
+            if (binding.headerContainer.bottom > 0) {
+                binding.headerContainer.bottom + ThemeManager.dp(this, 8f)
+            } else {
+                ThemeManager.dp(this, 74f) + insetTopPx
+            }
+        } else 0
+        if (contentLp.leftMargin != targetLeft || contentLp.topMargin != targetTop) {
+            contentLp.leftMargin = targetLeft
+            contentLp.topMargin = targetTop
             binding.contentContainer.layoutParams = contentLp
         }
 
@@ -529,7 +673,8 @@ class MainActivity : AppCompatActivity(), AppHost {
             ThemeManager.applyOrbBlur(binding.orb3, state.settings.glassBlur)
         }
 
-        binding.headerContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
+        binding.headerContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = isTv)
         binding.btnBrandHome.background = ThemeManager.navTabDrawable(this, p, active = false, 16f, liteRender = isLite)
         binding.txtHeaderBrand.text = getString(R.string.app_brand_title)
         binding.txtHeaderBrand.setTextColor(p.accentFrom)
@@ -540,7 +685,15 @@ class MainActivity : AppCompatActivity(), AppHost {
         searchOverlayBinding?.let { styleSearchOverlayTheme(it) }
 
         binding.btnQuickTheme.background = ThemeManager.pillDrawable(this, p, active = false, 17f)
-        binding.imgQuickThemeIcon.setImageResource(if (p.isDark) R.drawable.ic_theme_moon else R.drawable.ic_theme_sun)
+        if (isTv) {
+            binding.imgQuickThemeIcon.setImageResource(R.drawable.ic_lg_search)
+            binding.btnQuickTheme.contentDescription = getString(R.string.search_label)
+            binding.imgQuickThemeIcon.contentDescription = getString(R.string.search_label)
+        } else {
+            binding.imgQuickThemeIcon.setImageResource(if (p.isDark) R.drawable.ic_theme_moon else R.drawable.ic_theme_sun)
+            binding.btnQuickTheme.contentDescription = "Đổi giao diện Sáng / Tối"
+            binding.imgQuickThemeIcon.contentDescription = "Đổi giao diện"
+        }
         binding.imgQuickThemeIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
         binding.headerSourcePill.background = ThemeManager.pillDrawable(this, p, active = false, 18f)
         binding.txtHeaderSourceCount.background = ThemeManager.navTabDrawable(this, p, active = true, 10f)
@@ -556,18 +709,6 @@ class MainActivity : AppCompatActivity(), AppHost {
 
         binding.bottomNavContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 30f, liteRender = isLite, elevatedOpacity = true)
         binding.tvNavRail.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
-        binding.tvRailDivider.setBackgroundColor(p.glassSubtleBorder)
-        binding.tvRailSearch.background = ThemeManager.navTabDrawable(this, p, active = false, radiusDp = 16f, liteRender = isLite)
-        binding.tvRailSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.tvRailSearchLabel.setTextColor(p.textMain)
-        binding.tvRailSource.background = ThemeManager.navTabDrawable(this, p, active = false, radiusDp = 16f, liteRender = isLite)
-        binding.tvRailSourceIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.tvRailSourceLabel.setTextColor(p.textMain)
-        binding.tvRailTheme.background = ThemeManager.navTabDrawable(this, p, active = false, radiusDp = 16f, liteRender = isLite)
-        binding.tvRailThemeIcon.setImageResource(if (p.isDark) R.drawable.ic_theme_moon else R.drawable.ic_theme_sun)
-        binding.tvRailThemeIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.tvRailThemeLabel.text = if (p.isDark) "Hoàng Hôn Đêm" else "Sáng Ngọc Trai"
-        binding.tvRailThemeLabel.setTextColor(p.textMain)
         val exitNormalTint = Color.parseColor(if (p.isDark) "#FCA5A5" else "#DC2626")
         binding.tvRailExit.background = ThemeManager.dangerSubtlePillDrawable(this, p, radiusDp = 16f)
         binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(exitNormalTint)
@@ -578,7 +719,6 @@ class MainActivity : AppCompatActivity(), AppHost {
             binding.tvRailExitLabel.setTextColor(tint)
         }
 
-        val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         if (isTv) {
             isChromeCollapsed = false
             binding.tvNavRail.visibility = View.VISIBLE
@@ -669,9 +809,6 @@ class MainActivity : AppCompatActivity(), AppHost {
             lbl.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             ThemeManager.attachLiquidNavTapEffect(railView, icon, enableTapFx)
         }
-        ThemeManager.attachLiquidNavTapEffect(binding.tvRailSearch, binding.tvRailSearchIcon, enableTapFx)
-        ThemeManager.attachLiquidNavTapEffect(binding.tvRailSource, binding.tvRailSourceIcon, enableTapFx)
-        ThemeManager.attachLiquidNavTapEffect(binding.tvRailTheme, binding.tvRailThemeIcon, enableTapFx)
     }
 
     private fun animDuration(normalMs: Long): Long {
@@ -768,7 +905,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             sb.floatingSearchContainer.alpha = 1f
             sb.floatingSearchContainer.translationY = 0f
             if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
-                binding.tvRailSearch.requestFocus()
+                binding.btnQuickTheme.requestFocus()
             }
             return
         }
@@ -780,7 +917,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                 if (!isSearchOverlayOpen) {
                     sb.floatingSearchContainer.visibility = View.GONE
                     if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
-                        binding.tvRailSearch.requestFocus()
+                        binding.btnQuickTheme.requestFocus()
                     }
                 }
             }
@@ -852,7 +989,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                     setTextColor(p.textMain)
                 }
                 val btnDel = TextView(this).apply {
-                    text = " ✕"
+                    text = " X"
                     textSize = 11f
                     setTextColor(p.textMuted)
                     setPadding(ThemeManager.dp(this@MainActivity, 4f), 0, ThemeManager.dp(this@MainActivity, 4f), 0)
@@ -1329,7 +1466,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         }
         val manageSourcesBtn = TextView(this).apply {
             id = View.generateViewId()
-            text = "⚙ Quản lý nguồn Web"
+            text = "Quản lý nguồn Web"
             textSize = 11.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(p.textMain)
@@ -1390,7 +1527,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                 !isGenrePickerOpen && !isSearchOverlayOpen
             ) {
                 val ok = restoreView?.takeIf { it.isAttachedToWindow && it.isFocusable }?.requestFocus() == true
-                if (!ok) binding.tvRailSource.requestFocus()
+                if (!ok) binding.headerSourcePill.requestFocus()
             }
         }
         val dur = animDuration(135L)
@@ -1489,6 +1626,10 @@ class MainActivity : AppCompatActivity(), AppHost {
         )
     )
     override fun getChromeInsets(): Pair<Int, Int> {
+        if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+            val bot = if (chromeBottomPx > 0) chromeBottomPx else insetBottomPx + ThemeManager.dp(this, 20f)
+            return 0 to bot
+        }
         val fallbackTop = insetTopPx + ThemeManager.dp(this, 72f)
         val fallbackBot = insetBottomPx + ThemeManager.dp(this, 92f)
         return (if (chromeTopPx > 0) chromeTopPx else fallbackTop) to
@@ -1878,7 +2019,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             background = ThemeManager.liquidGlassSheetDrawable(context, p, 24f, liteRender = isLite, elevatedOpacity = true)
         }
         val titleTv = TextView(this).apply {
-            text = "⏻ Thoát Hoạt Hình 3D?"
+            text = "Thoát Hoạt Hình 3D?"
             textSize = 17.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(p.textMain)
@@ -1909,7 +2050,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             setOnClickListener { dialog.dismiss() }
         }
         val exitBtn = android.widget.Button(this).apply {
-            text = "⏻ Thoát ứng dụng"
+            text = "Thoát ứng dụng"
             isAllCaps = false
             textSize = 14f
             setTypeface(null, android.graphics.Typeface.BOLD)

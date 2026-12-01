@@ -45,7 +45,7 @@
             android:contentDescription="Xóa khỏi lịch sử"
             android:focusable="true"
             android:gravity="center"
-            android:text="✕"
+            android:text="X"
             android:textColor="#FECDD3"
             android:textSize="11sp"
             android:textStyle="bold" />

@@ -372,7 +372,7 @@
             android:layout_marginTop="4dp"
             android:focusable="true"
             android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailSearch"
+            android:nextFocusDown="@+id/tvRailExit"
             android:nextFocusUp="@+id/tvRailFavorites"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
@@ -393,106 +393,15 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <View
-            android:id="@+id/tvRailDivider"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="8dp"
-            android:background="#3394A3B8" />
-
-        <LinearLayout
-            android:id="@+id/tvRailSearch"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailSource"
-            android:nextFocusUp="@+id/tvRailSettings"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
-
-            <ImageView
-                android:id="@+id/tvRailSearchIcon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:src="@drawable/ic_lg_search" />
-
-            <TextView
-                android:id="@+id/tvRailSearchLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:text="@string/search_label"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/tvRailSource"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="4dp"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailTheme"
-            android:nextFocusUp="@+id/tvRailSearch"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
-
-            <ImageView
-                android:id="@+id/tvRailSourceIcon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:src="@drawable/ic_lg_sources" />
-
-            <TextView
-                android:id="@+id/tvRailSourceLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:text="@string/tv_switch_source"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/tvRailTheme"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="4dp"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailExit"
-            android:nextFocusUp="@+id/tvRailSource"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
-
-            <ImageView
-                android:id="@+id/tvRailThemeIcon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:contentDescription="Đổi giao diện"
-                android:src="@drawable/ic_theme_sun" />
-
-            <TextView
-                android:id="@+id/tvRailThemeLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:text="Chế độ Sáng"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
         <LinearLayout
             android:id="@+id/tvRailExit"
             android:layout_width="match_parent"
             android:layout_height="42dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="12dp"
             android:focusable="true"
             android:gravity="center_vertical"
             android:nextFocusDown="@+id/tvRailExit"
-            android:nextFocusUp="@+id/tvRailTheme"
+            android:nextFocusUp="@+id/tvRailSettings"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
 

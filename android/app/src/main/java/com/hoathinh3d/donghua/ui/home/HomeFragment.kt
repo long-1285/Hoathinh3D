@@ -26,6 +26,7 @@ import com.hoathinh3d.donghua.data.model.CatalogStatusFilter
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.source.CatalogQueryEngine
+import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.databinding.FragmentHomeBinding
 import com.hoathinh3d.donghua.databinding.LayoutHomeFooterBinding
 import com.hoathinh3d.donghua.databinding.LayoutHomeHeaderBinding
@@ -343,7 +344,11 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             heroTimerJob?.cancel()
         }
 
-        val continueList = st.watchHistory.values.sortedByDescending { it.updatedAt }
+        val continueList = st.watchHistory.values
+            .sortedByDescending { it.updatedAt }
+            .distinctBy { prog ->
+                MovieRepository.canonicalTitleKey(prog.title).ifBlank { prog.donghuaId }
+            }
         if (st.settings.showHomeContinue && !isSearchActive && continueList.isNotEmpty()) {
             b.continuePanel.visibility = View.VISIBLE
             b.continuePanel.background = ThemeManager.glassPanelDrawable(ctx, p, 20f)
@@ -544,7 +549,7 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
         b.btnRefreshTvFeed.visibility = if (isTv && !isSearchActive) View.VISIBLE else View.GONE
         b.btnRefreshTvFeed.isEnabled = !st.isLoadingFeed
-        b.btnRefreshTvFeed.text = if (st.isLoadingFeed) "⏳ Đang tải..." else "↻ Làm mới"
+        b.btnRefreshTvFeed.text = if (st.isLoadingFeed) "Đang tải..." else "Làm mới"
         b.btnRefreshTvFeed.background = ThemeManager.pillDrawable(ctx, p, active = !st.isLoadingFeed, radiusDp = 12f, liteRender = isLite)
         b.btnRefreshTvFeed.setTextColor(if (!st.isLoadingFeed) Color.WHITE else p.textMuted)
 

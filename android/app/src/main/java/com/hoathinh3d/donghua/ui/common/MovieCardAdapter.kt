@@ -266,7 +266,11 @@ class MovieCardAdapter(
         b.txtMovieStudio.text = movie.studio
         b.txtQualityBadge.text = movie.quality
         b.txtQualityBadge.background = cachedQualityBg?.constantState?.newDrawable()?.mutate() ?: cachedQualityBg
-        b.txtEpBadge.text = "Tập ${movie.latestEp}/${movie.totalEp}"
+        b.txtEpBadge.text = if (movie.totalEp > 0) {
+            "Tập ${movie.latestEp}/${movie.totalEp}"
+        } else {
+            "Tập ${movie.latestEp}"
+        }
         b.txtEpBadge.background = cachedEpBg?.constantState?.newDrawable()?.mutate() ?: cachedEpBg
         b.txtRatingBadge.text = "★ ${movie.rating}"
         b.txtRatingBadge.background = cachedRatingBg?.constantState?.newDrawable()?.mutate() ?: cachedRatingBg

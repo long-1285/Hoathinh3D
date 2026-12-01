@@ -59,7 +59,7 @@
                 android:contentDescription="@string/genre_picker_close_desc"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="✕"
+                android:text="X"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>

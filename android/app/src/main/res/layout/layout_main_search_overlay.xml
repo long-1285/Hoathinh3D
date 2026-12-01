@@ -80,7 +80,7 @@
                 android:layout_marginStart="6dp"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="✕"
+                android:text="X"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:visibility="gone" />

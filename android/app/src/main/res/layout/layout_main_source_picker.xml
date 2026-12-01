@@ -75,7 +75,7 @@
                 android:contentDescription="@string/source_picker_close_desc"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="✕"
+                android:text="X"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
