@@ -299,6 +299,14 @@ class MainActivity : AppCompatActivity(), AppHost {
         })
     }
 
+    override fun onStart() {
+        super.onStart()
+        val autoClear = state.settings.autoClearCacheOnExit
+        com.hoathinh3d.donghua.core.AppCacheCleanupManager.preserveUpdateApk = false
+        com.hoathinh3d.donghua.core.AppCacheCleanupManager.markSessionActive(this, autoClear)
+        com.hoathinh3d.donghua.core.AppExitCleanupService.syncState(this, autoClear)
+    }
+
     override fun onPause() {
         tvRailFocusRunnable?.let { mainHandler.removeCallbacks(it) }
         tvRailFocusRunnable = null
@@ -937,7 +945,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         val chipMargin = ThemeManager.dp(this, 3f)
         for (kw in HOT_KEYWORDS) {
             val chip = TextView(this).apply {
-                text = "🔥 $kw"
+                text = kw
                 textSize = 11.5f
                 setTextColor(p.textMain)
                 background = ThemeManager.pillDrawable(this@MainActivity, p, active = false, 14f)
@@ -984,7 +992,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                     }
                 }
                 val txtLabel = TextView(this).apply {
-                    text = "🕒 $hItem"
+                    text = hItem
                     textSize = 11.5f
                     setTextColor(p.textMain)
                 }
@@ -1863,7 +1871,7 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun syncWebGenresNow() {
         val srcName = state.sources.firstOrNull { it.id == state.activeSourceId }?.name ?: state.activeSourceId
-        genrePickerBinding?.txtGenrePickerSyncStatus?.text = "⏳ Đang đồng bộ từ $srcName..."
+        genrePickerBinding?.txtGenrePickerSyncStatus?.text = "Đang đồng bộ từ $srcName..."
         viewModel.syncWebGenresNow { syncedName ->
             if (isGenrePickerOpen) renderGenrePickerContent()
             showToast("Đã đồng bộ thể loại & phim mới từ $syncedName")
@@ -2025,7 +2033,11 @@ class MainActivity : AppCompatActivity(), AppHost {
             setTextColor(p.textMain)
         }
         val msgTv = TextView(this).apply {
-            text = "Tiến độ xem, lịch sử và bộ nhớ đệm HLS của bạn đã được lưu an toàn."
+            text = if (state.settings.autoClearCacheOnExit) {
+                "Tiến độ xem và lịch sử đã được lưu an toàn. Bộ nhớ đệm tạm sẽ tự động được dọn sạch khi thoát."
+            } else {
+                "Tiến độ xem, lịch sử và bộ nhớ đệm HLS của bạn đã được lưu an toàn."
+            }
             textSize = 13f
             setTextColor(p.textMuted)
             setPadding(0, ThemeManager.dp(context, 8f), 0, ThemeManager.dp(context, 18f))
@@ -2060,7 +2072,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             isFocusable = true
             setOnClickListener {
                 dialog.dismiss()
-                finish()
+                finishAndRemoveTask()
             }
         }
         val stayId = View.generateViewId()
@@ -2335,6 +2347,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             if (progressDialog.isShowing) {
                 progressDialog.dismiss()
             }
+            com.hoathinh3d.donghua.core.AppCacheCleanupManager.preserveUpdateApk = true
             val primaryLaunch = runCatching {
                 startActivity(
                     com.hoathinh3d.donghua.core.AppUpdateChecker.buildInstallIntent(
@@ -2473,14 +2486,13 @@ class MainActivity : AppCompatActivity(), AppHost {
         PrefsStore.flushPendingWrites()
         mainHandler.removeCallbacksAndMessages(null)
         LanSyncManager.stopLanSyncServer()
-        if (isFinishing && state.settings.autoClearCacheOnExit) {
-            val appCtx = applicationContext
-            runCatching { com.bumptech.glide.Glide.get(appCtx).clearMemory() }
-            Thread {
-                runCatching { com.hoathinh3d.donghua.player.HlsCacheProvider.clearCache(appCtx) }
-                runCatching { com.hoathinh3d.donghua.core.AppUpdateChecker.cleanupOldUpdates(appCtx) }
-                runCatching { com.bumptech.glide.Glide.get(appCtx).clearDiskCache() }
-            }.start()
+        if (isFinishing) {
+            if (state.settings.autoClearCacheOnExit) {
+                com.hoathinh3d.donghua.core.AppExitCleanupService.syncState(applicationContext, false)
+                com.hoathinh3d.donghua.core.AppCacheCleanupManager.clearOnAppExit(applicationContext, waitShortMs = 450L)
+            } else {
+                com.hoathinh3d.donghua.core.AppCacheCleanupManager.clearPendingFlag(applicationContext)
+            }
         }
         super.onDestroy()
     }

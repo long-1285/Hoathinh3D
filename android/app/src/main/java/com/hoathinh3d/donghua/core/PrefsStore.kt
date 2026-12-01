@@ -60,6 +60,7 @@ object PrefsStore {
         const val QUALITY_AUTO_DEFAULT_V55 = "hh3d_quality_auto_default_v55"
         const val QUALITY_AUTO_TM_DEFAULT_V58 = "hh3d_quality_auto_tm_default_v58"
         const val QUALITY_BEST_SOURCE_DEFAULT_V59 = "hh3d_quality_best_source_v59"
+        const val AUTO_CLEAR_CACHE_DEFAULT_V76 = "hh3d_auto_clear_cache_default_v76"
         const val SEARCH_HISTORY = "hh3d_search_history_v1"
     }
 
@@ -861,6 +862,7 @@ object PrefsStore {
                     .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                     .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                     .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                    .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                     .apply()
                 return AppSettings().also { cachedSettings = it }
             }
@@ -900,6 +902,7 @@ object PrefsStore {
                 val needsQualityAutoMigration = !prefs.contains(Keys.QUALITY_AUTO_DEFAULT_V55)
                 val needsAutoTmMigration = !prefs.contains(Keys.QUALITY_AUTO_TM_DEFAULT_V58)
                 val needsBestSourceMigration = !prefs.contains(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59)
+                val needsAutoClearCacheMigration = !prefs.contains(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76)
                 if (needsAutoTmMigration) {
                     defaultAudio = "Thuyết Minh"
                 }
@@ -932,14 +935,14 @@ object PrefsStore {
                     subtitleTextColor = obj.optInt("subtitleTextColor", -1),
                     reducedMotion = obj.optBoolean("reducedMotion", false),
                     nightModeDrc = obj.optBoolean("nightModeDrc", false),
-                    autoClearCacheOnExit = obj.optBoolean("autoClearCacheOnExit", false),
+                    autoClearCacheOnExit = if (needsAutoClearCacheMigration) true else obj.optBoolean("autoClearCacheOnExit", true),
                     autoUpdateApp = obj.optBoolean("autoUpdateApp", true),
                     updateManifestUrl = AppUpdateChecker.resolveEffectiveManifestUrl(obj.optString("updateManifestUrl", "")),
                     showHomeHero = if (needsV45Migration) true else obj.optBoolean("showHomeHero", true),
                     showHomeContinue = if (needsV45Migration) true else obj.optBoolean("showHomeContinue", true),
                     showHomeTrending = if (needsV45Migration) true else obj.optBoolean("showHomeTrending", true)
                 )
-                if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
+                if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration || needsAutoClearCacheMigration) {
                     prefs.edit()
                         .putString(Keys.SETTINGS, settingsToJson(loaded).toString())
                         .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
@@ -947,6 +950,7 @@ object PrefsStore {
                         .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                         .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                         .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                        .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                         .apply()
                 }
                 cachedSettings = loaded
@@ -969,6 +973,7 @@ object PrefsStore {
                 .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                 .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                 .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                 .apply()
             return updated
         }

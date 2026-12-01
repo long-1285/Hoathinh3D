@@ -245,9 +245,10 @@ class PrefsStoreTest {
 
     @Test
     fun autoClearCacheAndAutoUpdate_persistAndReset_andSubtabsRenumbered() {
+        assertTrue(PrefsStore.getSettings().autoClearCacheOnExit)
         val saved = PrefsStore.saveSettings(
             AppSettings(
-                autoClearCacheOnExit = true,
+                autoClearCacheOnExit = false,
                 autoUpdateApp = false,
                 updateManifestUrl = "https://example.com/hh3d/version.json",
                 showHomeHero = false,
@@ -255,7 +256,7 @@ class PrefsStoreTest {
                 showHomeTrending = true
             )
         )
-        assertTrue(saved.autoClearCacheOnExit)
+        assertFalse(saved.autoClearCacheOnExit)
         assertFalse(saved.autoUpdateApp)
         assertEquals("https://example.com/hh3d/version.json", saved.updateManifestUrl)
         assertFalse(saved.showHomeHero)
@@ -263,7 +264,7 @@ class PrefsStoreTest {
         assertTrue(saved.showHomeTrending)
 
         val reloaded = PrefsStore.getSettings()
-        assertTrue(reloaded.autoClearCacheOnExit)
+        assertFalse(reloaded.autoClearCacheOnExit)
         assertFalse(reloaded.autoUpdateApp)
         assertEquals("https://example.com/hh3d/version.json", reloaded.updateManifestUrl)
         assertFalse(reloaded.showHomeHero)
@@ -271,7 +272,7 @@ class PrefsStoreTest {
         assertTrue(reloaded.showHomeTrending)
 
         val reset = PrefsStore.resetSettingsToDefaults()
-        assertFalse(reset.autoClearCacheOnExit)
+        assertTrue(reset.autoClearCacheOnExit)
         assertTrue(reset.autoUpdateApp)
         assertEquals(com.hoathinh3d.donghua.core.AppUpdateChecker.DEFAULT_MANIFEST_URL, reset.updateManifestUrl)
         assertTrue(reset.showHomeHero)

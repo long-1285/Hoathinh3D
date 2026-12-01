@@ -1,12 +1,15 @@
 package com.hoathinh3d.donghua
 
+import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.Bundle
 import androidx.appcompat.app.AppCompatDelegate
 import com.bumptech.glide.Glide
 import com.bumptech.glide.MemoryCategory
 import com.bumptech.glide.load.model.GlideUrl
+import com.hoathinh3d.donghua.core.AppCacheCleanupManager
 import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
@@ -17,12 +20,17 @@ import com.hoathinh3d.donghua.player.HlsCacheProvider
 import java.io.InputStream
 
 class HoatHinhApp : Application() {
+    private var startedActivityCount = 0
+
     override fun onCreate() {
         super.onCreate()
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
         installCrashRecorder()
         PrefsStore.init(this)
         HttpClientProvider.init(this)
+        val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
+        AppCacheCleanupManager.runStartupCleanupIfNeeded(this, autoClear)
+        registerAppLifecycleCallbacks()
 
         runCatching {
             val glide = Glide.get(this)
@@ -81,10 +89,39 @@ class HoatHinhApp : Application() {
         runCatching { Glide.get(this).clearMemory() }
     }
 
+    private fun registerAppLifecycleCallbacks() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) {
+                startedActivityCount++
+            }
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) {
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+                    PrefsStore.flushPendingWrites()
+                    val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
+                    if (autoClear) {
+                        AppCacheRegistry.onTrimMemory(clearAll = true)
+                        runCatching { Glide.get(this@HoatHinhApp).clearMemory() }
+                    }
+                }
+            }
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
     override fun onTerminate() {
         super.onTerminate()
         PrefsStore.flushPendingWrites()
-        HlsCacheProvider.release()
+        val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
+        if (autoClear) {
+            AppCacheCleanupManager.clearOnAppExit(this, waitShortMs = 450L)
+        } else {
+            HlsCacheProvider.release()
+        }
     }
 
     companion object {

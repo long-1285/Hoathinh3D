@@ -27,6 +27,8 @@ import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.hoathinh3d.donghua.BuildConfig
+import com.hoathinh3d.donghua.core.AppCacheCleanupManager
+import com.hoathinh3d.donghua.core.AppExitCleanupService
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.core.LanSyncManager
@@ -39,10 +41,13 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.source.CustomSourceParser
-import com.hoathinh3d.donghua.player.HlsCacheProvider
 import com.hoathinh3d.donghua.player.PlayerUtils
 import com.hoathinh3d.donghua.ui.AppHost
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import java.util.Date
@@ -901,7 +906,7 @@ class BackupSettingsTabController {
         val ctx = tc.context
         val h = tc.host
         val st = h.getState()
-        val cacheBytes = HlsCacheProvider.getCacheSizeBytes(ctx)
+        val cacheBytes = AppCacheCleanupManager.getTotalCacheSizeBytes(ctx)
         val offlineBytes = st.offlineEpisodes.values.sumOf { it.approxBytes }
         val cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / (1024.0 * 1024.0))
         val offlineMb = String.format(Locale.US, "%.1f MB", offlineBytes / (1024.0 * 1024.0))
@@ -915,7 +920,7 @@ class BackupSettingsTabController {
                 ctx,
                 "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
                     "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: ${hwCap.summaryLabel}\n" +
-                    "• Bộ nhớ đệm HLS: $cacheMb • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)",
+                    "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): $cacheMb • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)",
                 p,
                 12f
             )
@@ -924,8 +929,8 @@ class BackupSettingsTabController {
             setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
         }
         val diagButtons = listOf(
-            SettingsUiKit.styledButton(ctx, "🔄 Kiểm tra hệ thống", p, true) {
-                diagResultTv.text = "⏳ Đang kiểm tra kết nối các nguồn phim..."
+            SettingsUiKit.styledButton(ctx, "Kiểm tra hệ thống", p, true) {
+                diagResultTv.text = "Đang kiểm tra kết nối các nguồn phim..."
                 tc.lifecycleScope.launch {
                     val enabled = st.sources.filter { it.enabled }
                     val results = enabled.map { src ->
@@ -942,12 +947,17 @@ class BackupSettingsTabController {
                     h.showToast("Kiểm tra hoàn tất: $summary")
                 }
             },
-            SettingsUiKit.styledButton(ctx, "🗑 Dọn Cache ($cacheMb)", p, false) {
-                val ok = HlsCacheProvider.clearCache(ctx)
-                h.showToast(if (ok) "Đã dọn sạch bộ nhớ đệm HLS!" else "Không thể dọn cache")
-                tc.onRefreshUi()
+            SettingsUiKit.styledButton(ctx, "Dọn Cache ($cacheMb)", p, false) {
+                tc.lifecycleScope.launch {
+                    AppCacheCleanupManager.clearRamCaches(ctx)
+                    val ok = withContext(Dispatchers.IO) {
+                        AppCacheCleanupManager.clearDiskCachesBlocking(ctx, keepPendingUpdateApk = false)
+                    }
+                    h.showToast(if (ok) "Đã dọn sạch toàn bộ Cache & bộ nhớ đệm!" else "Không thể dọn cache")
+                    tc.onRefreshUi()
+                }
             },
-            SettingsUiKit.styledButton(ctx, "⬆ Kiểm tra cập nhật", p, true) {
+            SettingsUiKit.styledButton(ctx, "Kiểm tra cập nhật", p, true) {
                 h.checkAppUpdate(manual = true)
             }
         )
@@ -958,8 +968,17 @@ class BackupSettingsTabController {
             ctx,
             infoBox,
             listOf(
-                SettingsUiKit.switchRow(ctx, "Auto xóa Cache khi thoát App", "Giải phóng bộ nhớ đệm HLS & ảnh Glide khi đóng app", st.settings.autoClearCacheOnExit, p, tc.onSetPendingFocusTag) { checked ->
+                SettingsUiKit.switchRow(
+                    ctx,
+                    "Auto xóa Cache khi thoát App",
+                    "Tự động giải phóng bộ nhớ đệm HLS, HTTP, ảnh Glide & cache tạm mỗi khi thoát app",
+                    st.settings.autoClearCacheOnExit,
+                    p,
+                    tc.onSetPendingFocusTag
+                ) { checked ->
                     h.updateSettings { it.copy(autoClearCacheOnExit = checked) }
+                    AppCacheCleanupManager.markSessionActive(ctx, checked)
+                    AppExitCleanupService.syncState(ctx, checked)
                     h.showToast(if (checked) "Đã bật tự xóa Cache khi thoát App" else "Đã tắt tự xóa Cache khi thoát App")
                 },
                 SettingsUiKit.switchRow(ctx, "Auto Update App khi có bản mới", updateSub, st.settings.autoUpdateApp, p, tc.onSetPendingFocusTag) { checked ->
@@ -975,9 +994,9 @@ class BackupSettingsTabController {
         backupBox.addView(SettingsUiKit.headingText(ctx, "Sao Lưu, Khôi Phục & Đặt Lại", p, 15f))
         backupBox.addView(SettingsUiKit.mutedText(ctx, "Bao gồm Lịch sử xem (${st.watchHistory.size}), Yêu thích (${st.favorites.size}), Cài đặt & Nguồn Web tự thêm", p))
         val backupButtons = listOf(
-            SettingsUiKit.styledButton(ctx, "📤 Xuất JSON", p, true) { tc.onLaunchExportJson("hoathinh3d_backup.json") },
-            SettingsUiKit.styledButton(ctx, "📥 Nhập JSON", p, false) { tc.onLaunchImportJson() },
-            SettingsUiKit.styledButton(ctx, "↺ Mặc định", p, false) {
+            SettingsUiKit.styledButton(ctx, "Xuất JSON", p, true) { tc.onLaunchExportJson("hoathinh3d_backup.json") },
+            SettingsUiKit.styledButton(ctx, "Nhập JSON", p, false) { tc.onLaunchImportJson() },
+            SettingsUiKit.styledButton(ctx, "Mặc định", p, false) {
                 AlertDialog.Builder(ctx)
                     .setTitle("Đặt lại cài đặt mặc định?")
                     .setMessage("Khôi phục giao diện, trình phát và tiện ích về mặc định (giữ nguyên Lịch sử và Yêu thích).")
@@ -1002,7 +1021,7 @@ class BackupSettingsTabController {
             )
         )
         val syncButtons = listOf(
-            SettingsUiKit.styledButton(ctx, "📡 Phát đồng bộ LAN", p, true) {
+            SettingsUiKit.styledButton(ctx, "Phát đồng bộ LAN", p, true) {
                 val session = LanSyncManager.startLanSyncServer()
                 if (session == null) {
                     h.showToast("Hãy kết nối Wi-Fi để bật phát đồng bộ LAN!")
@@ -1011,7 +1030,7 @@ class BackupSettingsTabController {
                 AlertDialog.Builder(ctx)
                     .setTitle("Đang phát đồng bộ qua Wi-Fi LAN")
                     .setMessage(
-                        "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → Cập nhật & Sao lưu → '📲 Nhận đồng bộ LAN' và nhập:\n\n" +
+                        "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → Cập nhật & Sao lưu → 'Nhận đồng bộ LAN' và nhập:\n\n" +
                             "• Địa chỉ: ${session.url.substringBefore("/sync").removePrefix("http://")}\n" +
                             "• Mã PIN: ${session.pin}\n\n" +
                             "(Giữ hộp thoại này mở cho đến khi TV báo nhận thành công)"
@@ -1023,13 +1042,13 @@ class BackupSettingsTabController {
                     .setOnDismissListener { LanSyncManager.stopLanSyncServer() }
                     .show()
             },
-            SettingsUiKit.styledButton(ctx, "📲 Nhận đồng bộ LAN", p, false) {
+            SettingsUiKit.styledButton(ctx, "Nhận đồng bộ LAN", p, false) {
                 val box = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     val pad = ThemeManager.dp(ctx, 16f)
                     setPadding(pad, pad, pad, pad)
                 }
-                val peersTitle = SettingsUiKit.mutedText(ctx, "🔍 Đang tự tìm thiết bị đang phát trên Wi-Fi LAN...", p, 12f)
+                val peersTitle = SettingsUiKit.mutedText(ctx, "Đang tự tìm thiết bị đang phát trên Wi-Fi LAN...", p, 12f)
                 val peersContainer = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(0, ThemeManager.dp(ctx, 6f), 0, ThemeManager.dp(ctx, 8f))
@@ -1088,13 +1107,13 @@ class BackupSettingsTabController {
                 }
                 dialog.setOnDismissListener { scanJob.cancel() }
             },
-            SettingsUiKit.styledButton(ctx, "🔑 Tạo & Copy Mã", p, false) {
+            SettingsUiKit.styledButton(ctx, "Tạo & Copy Mã", p, false) {
                 val code = PrefsStore.exportCompactSyncCode()
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
                 h.showToast("Đã sao chép Mã Đồng Bộ (${code.length} ký tự)!")
             },
-            SettingsUiKit.styledButton(ctx, "📋 Nhập Mã Đồng Bộ", p, false) {
+            SettingsUiKit.styledButton(ctx, "Nhập Mã Đồng Bộ", p, false) {
                 val input = EditText(ctx).apply { hint = "Dán mã HH3D1:... vào đây" }
                 AlertDialog.Builder(ctx)
                     .setTitle("Nhập Mã Đồng Bộ")

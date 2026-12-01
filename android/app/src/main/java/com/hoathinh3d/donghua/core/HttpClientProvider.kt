@@ -274,7 +274,11 @@ object HttpClientProvider {
         }
     }
 
+    @Volatile
+    private var okHttpInitialized = false
+
     val okHttpClient: OkHttpClient by lazy {
+        okHttpInitialized = true
         val dispatcher = Dispatcher().apply {
             maxRequests = maxConcurrentRequests
             maxRequestsPerHost = maxConcurrentPerHost
@@ -296,6 +300,20 @@ object HttpClientProvider {
             }
         }
         CompatTls.applyCompat(builder).build()
+    }
+
+    /**
+     * Xóa toàn bộ HTTP disk cache của OkHttp (`cacheDir/http_cache`) an toàn trên luồng IO.
+     */
+    fun clearHttpDiskCache() {
+        if (okHttpInitialized) {
+            runCatching { okHttpClient.cache?.evictAll() }
+        }
+        httpCacheDir?.let { dir ->
+            if (dir.exists()) {
+                runCatching { dir.deleteRecursively() }
+            }
+        }
     }
 
     private val bytesDownloadClient: OkHttpClient by lazy {

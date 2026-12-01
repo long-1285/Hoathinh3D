@@ -536,8 +536,8 @@ class MovieDetailActivity : AppCompatActivity() {
         // 2 Nguồn chính: Thuyết Minh (mặc định) & Vietsub
         binding.audioGroupContainer.removeAllViews()
         val audioTabs = listOf(
-            Triple(true, "🔊 Thuyết Minh (${dubIndices.size})", "detail_audio_dub"),
-            Triple(false, "💬 Vietsub (${subIndices.size})", "detail_audio_sub")
+            Triple(true, "Thuyết Minh (${dubIndices.size})", "detail_audio_dub"),
+            Triple(false, "Vietsub (${subIndices.size})", "detail_audio_sub")
         )
         for ((idx, tab) in audioTabs.withIndex()) {
             val (isDubTab, label, tagStr) = tab
