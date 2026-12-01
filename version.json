@@ -1,11 +1,24 @@
 {
-    "versionCode":  80,
-    "versionName":  "3.8.10-v80",
-    "tag":  "v80",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v80/HoatHinh3d.apk",
+    "versionCode":  81,
+    "versionName":  "4.0.0-v81",
+    "tag":  "v81",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v81/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "027046cea6f1396055050cb2b1c06397eb55761480a7800e67b9a8dc8fac8ea9",
-    "apkSizeBytes":  12541917,
-    "changelog":  "v3.8.10-v80: Dat mac dinh tieu diem trinh phat vao nut Play/Tam dung thay vi nut Back va toi uu tinh nang xoa tung phim o Tiep tuc xem / Lich su xem.",
-    "releasedAt":  "2026-12-01T10:28:24Z"
+    "sha256":  "d7d31a4d6fd0c87d5fdd0ab63c52e3f898fea1f29d21b66de35ef95914ff3954",
+    "apkSizeBytes":  12559028,
+    "changelog":  "v4.0.0-v81: Ten app co dinh Hoat Hinh 3D, Remote Config tu dong cap nhat ten mien nguon tu version.json va muc Thong tin / Mien tru trach nhiem / Ho tro trong Cai dat.",
+    "releasedAt":  "2026-12-01T11:29:56Z",
+    "sourceDomains":  {
+                          "YanHH3DNow":  "https://yanhh3d.you",
+                          "YanHH3D":  "https://yanhh3d.ee",
+                          "Phim500":  "https://www.500phim.net",
+                          "NguonC":  "https://phim.nguonc.com",
+                          "KKPhim":  "https://kkphim.com"
+                      },
+    "domainAliases":  {
+                          "yanhh3d.now":  "https://yanhh3d.you",
+                          "www.yanhh3d.now":  "https://yanhh3d.you",
+                          "yanhh3d.tv":  "https://yanhh3d.ee",
+                          "www.yanhh3d.tv":  "https://yanhh3d.ee"
+                      }
 }
