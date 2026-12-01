@@ -230,7 +230,9 @@ object SettingsUiKit {
         }
         val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = ThemeManager.dp(ctx, 10f)
+            }
         }
         textCol.addView(headingText(ctx, title, p, 13f))
         textCol.addView(mutedText(ctx, sub, p, 11f))
@@ -259,9 +261,13 @@ object SettingsUiKit {
         onSelected: (String) -> Unit
     ): View {
         val rowTag = "sp_${title.hashCode()}"
+        val maxOptLen = options.maxOfOrNull { it.length } ?: 0
+        val isNarrowPhone = ctx.resources.displayMetrics.widthPixels < ThemeManager.dp(ctx, 560f)
+        val stackVertically = isNarrowPhone || title.length > 18 || maxOptLen > 16
+
         val row = cardContainer(ctx, p, 14f, isCard = true).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (stackVertically) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (stackVertically) Gravity.START else Gravity.CENTER_VERTICAL
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -269,26 +275,48 @@ object SettingsUiKit {
             ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
         }
         row.addView(
-            headingText(ctx, title, p, 12.5f).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setPadding(0, 0, ThemeManager.dp(ctx, 8f), 0)
+            headingText(ctx, title, p, 13f).apply {
+                if (stackVertically) {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = ThemeManager.dp(ctx, 8f) }
+                } else {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = ThemeManager.dp(ctx, 12f)
+                    }
+                }
             }
         )
         val spinner = Spinner(ctx).apply {
             tag = rowTag
             isFocusable = true
+            minimumHeight = ThemeManager.dp(ctx, 40f)
             background = ThemeManager.pillDrawable(ctx, p, active = false, radiusDp = 10f, liteRender = p.liteRender)
             setPadding(
-                ThemeManager.dp(ctx, 10f),
-                ThemeManager.dp(ctx, 6f),
-                ThemeManager.dp(ctx, 10f),
-                ThemeManager.dp(ctx, 6f)
+                ThemeManager.dp(ctx, 12f),
+                ThemeManager.dp(ctx, 8f),
+                ThemeManager.dp(ctx, 12f),
+                ThemeManager.dp(ctx, 8f)
             )
+            layoutParams = if (stackVertically) {
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            } else {
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
             adapter = object : ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, options) {
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = super.getView(position, convertView, parent) as TextView
                     v.setTextColor(p.textMain)
-                    v.textSize = 12f
+                    v.textSize = 12.5f
+                    v.maxLines = 1
+                    v.ellipsize = TextUtils.TruncateAt.END
                     return v
                 }
 
@@ -742,7 +770,7 @@ class SourcesSettingsTabController {
             val sw = SwitchCompat(ctx).apply {
                 tag = "src_sw_${src.id}"
                 isChecked = src.enabled
-                text = if (src.enabled) "Đang bật" else "Đã tắt"
+                text = if (src.enabled) "Bật" else "Tắt"
                 setTextColor(p.textMain)
                 isFocusable = true
                 setOnCheckedChangeListener { _, _ ->

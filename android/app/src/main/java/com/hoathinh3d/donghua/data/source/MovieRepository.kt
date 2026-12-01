@@ -1112,6 +1112,11 @@ object MovieRepository {
                 ).take(10)
             }.getOrDefault(emptyList())
             if (yanTop.isNotEmpty()) return yanTop
+            val spotlightFallback = runCatching {
+                val html = YanHh3dEeSourceProvider.fetchPageHtml("${YanHh3dEeSourceProvider.YAN_EE_BASE}/")
+                YanHh3dScraper.parseSpotlightHtml(html, YanHh3dEeSourceProvider.YAN_EE_BASE, "YanHH3D VIP").take(10)
+            }.getOrDefault(emptyList())
+            if (spotlightFallback.isNotEmpty()) return spotlightFallback
         }
 
         val nowTop = runCatching {

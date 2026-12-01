@@ -1538,7 +1538,8 @@ class PlayerActivity : AppCompatActivity() {
                                 epSlug = wpEpSlug!!,
                                 serverType = wpServerType!!,
                                 sv = wpServerSv,
-                                refererUrl = wpPageUrl
+                                refererUrl = wpPageUrl,
+                                context = this@PlayerActivity
                             )
                         }
                     }.getOrNull()
@@ -1979,6 +1980,9 @@ class PlayerActivity : AppCompatActivity() {
                 )
                 if (res.linkM3u8.isNotBlank()) {
                     resolvedStreams[wpKey] = res
+                    if (res.headers.isNotEmpty()) {
+                        HlsCacheProvider.registerStreamHeaders(res.linkM3u8, res.headers)
+                    }
                     HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, res.linkM3u8)
                 }
             }

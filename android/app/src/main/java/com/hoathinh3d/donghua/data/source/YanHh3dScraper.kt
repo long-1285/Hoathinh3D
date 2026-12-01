@@ -1,5 +1,6 @@
 package com.hoathinh3d.donghua.data.source
 
+import android.content.Context
 import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.BoundedLruCache
 import com.hoathinh3d.donghua.core.HttpClientProvider
@@ -316,6 +317,20 @@ object YanHh3dScraper {
         return list
     }
 
+    fun parseSpotlightHtml(
+        html: String,
+        baseUrl: String = YAN_BASE,
+        sourceName: String = "YanHH3D VIP"
+    ): List<DonghuaMovie> {
+        if (html.isBlank()) return emptyList()
+        val cleanBase = baseUrl.trimEnd('/')
+        val doc = Jsoup.parse(html, cleanBase)
+        val slides = doc.select("#anime-trending .flw-item.swiper-slide, .block_area_trending .flw-item")
+        if (slides.isEmpty()) return emptyList()
+        val wrapperHtml = slides.joinToString("\n") { it.outerHtml() }
+        return parseArchiveHtmlCards(wrapperHtml, cleanBase, sourceName, forcedGenre = "Phim Hot")
+    }
+
     fun parseArchiveMaxPage(html: String): Int {
         val doc = Jsoup.parse(html)
         val byQuery = doc.select("a[href*='page=']").mapNotNull { el ->
@@ -343,12 +358,12 @@ object YanHh3dScraper {
             getCache<WpMoviesPage>(cacheKey)?.let { if (it.movies.isNotEmpty()) return it }
         }
         return try {
-            val headers = if (bypassCache) {
-                mapOf("Referer" to "$cleanBase/", "Cache-Control" to "no-cache", "Pragma" to "no-cache")
-            } else {
-                mapOf("Referer" to "$cleanBase/")
-            }
-            val html = HttpClientProvider.getText(url, headers, 8000L)
+            val html = YanHh3dEeSourceProvider.fetchPageHtml(
+                url = url,
+                referer = "$cleanBase/",
+                bypassCache = bypassCache,
+                timeoutMs = 8500L
+            )
             val movies = parseArchiveHtmlCards(html, cleanBase, sourceName, forcedGenre)
             val maxPage = parseArchiveMaxPage(html).coerceAtLeast(if (movies.isNotEmpty()) page else 1)
             val pageOut = WpMoviesPage(movies, maxPage, movies.size)
@@ -1004,7 +1019,7 @@ object YanHh3dScraper {
         getCache<MovieDetailResult>(cacheKey)?.let { if (it.serverGroups.isNotEmpty()) return it }
 
         return try {
-            val detailHtml = HttpClientProvider.getText(targetUrl, mapOf("Referer" to "$baseUrl/"))
+            val detailHtml = YanHh3dEeSourceProvider.fetchPageHtml(targetUrl, referer = "$baseUrl/")
             val (parsed, sampleEpHref) = parseDetailHtmlOnly(baseUrl, sourceName, detailHtml, fallbackPostId, fallbackDesc)
             if (parsed.serverGroups.isEmpty() || sampleEpHref.isNullOrBlank()) return parsed
 
@@ -1026,12 +1041,12 @@ object YanHh3dScraper {
                         .toList()
                 }
 
-                val epHtml = HttpClientProvider.getText(sampleEpHref, mapOf("Referer" to targetUrl))
+                val epHtml = YanHh3dEeSourceProvider.fetchPageHtml(sampleEpHref, referer = targetUrl)
                 val latestServers = parseServersFromEpHtml(epHtml)
                 val firstEpHref = parsed.serverGroups.firstOrNull()?.episodes?.firstOrNull()?.wpPageUrl
                 if (latestServers.size < 8 && !firstEpHref.isNullOrBlank() && firstEpHref != sampleEpHref) {
                     val firstHtml = runCatching {
-                        HttpClientProvider.getText(firstEpHref, mapOf("Referer" to targetUrl))
+                        YanHh3dEeSourceProvider.fetchPageHtml(firstEpHref, referer = targetUrl)
                     }.getOrNull()
                     if (!firstHtml.isNullOrBlank()) {
                         val merged = LinkedHashMap<String, String>()
@@ -1095,11 +1110,12 @@ object YanHh3dScraper {
         epSlug: String,
         serverType: String,
         sv: String = "1",
-        refererUrl: String? = null
+        refererUrl: String? = null,
+        context: Context? = null
     ): StreamResult {
         val cleanBase = baseUrl.ifBlank { YAN_BASE }
         val cacheKey = "wp_stream_${cleanBase}_${postId}_${epSlug}_${serverType}_$sv"
-        getCache<StreamResult>(cacheKey)?.let { if (it.linkEmbed.isNotEmpty() || it.linkM3u8.isNotEmpty()) return it }
+        getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotEmpty()) return it }
 
         val url = "$cleanBase/player/player.php?action=dox_ajax_player" +
             "&post_id=${URLEncoder.encode(postId.toString(), "UTF-8")}" +
@@ -1107,14 +1123,34 @@ object YanHh3dScraper {
             "&type=${URLEncoder.encode(serverType, "UTF-8")}" +
             "&sv=${URLEncoder.encode(sv.ifEmpty { "1" }, "UTF-8")}"
 
-        val html = HttpClientProvider.getText(
-            url,
-            mapOf(
-                "Referer" to (refererUrl ?: "$cleanBase/"),
-                "X-Requested-With" to "XMLHttpRequest"
+        val safeReferer = refererUrl ?: "$cleanBase/"
+        val html = runCatching {
+            YanHh3dEeSourceProvider.fetchAjaxText(url, referer = safeReferer)
+        }.getOrDefault("")
+        var out = parseResolveStreamHtml(html, cleanBase)
+        if (out.linkM3u8.isNotBlank()) {
+            out = out.copy(
+                headers = YanHh3dEeSourceProvider.buildStreamHeaders(
+                    out.linkM3u8,
+                    out.linkEmbed.ifBlank { safeReferer }
+                )
             )
-        )
-        val out = parseResolveStreamHtml(html, cleanBase)
+        } else if (out.linkEmbed.isNotBlank() && !HtmlStreamExtractor.isEncryptedEmbedHost(out.linkEmbed)) {
+            val resolved = YanHh3dEeSourceProvider.resolveEmbedStreamWithFallback(
+                embedUrl = out.linkEmbed,
+                refererUrl = safeReferer,
+                context = context
+            )
+            if (resolved != null && resolved.streamUrl.isNotBlank()) {
+                out = StreamResult(
+                    linkEmbed = out.linkEmbed,
+                    linkM3u8 = resolved.streamUrl,
+                    headers = resolved.headers,
+                    subtitleUrl = resolved.subtitleUrl,
+                    storyboardUrl = resolved.storyboardUrl
+                )
+            }
+        }
         if (out.linkEmbed.isNotEmpty() || out.linkM3u8.isNotEmpty()) {
             setCache(cacheKey, out)
         }

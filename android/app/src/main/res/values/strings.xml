@@ -34,6 +34,7 @@
     <string name="tv_switch_theme">Đổi giao diện</string>
     <string name="exit_dialog_title">Thoát Hoạt Hình 3D?</string>
     <string name="exit_dialog_message">Bạn có muốn đóng ứng dụng ngay bây giờ không?</string>
+    <string name="tv_exit_app">Thoát ứng dụng</string>
 
     <!-- Home & Catalog -->
     <string name="home_trending_title">Top 10 BXH Thịnh Hành</string>

@@ -30,6 +30,7 @@ import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
+import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import com.hoathinh3d.donghua.databinding.ActivityMovieDetailBinding
 import com.hoathinh3d.donghua.player.HlsCacheProvider
 import com.hoathinh3d.donghua.player.PlayerActivity
@@ -297,6 +298,17 @@ class MovieDetailActivity : AppCompatActivity() {
                             watchPageUrl = ep.wpPageUrl,
                             serverKey = ep.wpServerType,
                             refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE,
+                            context = this@MovieDetailActivity
+                        )
+                    }
+                    !ep.wpServerType.isNullOrBlank() && ep.wpPostId != null -> {
+                        YanHh3dScraper.resolveStream(
+                            baseUrl = ep.wpBaseUrl ?: YanHh3dScraper.YAN_BASE,
+                            postId = ep.wpPostId,
+                            epSlug = ep.slug,
+                            serverType = ep.wpServerType,
+                            sv = ep.wpServerSv ?: "1",
+                            refererUrl = ep.wpPageUrl,
                             context = this@MovieDetailActivity
                         )
                     }

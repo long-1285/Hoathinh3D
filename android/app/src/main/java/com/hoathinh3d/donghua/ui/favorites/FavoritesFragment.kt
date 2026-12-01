@@ -176,6 +176,10 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         b.txtFavSub.setTextColor(p.textMuted)
         b.txtFavNewBadge.visibility = if (totalNew > 0) View.VISIBLE else View.GONE
         b.txtFavNewBadge.text = "+$totalNew tập mới"
+        b.txtFavNewBadge.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = ThemeManager.dp(requireContext(), 10f).toFloat()
+            setColor(android.graphics.Color.parseColor("#10B981"))
+        }
 
         b.btnCheckFavUpdates.isEnabled = !st.isCheckingFavUpdates && favMovies.isNotEmpty()
         b.btnCheckFavUpdates.text = if (st.isCheckingFavUpdates) "⏳ Đang kiểm tra..." else "🔔 Kiểm tra tập mới"

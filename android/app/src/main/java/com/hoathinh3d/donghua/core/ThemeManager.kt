@@ -161,11 +161,23 @@ object ThemeManager {
         context: Context,
         palette: ThemePalette,
         radiusDp: Float = 26f,
-        liteRender: Boolean = false
+        liteRender: Boolean = false,
+        elevatedOpacity: Boolean = false
     ): StateListDrawable {
         val useLite = liteRender || palette.liteRender
         val radiusPx = dp(context, radiusDp).toFloat()
+        val fillColor = if (elevatedOpacity) {
+            when {
+                palette.isDark -> Color.argb(236, 12, 15, 23)
+                else -> Color.argb(242, 248, 251, 255)
+            }
+        } else {
+            palette.glassSurface
+        }
         val rimColor = when {
+            elevatedOpacity && palette.preset == ThemePreset.DARK -> Color.argb(115, 226, 174, 88)
+            elevatedOpacity && palette.isDark -> Color.argb(110, 255, 255, 255)
+            elevatedOpacity -> Color.argb(255, 203, 213, 225)
             palette.preset == ThemePreset.DARK -> Color.argb(72, 226, 174, 88)
             palette.isDark -> Color.argb(72, 255, 255, 255)
             else -> Color.argb(245, 255, 255, 255)
@@ -173,8 +185,8 @@ object ThemeManager {
         val baseNormal = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
-            setColor(palette.glassSurface)
-            setStroke(dp(context, 1.25f).coerceAtLeast(1), rimColor)
+            setColor(fillColor)
+            setStroke(dp(context, if (elevatedOpacity) 1.5f else 1.25f).coerceAtLeast(1), rimColor)
         }
         val normal: Drawable = if (useLite) {
             baseNormal
@@ -185,7 +197,7 @@ object ThemeManager {
         val baseFocused = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
-            setColor(palette.glassSurface)
+            setColor(fillColor)
             setStroke(dp(context, 3f).coerceAtLeast(3), focusStrokeColor(palette))
         }
         val focused: Drawable = if (useLite) {
@@ -194,6 +206,71 @@ object ThemeManager {
             LayerDrawable(arrayOf(baseFocused, specularSheenLayer(palette, radiusPx, strongSpecular = true)))
         }
 
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), normal)
+        }
+    }
+
+    fun dangerGradientDrawable(
+        context: Context,
+        palette: ThemePalette,
+        radiusDp: Float = 14f,
+        liteRender: Boolean = false
+    ): StateListDrawable {
+        val useLite = liteRender || palette.liteRender
+        val radiusPx = dp(context, radiusDp).toFloat()
+        val redFrom = Color.parseColor("#EF4444")
+        val redTo = Color.parseColor("#DC2626")
+        val baseNormal = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(redFrom, redTo)
+        ).apply {
+            cornerRadius = radiusPx
+            setStroke(dp(context, 1.25f).coerceAtLeast(1), Color.argb(175, 254, 202, 202))
+        }
+        val normal: Drawable = if (useLite) {
+            baseNormal
+        } else {
+            LayerDrawable(arrayOf(baseNormal, specularSheenLayer(palette, radiusPx, strongSpecular = true)))
+        }
+        val focused = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#F87171"), redTo)
+        ).apply {
+            cornerRadius = radiusPx
+            setStroke(dp(context, 3.5f).coerceAtLeast(4), Color.WHITE)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), normal)
+        }
+    }
+
+    fun dangerSubtlePillDrawable(
+        context: Context,
+        palette: ThemePalette,
+        radiusDp: Float = 16f
+    ): StateListDrawable {
+        val radiusPx = dp(context, radiusDp).toFloat()
+        val normal = GradientDrawable().apply {
+            cornerRadius = radiusPx
+            setColor(
+                if (palette.isDark) Color.argb(56, 239, 68, 68)
+                else Color.argb(34, 220, 38, 38)
+            )
+            setStroke(
+                dp(context, 1.25f).coerceAtLeast(1),
+                if (palette.isDark) Color.argb(130, 248, 113, 113) else Color.argb(110, 220, 38, 38)
+            )
+        }
+        val focused = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#DC2626"))
+        ).apply {
+            cornerRadius = radiusPx
+            setStroke(dp(context, 3f).coerceAtLeast(3), Color.WHITE)
+        }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)

@@ -385,7 +385,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     private fun styleSearchOverlayTheme(b: LayoutMainSearchOverlayBinding) {
         val p = getPalette()
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
-        b.floatingSearchContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        b.floatingSearchContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
         b.searchBarBox.background = ThemeManager.glassPanelDrawable(this, p, 16f, isCard = true, liteRender = isLite)
         b.imgSearchIcon.imageTintList = ThemeManager.tintColorState(p.textMuted)
         b.editSearch.setTextColor(p.textMain)
@@ -443,6 +443,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             showQuickThemePickerDialog()
             true
         }
+        binding.tvRailExit.setOnClickListener { showExitConfirmDialog() }
 
         setupSourceSpinner()
     }
@@ -548,13 +549,13 @@ class MainActivity : AppCompatActivity(), AppHost {
 
         binding.btnBottomSearch.background = ThemeManager.pillDrawable(this, p, active = false, 16f)
         binding.imgBottomSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.btnCollapsedSearch.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        binding.btnCollapsedSearch.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
         binding.imgCollapsedSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.btnCollapsedSource.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        binding.btnCollapsedSource.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
         binding.imgCollapsedSourceIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
 
-        binding.bottomNavContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 30f, liteRender = isLite)
-        binding.tvNavRail.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite)
+        binding.bottomNavContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 30f, liteRender = isLite, elevatedOpacity = true)
+        binding.tvNavRail.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
         binding.tvRailDivider.setBackgroundColor(p.glassSubtleBorder)
         binding.tvRailSearch.background = ThemeManager.navTabDrawable(this, p, active = false, radiusDp = 16f, liteRender = isLite)
         binding.tvRailSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
@@ -567,6 +568,15 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.tvRailThemeIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
         binding.tvRailThemeLabel.text = if (p.isDark) "Hoàng Hôn Đêm" else "Sáng Ngọc Trai"
         binding.tvRailThemeLabel.setTextColor(p.textMain)
+        val exitNormalTint = Color.parseColor(if (p.isDark) "#FCA5A5" else "#DC2626")
+        binding.tvRailExit.background = ThemeManager.dangerSubtlePillDrawable(this, p, radiusDp = 16f)
+        binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(exitNormalTint)
+        binding.tvRailExitLabel.setTextColor(exitNormalTint)
+        binding.tvRailExit.setOnFocusChangeListener { _, hasFocus ->
+            val tint = if (hasFocus) Color.WHITE else exitNormalTint
+            binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(tint)
+            binding.tvRailExitLabel.setTextColor(tint)
+        }
 
         val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         if (isTv) {
@@ -1019,10 +1029,10 @@ class MainActivity : AppCompatActivity(), AppHost {
         val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         sp.sourcePickerScrim.setBackgroundColor(
-            Color.argb(if (p.isDark) 88 else 42, 10, 15, 28)
+            Color.argb(if (p.isDark) 156 else 118, 8, 12, 22)
         )
         sp.floatingSourcePickerContainer.background =
-            ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite)
+            ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite, elevatedOpacity = true)
         sp.txtSourcePickerTitle.setTextColor(p.textMain)
         sp.txtSourcePickerSubtitle.setTextColor(p.textMuted)
         sp.txtSourcePickerCount.background = ThemeManager.navTabDrawable(this, p, active = true, 10f, liteRender = isLite)
@@ -1505,10 +1515,10 @@ class MainActivity : AppCompatActivity(), AppHost {
         val isTv = state.resolvedDevice == ResolvedDeviceProfile.TV
         val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         gp.genrePickerScrim.setBackgroundColor(
-            Color.argb(if (p.isDark) 88 else 42, 10, 15, 28)
+            Color.argb(if (p.isDark) 156 else 118, 8, 12, 22)
         )
         gp.floatingGenrePickerContainer.background =
-            ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite)
+            ThemeManager.liquidGlassSheetDrawable(this, p, 22f, liteRender = isLite, elevatedOpacity = true)
         gp.txtGenrePickerTitle.setTextColor(p.textMain)
         gp.txtGenrePickerSyncStatus.setTextColor(p.accentFrom)
         gp.btnSyncGenresNow.background = ThemeManager.pillDrawable(this, p, active = false, radiusDp = 12f, liteRender = isLite)
@@ -1860,23 +1870,24 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     private fun showExitConfirmDialog() {
         val p = getPalette()
+        val isLite = DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, state.settings.reducedMotion)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = ThemeManager.dp(context, 18f)
+            val pad = ThemeManager.dp(context, 22f)
             setPadding(pad, pad, pad, pad)
-            background = ThemeManager.liquidGlassSheetDrawable(context, p, 22f)
+            background = ThemeManager.liquidGlassSheetDrawable(context, p, 24f, liteRender = isLite, elevatedOpacity = true)
         }
         val titleTv = TextView(this).apply {
-            text = "Thoát HH3D?"
-            textSize = 16f
+            text = "⏻ Thoát Hoạt Hình 3D?"
+            textSize = 17.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(p.textMain)
         }
         val msgTv = TextView(this).apply {
             text = "Tiến độ xem, lịch sử và bộ nhớ đệm HLS của bạn đã được lưu an toàn."
-            textSize = 12.5f
+            textSize = 13f
             setTextColor(p.textMuted)
-            setPadding(0, ThemeManager.dp(context, 6f), 0, ThemeManager.dp(context, 14f))
+            setPadding(0, ThemeManager.dp(context, 8f), 0, ThemeManager.dp(context, 18f))
         }
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1885,22 +1896,26 @@ class MainActivity : AppCompatActivity(), AppHost {
         val dialog = AlertDialog.Builder(this).setView(box).create()
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
 
+        val padH = ThemeManager.dp(this, 18f)
         val stayBtn = android.widget.Button(this).apply {
             text = "Ở lại"
             isAllCaps = false
-            textSize = 12.5f
+            textSize = 13.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(p.textMain)
-            background = ThemeManager.pillDrawable(context, p, active = false, radiusDp = 12f)
+            setPadding(padH, 0, padH, 0)
+            background = ThemeManager.pillDrawable(context, p, active = false, radiusDp = 14f, liteRender = isLite)
             isFocusable = true
             setOnClickListener { dialog.dismiss() }
         }
         val exitBtn = android.widget.Button(this).apply {
-            text = "Thoát"
+            text = "⏻ Thoát ứng dụng"
             isAllCaps = false
-            textSize = 12.5f
+            textSize = 14f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = ThemeManager.accentGradientDrawable(context, p, 12f)
+            setPadding(ThemeManager.dp(context, 22f), 0, ThemeManager.dp(context, 22f), 0)
+            background = ThemeManager.dangerGradientDrawable(context, p, 14f, liteRender = isLite)
             isFocusable = true
             setOnClickListener {
                 dialog.dismiss()
@@ -1913,15 +1928,16 @@ class MainActivity : AppCompatActivity(), AppHost {
         exitBtn.id = exitId
         stayBtn.nextFocusRightId = exitId
         exitBtn.nextFocusLeftId = stayId
+        val btnH = ThemeManager.dp(this, 46f)
         btnRow.addView(
             stayBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeManager.dp(this, 38f)).apply {
-                marginEnd = ThemeManager.dp(this@MainActivity, 10f)
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH).apply {
+                marginEnd = ThemeManager.dp(this@MainActivity, 12f)
             }
         )
         btnRow.addView(
             exitBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeManager.dp(this@MainActivity, 38f))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH)
         )
         box.addView(titleTv)
         box.addView(msgTv)

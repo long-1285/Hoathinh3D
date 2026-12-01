@@ -151,7 +151,8 @@ class OfflineDownloadService : Service() {
                     baseUrl = ep.wpBaseUrl ?: YanHh3dScraper.YAN_BASE,
                     postId = ep.wpPostId,
                     epSlug = ep.slug,
-                    serverType = ep.wpServerType
+                    serverType = ep.wpServerType,
+                    context = applicationContext
                 )
             }
             else -> StreamResult(linkM3u8 = ep.linkM3u8)
