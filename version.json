@@ -1,11 +1,11 @@
 {
-    "versionCode":  79,
-    "versionName":  "3.8.9-v79",
-    "tag":  "v79",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v79/HoatHinh3d.apk",
+    "versionCode":  80,
+    "versionName":  "3.8.10-v80",
+    "tag":  "v80",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v80/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "ae1455726c859374df3453402e1fd3bf9ad25ccec77f3dd2f21dc507c2e2d1c7",
-    "apkSizeBytes":  12538235,
-    "changelog":  "v3.8.9-v79: Chuyen doi ten mien YanHH3D Now sang https://yanhh3d.you/ (tu dong migrate du lieu cu) va them nut dau X tren goc poster Tiep tuc xem / Lich su xem de xoa tung phim.",
-    "releasedAt":  "2026-12-01T09:30:04Z"
+    "sha256":  "027046cea6f1396055050cb2b1c06397eb55761480a7800e67b9a8dc8fac8ea9",
+    "apkSizeBytes":  12541917,
+    "changelog":  "v3.8.10-v80: Dat mac dinh tieu diem trinh phat vao nut Play/Tam dung thay vi nut Back va toi uu tinh nang xoa tung phim o Tiep tuc xem / Lich su xem.",
+    "releasedAt":  "2026-12-01T10:28:24Z"
 }
