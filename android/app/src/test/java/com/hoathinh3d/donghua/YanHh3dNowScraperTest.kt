@@ -182,8 +182,11 @@ class YanHh3dNowScraperTest {
 
     @Test
     fun parseCategoriesFromHtml_exposesCoreTopicsAndSyncsWebLinks() {
+        val nfdMoiCapNhat = java.text.Normalizer.normalize("Mới Cập Nhật", java.text.Normalizer.Form.NFD)
         val navHtml = """
             <nav>
+              <a href="https://yanhh3d.now/moi-cap-nhat">$nfdMoiCapNhat</a>
+              <a href="https://yanhh3d.now/moi-cap-nhat?page=2">Xem thêm</a>
               <a href="https://yanhh3d.now/hoat-hinh-3d">Hoạt Hình 3D</a>
               <a href="https://yanhh3d.now/phim-le">Phim Lẻ | OVA</a>
               <a href="https://yanhh3d.now/the-loai/tien-hiep">Tiên Hiệp</a>
@@ -201,6 +204,8 @@ class YanHh3dNowScraperTest {
         assertTrue(ids.contains("Phim Hành Động"))
         assertTrue(ids.contains("Tình Cảm"))
         assertTrue(ids.contains("Tiên Hiệp"))
+        assertFalse(cats.any { it.label.equals("Xem thêm", ignoreCase = true) })
+        assertFalse(cats.drop(1).any { it.sourceSlug == "moi-cap-nhat" })
     }
 
     @Test

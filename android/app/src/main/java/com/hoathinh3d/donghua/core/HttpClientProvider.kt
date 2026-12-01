@@ -146,7 +146,14 @@ object HttpClientProvider {
         val low = hostname.lowercase(Locale.US)
         if (low == "localhost" || low == "127.0.0.1" || low == "::1") return false
         return addresses.isEmpty() || addresses.all { addr ->
-            addr.isLoopbackAddress || addr.isAnyLocalAddress
+            val raw = addr.address
+            val isCgnat = raw.size == 4 && (raw[0].toInt() and 0xFF) == 100 && (raw[1].toInt() and 0xC0) == 64
+            addr.isLoopbackAddress ||
+                addr.isAnyLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isMulticastAddress ||
+                isCgnat
         }
     }
 
@@ -245,6 +252,25 @@ object HttpClientProvider {
             val doh = resolveViaDoh(hostname)
             if (doh.isNotEmpty()) return doh
             return cachedDns.lookup(hostname)
+        }
+    }
+
+    /**
+     * Khi kết nối TCP/TLS qua IP của System DNS thất bại (ví dụ ISP trả về IP sinkhole công cộng
+     * hoặc drop gói), xóa cache DNS cũ của host và ép phân giải lại qua DoH.
+     */
+    fun refreshDnsViaDoh(hostname: String): Boolean {
+        val clean = hostname.trim()
+        if (clean.isBlank() || clean.equals("localhost", ignoreCase = true)) return false
+        val hostLock = dnsHostLocks.getOrPut(clean.lowercase(Locale.US)) { Any() }
+        return synchronized(hostLock) {
+            val doh = resolveViaDoh(clean)
+            if (doh.isNotEmpty()) {
+                dnsCache.put(clean, doh, ttlMs = 5 * 60_000L)
+                true
+            } else {
+                false
+            }
         }
     }
 

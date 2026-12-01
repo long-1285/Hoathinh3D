@@ -371,7 +371,11 @@ class MovieDetailActivity : AppCompatActivity() {
         }
 
         binding.txtDetailQuality.text = movie.quality
-        binding.txtDetailEpBadge.text = "Tập ${movie.latestEp}/${movie.totalEp}"
+        binding.txtDetailEpBadge.text = if (movie.totalEp > 0) {
+            "Tập ${movie.latestEp}/${movie.totalEp}"
+        } else {
+            "Tập ${movie.latestEp}"
+        }
         binding.txtDetailRating.text = "★ ${movie.rating}"
         binding.txtDetailTitle.text = movie.title
         binding.txtDetailOrig.text = movie.originalTitle

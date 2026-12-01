@@ -100,6 +100,18 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
         maxAttempts = 3
     )
 
+    internal suspend fun fetchJsonApiWithHeaders(
+        url: String,
+        referer: String = "$YAN_EE_BASE/",
+        timeoutMs: Long = 9000L
+    ): com.hoathinh3d.donghua.core.HttpClientProvider.HttpResponseData = httpHelper.getWithHeadersAndRetry(
+        url = url,
+        referer = referer,
+        accept = "application/json, text/plain, */*",
+        timeoutMs = timeoutMs,
+        maxAttempts = 3
+    )
+
     internal suspend fun fetchAjaxText(
         url: String,
         referer: String = "$YAN_EE_BASE/",
@@ -222,6 +234,34 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
             val catId = clean.substringAfter(':').toIntOrNull()
             return YanHh3dScraper.fetchMovies(YAN_EE_BASE, SOURCE_NAME, page = safePage, perPage = 24, categoryId = catId)
                 .movies.map { toMovieItem(it) }
+        }
+        if (clean.startsWith("post_options:", true)) {
+            val postOptsId = clean.substringAfter(':').toIntOrNull()
+            return YanHh3dScraper.fetchMovies(YAN_EE_BASE, SOURCE_NAME, page = safePage, perPage = 24, postOptionsId = postOptsId)
+                .movies.map { toMovieItem(it) }
+        }
+        if (clean.startsWith("topic:", true)) {
+            return when (clean.lowercase()) {
+                "topic:phim-hot" -> YanHh3dScraper.fetchArchiveHtmlPage(
+                    baseUrl = YAN_EE_BASE,
+                    path = "top-yanhh3d-xem-nhieu",
+                    sourceName = SOURCE_NAME,
+                    page = safePage
+                ).movies.map { toMovieItem(it) }
+                "topic:phim-chieu-rap", "topic:phim-le" -> YanHh3dScraper.fetchArchiveHtmlPage(
+                    baseUrl = YAN_EE_BASE,
+                    path = "yanhh3d-moi-cap-nhat",
+                    sourceName = SOURCE_NAME,
+                    page = safePage
+                ).movies.filter { it.totalEp <= 2 }.map { toMovieItem(it) }
+                "topic:phim-hanh-dong" -> YanHh3dScraper.fetchMovies(
+                    YAN_EE_BASE, SOURCE_NAME, page = safePage, perPage = 24, categoryId = 23
+                ).movies.map { toMovieItem(it) }
+                "topic:tinh-cam" -> YanHh3dScraper.fetchMovies(
+                    YAN_EE_BASE, SOURCE_NAME, page = safePage, perPage = 24, categoryId = 15
+                ).movies.map { toMovieItem(it) }
+                else -> getHome(safePage).latestUpdated
+            }
         }
 
         val normTarget = clean.substringAfterLast('/').lowercase()

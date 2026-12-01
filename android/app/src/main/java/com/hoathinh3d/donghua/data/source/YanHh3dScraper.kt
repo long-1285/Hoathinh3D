@@ -3,7 +3,6 @@ package com.hoathinh3d.donghua.data.source
 import android.content.Context
 import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.BoundedLruCache
-import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.GenreItem
@@ -218,10 +217,14 @@ object YanHh3dScraper {
         return try {
             coroutineScope {
                 val homeDeferred = async {
-                    runCatching { HttpClientProvider.getText("$baseUrl/", mapOf("Referer" to "$baseUrl/"), 7000L) }.getOrDefault("")
+                    runCatching {
+                        YanHh3dEeSourceProvider.fetchPageHtml("$baseUrl/", referer = "$baseUrl/", timeoutMs = 7500L)
+                    }.getOrDefault("")
                 }
                 val latestDeferred = async {
-                    runCatching { HttpClientProvider.getText("$baseUrl/yanhh3d-moi-cap-nhat", mapOf("Referer" to "$baseUrl/"), 7000L) }.getOrDefault("")
+                    runCatching {
+                        YanHh3dEeSourceProvider.fetchPageHtml("$baseUrl/yanhh3d-moi-cap-nhat", referer = "$baseUrl/", timeoutMs = 7500L)
+                    }.getOrDefault("")
                 }
                 val merged = LinkedHashMap<String, YanHomeEpisodeMeta>()
                 for (html in listOf(homeDeferred.await(), latestDeferred.await())) {
@@ -417,10 +420,20 @@ object YanHh3dScraper {
         return try {
             coroutineScope {
                 val catsDeferred = async {
-                    runCatching { HttpClientProvider.getText("$baseUrl/wp-json/wp/v2/categories?per_page=100") }.getOrNull()
+                    runCatching {
+                        YanHh3dEeSourceProvider.fetchJsonApi(
+                            "$baseUrl/wp-json/wp/v2/categories?per_page=100&_fields=id,name,slug,count",
+                            referer = "$baseUrl/"
+                        )
+                    }.getOrNull()
                 }
                 val statusDeferred = async {
-                    runCatching { HttpClientProvider.getText("$baseUrl/wp-json/wp/v2/status?per_page=20") }.getOrNull()
+                    runCatching {
+                        YanHh3dEeSourceProvider.fetchJsonApi(
+                            "$baseUrl/wp-json/wp/v2/status?per_page=20&_fields=id,name,slug,count",
+                            referer = "$baseUrl/"
+                        )
+                    }.getOrNull()
                 }
                 val catsJson = catsDeferred.await()?.let { JSONArray(it) }
                 val statusJson = statusDeferred.await()?.let { JSONArray(it) }
@@ -614,8 +627,12 @@ object YanHh3dScraper {
         getCache<DonghuaMovie>(cacheKey)?.let { return it }
         return try {
             val encoded = URLEncoder.encode(slug.trim(), "UTF-8")
-            val resp = HttpClientProvider.getTextWithHeaders("$baseUrl/wp-json/wp/v2/posts?slug=$encoded&_embed=1", timeoutMs = 5000L)
-            val arr = JSONArray(resp.body)
+            val body = YanHh3dEeSourceProvider.fetchJsonApi(
+                "$baseUrl/wp-json/wp/v2/posts?slug=$encoded&_fields=id,slug,link,title",
+                referer = "$baseUrl/",
+                timeoutMs = 5500L
+            )
+            val arr = JSONArray(body)
             if (arr.length() == 0) return null
             val p = arr.getJSONObject(0)
             val postId = p.optInt("id")
@@ -675,7 +692,8 @@ object YanHh3dScraper {
         val qs = buildString {
             append("page=").append(page)
             append("&per_page=").append(perPage)
-            append("&_embed=1")
+            append("&_embed=wp:featuredmedia")
+            append("&_fields=id,slug,link,title,categories,status,showtimes,excerpt,_links,_embedded")
             if (categoryId != null && categoryId > 0) append("&categories=").append(categoryId)
             if (statusId != null && statusId > 0) append("&status=").append(statusId)
             if (showtimeId != null && showtimeId > 0) append("&showtimes=").append(showtimeId)
@@ -688,7 +706,10 @@ object YanHh3dScraper {
         val isYan = baseUrl == YAN_BASE
         return coroutineScope {
             val postsDeferred = async {
-                HttpClientProvider.getTextWithHeaders("$baseUrl/wp-json/wp/v2/posts?$qs")
+                YanHh3dEeSourceProvider.fetchJsonApiWithHeaders(
+                    "$baseUrl/wp-json/wp/v2/posts?$qs",
+                    referer = "$baseUrl/"
+                )
             }
             val epMetaDeferred = async {
                 if (isYan) fetchHomeEpisodeMeta(baseUrl) else emptyMap()
@@ -1044,17 +1065,12 @@ object YanHh3dScraper {
                 val epHtml = YanHh3dEeSourceProvider.fetchPageHtml(sampleEpHref, referer = targetUrl)
                 val latestServers = parseServersFromEpHtml(epHtml)
                 val firstEpHref = parsed.serverGroups.firstOrNull()?.episodes?.firstOrNull()?.wpPageUrl
-                if (latestServers.size < 8 && !firstEpHref.isNullOrBlank() && firstEpHref != sampleEpHref) {
+                if (latestServers.isEmpty() && !firstEpHref.isNullOrBlank() && firstEpHref != sampleEpHref) {
                     val firstHtml = runCatching {
                         YanHh3dEeSourceProvider.fetchPageHtml(firstEpHref, referer = targetUrl)
                     }.getOrNull()
                     if (!firstHtml.isNullOrBlank()) {
-                        val merged = LinkedHashMap<String, String>()
-                        latestServers.forEach { (k, v) -> merged[k] = v }
-                        parseServersFromEpHtml(firstHtml).forEach { (k, v) ->
-                            if (!merged.containsKey(k)) merged[k] = v
-                        }
-                        merged.entries.map { it.key to it.value }
+                        parseServersFromEpHtml(firstHtml)
                     } else latestServers
                 } else latestServers
             } catch (ce: CancellationException) {
@@ -1063,7 +1079,8 @@ object YanHh3dScraper {
                 emptyList()
             }
 
-            val finalResult = if (servers.isNotEmpty() && parsed.serverGroups.size <= 1) {
+            val isHalimMultiGroup = detailHtml.contains("halim-server", ignoreCase = true)
+            val finalResult = if (!isHalimMultiGroup && servers.isNotEmpty()) {
                 val baseEpisodes = parsed.serverGroups.first().episodes
                 val updatedGroups = servers.map { (svType, svLabel) ->
                     ServerGroup(

@@ -37,7 +37,7 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
     private const val CACHE_TTL_MS = 20L * 60L * 1000L
-    private const val STREAM_CACHE_TTL_MS = 15L * 60L * 1000L
+    private const val STREAM_CACHE_TTL_MS = 6L * 60L * 1000L
 
     override val sourceId: String = SOURCE_ID
     override val sourceName: String = SOURCE_NAME
@@ -176,8 +176,7 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         }
         val topRoutes = setOf(
             "moi-cap-nhat", "hoat-hinh-3d", "hoat-hinh-2d", "hoat-hinh-4k",
-            "hoat-hinh-ai", "hoan-thanh", "dang-chieu", "phim-le", "phim-bo",
-            "phim-chieu-rap", "phim-hot"
+            "hoat-hinh-ai", "hoan-thanh", "dang-chieu", "phim-le"
         )
         return when {
             clean.contains("/") -> clean
@@ -243,6 +242,32 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
 
     override suspend fun getByCategory(categorySlug: String, page: Int): List<MovieItem> {
         val safePage = page.coerceAtLeast(1)
+        val clean = categorySlug.trim().trim('/')
+        if (clean.startsWith("topic:", ignoreCase = true)) {
+            return when (clean.lowercase()) {
+                "topic:phim-hot" -> {
+                    val top = if (safePage == 1) {
+                        runCatching { YanHh3dNowScraper.fetchRealtimeTrendingTop10(YAN_NOW_BASE, SOURCE_NAME) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val latest = YanHh3dNowScraper.fetchMoviesByPath("moi-cap-nhat", safePage, YAN_NOW_BASE, SOURCE_NAME).movies
+                    MovieRepository.mergeCatalogPages(top, latest).map { toMovieItem(it) }
+                }
+                "topic:phim-hanh-dong" -> coroutineScope {
+                    val kf = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/hhkungfu", safePage, YAN_NOW_BASE, SOURCE_NAME).movies }
+                    val kh = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/kiem-hiep", safePage, YAN_NOW_BASE, SOURCE_NAME).movies }
+                    MovieRepository.mergeCatalogPages(kf.await(), kh.await()).map { toMovieItem(it) }
+                }
+                "topic:tinh-cam" -> coroutineScope {
+                    val hd = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/hien-dai", safePage, YAN_NOW_BASE, SOURCE_NAME).movies }
+                    val ct = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/co-trang", safePage, YAN_NOW_BASE, SOURCE_NAME).movies }
+                    MovieRepository.mergeCatalogPages(hd.await(), ct.await()).map { toMovieItem(it) }
+                }
+                else -> {
+                    val path = resolveCategoryPath(clean)
+                    YanHh3dNowScraper.fetchMoviesByPath(path, safePage, YAN_NOW_BASE, SOURCE_NAME).movies.map { toMovieItem(it) }
+                }
+            }
+        }
         val path = resolveCategoryPath(categorySlug)
         val res = YanHh3dNowScraper.fetchMoviesByPath(
             path = path,
@@ -356,16 +381,18 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         val cacheKey = "now_provider_detail_$cleanSlug"
         httpHelper.getCached<MovieDetail>(cacheKey)?.let { return it }
 
-        val targetUrl = if (slugOrId.startsWith("http", ignoreCase = true)) {
-            slugOrId.trim()
+        val resolvedPair = if (slugOrId.startsWith("http", ignoreCase = true)) {
+            val u = slugOrId.trim()
+            val h = runCatching { fetchPageHtml(u, referer = "$YAN_NOW_BASE/") }.getOrNull().orEmpty()
+            u to h
         } else {
-            YanHh3dNowScraper.resolveDetailPageUrl(cleanSlug, baseUrl = YAN_NOW_BASE)
-                ?: "$YAN_NOW_BASE/$cleanSlug"
+            YanHh3dNowScraper.resolveDetailPageWithHtml(cleanSlug, baseUrl = YAN_NOW_BASE)
+                ?: ("$YAN_NOW_BASE/$cleanSlug" to "")
         }
-
-        val detailHtml = runCatching {
-            fetchPageHtml(targetUrl, referer = "$YAN_NOW_BASE/")
-        }.getOrNull().orEmpty()
+        val targetUrl = resolvedPair.first
+        val detailHtml = resolvedPair.second.ifBlank {
+            runCatching { fetchPageHtml(targetUrl, referer = "$YAN_NOW_BASE/") }.getOrNull().orEmpty()
+        }
         if (detailHtml.isBlank()) return null
 
         val meta = YanHh3dNowScraper.parseDetailMetadata(detailHtml, YAN_NOW_BASE)
@@ -390,7 +417,8 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
                 movieTitle = meta.title.ifBlank { null },
                 baseUrl = YAN_NOW_BASE,
                 sourceName = SOURCE_NAME,
-                fallbackDesc = meta.description
+                fallbackDesc = meta.description,
+                preloadedHtml = detailHtml
             )
             for (grp in detailResult.serverGroups) {
                 val cleanServerName = grp.serverName.removePrefix("$SOURCE_NAME • ").trim()

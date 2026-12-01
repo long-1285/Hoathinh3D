@@ -784,49 +784,33 @@ object MovieRepository {
                 CatalogPageResult(merged, page, latest.totalPages.coerceAtLeast(1))
             }
             "topic:phim-chieu-rap" -> {
-                val direct = YanHh3dNowScraper.fetchMoviesByPath("phim-chieu-rap", page, base, src, genreLabel, forceRefresh)
-                if (direct.movies.isNotEmpty()) {
-                    CatalogPageResult(direct.movies, page, direct.totalPages)
-                } else {
-                    val ova = YanHh3dNowScraper.fetchMoviesByPath("phim-le", page, base, src, genreLabel, forceRefresh)
-                    val matched = if (page == 1 && ova.movies.isEmpty()) {
-                        YanHh3dNowScraper.searchMovies("movie", base, src).map {
-                            it.copy(genres = (listOf(genreLabel) + it.genres).distinct())
-                        }
-                    } else ova.movies
-                    CatalogPageResult(matched, page, ova.totalPages.coerceAtLeast(1))
-                }
+                val ova = YanHh3dNowScraper.fetchMoviesByPath("phim-le", page, base, src, genreLabel, forceRefresh)
+                val matched = if (page == 1 && ova.movies.isEmpty()) {
+                    YanHh3dNowScraper.searchMovies("movie", base, src).map {
+                        it.copy(genres = (listOf(genreLabel) + it.genres).distinct())
+                    }
+                } else ova.movies
+                CatalogPageResult(matched, page, ova.totalPages.coerceAtLeast(1))
             }
             "topic:phim-bo" -> {
-                val direct = YanHh3dNowScraper.fetchMoviesByPath("phim-bo", page, base, src, genreLabel, forceRefresh)
-                if (direct.movies.isNotEmpty()) {
-                    CatalogPageResult(direct.movies, page, direct.totalPages)
-                } else {
-                    val series = YanHh3dNowScraper.fetchMoviesByPath("dang-chieu", page, base, src, genreLabel, forceRefresh)
-                    CatalogPageResult(series.movies, page, series.totalPages.coerceAtLeast(1))
-                }
+                val series = YanHh3dNowScraper.fetchMoviesByPath("dang-chieu", page, base, src, genreLabel, forceRefresh)
+                CatalogPageResult(series.movies, page, series.totalPages.coerceAtLeast(1))
             }
-            "topic:phim-hanh-dong" -> {
-                val direct = YanHh3dNowScraper.fetchMoviesByPath("the-loai/hanh-dong", page, base, src, genreLabel, forceRefresh)
-                if (direct.movies.isNotEmpty()) {
-                    CatalogPageResult(direct.movies, page, direct.totalPages)
-                } else {
-                    val kf = YanHh3dNowScraper.fetchMoviesByPath("the-loai/hhkungfu", page, base, src, genreLabel, forceRefresh)
-                    val kh = YanHh3dNowScraper.fetchMoviesByPath("the-loai/kiem-hiep", page, base, src, genreLabel, forceRefresh)
-                    val merged = mergeCatalogPages(kf.movies, kh.movies)
-                    CatalogPageResult(merged, page, maxOf(kf.totalPages, kh.totalPages, 1))
-                }
+            "topic:phim-hanh-dong" -> coroutineScope {
+                val kfDef = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/hhkungfu", page, base, src, genreLabel, forceRefresh) }
+                val khDef = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/kiem-hiep", page, base, src, genreLabel, forceRefresh) }
+                val kf = kfDef.await()
+                val kh = khDef.await()
+                val merged = mergeCatalogPages(kf.movies, kh.movies)
+                CatalogPageResult(merged, page, maxOf(kf.totalPages, kh.totalPages, 1))
             }
-            "topic:tinh-cam" -> {
-                val direct = YanHh3dNowScraper.fetchMoviesByPath("the-loai/tinh-cam", page, base, src, genreLabel, forceRefresh)
-                if (direct.movies.isNotEmpty()) {
-                    CatalogPageResult(direct.movies, page, direct.totalPages)
-                } else {
-                    val cotrang = YanHh3dNowScraper.fetchMoviesByPath("the-loai/co-trang", page, base, src, genreLabel, forceRefresh)
-                    val hiendai = YanHh3dNowScraper.fetchMoviesByPath("the-loai/hien-dai", page, base, src, genreLabel, forceRefresh)
-                    val merged = mergeCatalogPages(hiendai.movies, cotrang.movies)
-                    CatalogPageResult(merged, page, maxOf(cotrang.totalPages, hiendai.totalPages, 1))
-                }
+            "topic:tinh-cam" -> coroutineScope {
+                val ctDef = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/co-trang", page, base, src, genreLabel, forceRefresh) }
+                val hdDef = async { YanHh3dNowScraper.fetchMoviesByPath("the-loai/hien-dai", page, base, src, genreLabel, forceRefresh) }
+                val ct = ctDef.await()
+                val hd = hdDef.await()
+                val merged = mergeCatalogPages(hd.movies, ct.movies)
+                CatalogPageResult(merged, page, maxOf(ct.totalPages, hd.totalPages, 1))
             }
             else -> {
                 val nowPage = YanHh3dNowScraper.fetchMoviesByPath(

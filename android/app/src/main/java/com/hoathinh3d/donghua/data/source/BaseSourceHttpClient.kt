@@ -106,7 +106,23 @@ class BaseSourceHttpClient(
         extraHeaders: Map<String, String> = emptyMap(),
         timeoutMs: Long = defaultTimeoutMs,
         maxAttempts: Int = 3
-    ): String = withContext(Dispatchers.IO) {
+    ): String = getWithHeadersAndRetry(
+        url = url,
+        referer = referer,
+        accept = accept,
+        extraHeaders = extraHeaders,
+        timeoutMs = timeoutMs,
+        maxAttempts = maxAttempts
+    ).body
+
+    suspend fun getWithHeadersAndRetry(
+        url: String,
+        referer: String = defaultReferer,
+        accept: String = "application/json, text/html, */*;q=0.8",
+        extraHeaders: Map<String, String> = emptyMap(),
+        timeoutMs: Long = defaultTimeoutMs,
+        maxAttempts: Int = 3
+    ): HttpClientProvider.HttpResponseData = withContext(Dispatchers.IO) {
         val activeClient = if (timeoutMs == defaultTimeoutMs) {
             client
         } else {
@@ -118,6 +134,7 @@ class BaseSourceHttpClient(
         }
 
         var lastError: Throwable? = null
+        var triedDohRefresh = false
         for (attempt in 1..maxAttempts) {
             try {
                 val reqBuilder = Request.Builder()
@@ -136,7 +153,12 @@ class BaseSourceHttpClient(
                     if (!resp.isSuccessful) {
                         throw IOException("HTTP ${resp.code} for $url")
                     }
-                    return@withContext resp.body?.string().orEmpty()
+                    val bodyStr = resp.body?.string().orEmpty()
+                    val respHeaders = LinkedHashMap<String, String>()
+                    for (name in resp.headers.names()) {
+                        respHeaders[name.lowercase()] = resp.header(name) ?: ""
+                    }
+                    return@withContext HttpClientProvider.HttpResponseData(resp.code, bodyStr, respHeaders)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -144,6 +166,17 @@ class BaseSourceHttpClient(
                 lastError = t
                 val isNotFound = t.message?.contains("404") == true
                 if (attempt >= maxAttempts || isNotFound) break
+                val isNetworkOrTls = t is java.net.ConnectException ||
+                    t is java.net.SocketTimeoutException ||
+                    t is java.net.UnknownHostException ||
+                    t is javax.net.ssl.SSLException
+                if (isNetworkOrTls && !triedDohRefresh) {
+                    triedDohRefresh = true
+                    runCatching {
+                        val host = java.net.URI(url).host
+                        if (!host.isNullOrBlank()) HttpClientProvider.refreshDnsViaDoh(host)
+                    }
+                }
                 delay(250L * attempt)
             }
         }
