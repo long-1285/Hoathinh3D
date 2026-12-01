@@ -60,6 +60,8 @@ import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DecodeFormat
 import com.hoathinh3d.donghua.R
 import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
@@ -86,6 +88,7 @@ import com.hoathinh3d.donghua.databinding.ActivityPlayerBinding
 import com.hoathinh3d.donghua.databinding.LayoutPlayerAutonextOverlayBinding
 import com.hoathinh3d.donghua.databinding.LayoutPlayerDrawerBinding
 import com.hoathinh3d.donghua.databinding.LayoutPlayerErrorOverlayBinding
+import com.hoathinh3d.donghua.databinding.LayoutPlayerIntroSplashBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -130,7 +133,12 @@ class PlayerActivity : AppCompatActivity() {
     private var drawerBinding: LayoutPlayerDrawerBinding? = null
     private var errorOverlayBinding: LayoutPlayerErrorOverlayBinding? = null
     private var autoNextOverlayBinding: LayoutPlayerAutonextOverlayBinding? = null
+    private var introSplashBinding: LayoutPlayerIntroSplashBinding? = null
     private var drawerController: PlayerDrawerController? = null
+    private var introSplashActive = false
+    private var introMinDurationPassed = false
+    private var introStreamReady = false
+    private var introMinTimerRunnable: Runnable? = null
     private lateinit var settings: AppSettings
     private lateinit var deviceProfile: ResolvedDeviceProfile
     private lateinit var audioManager: AudioManager
@@ -330,6 +338,7 @@ class PlayerActivity : AppCompatActivity() {
         initExoPlayer()
         setupControls()
         setupGestures()
+        startPlayIntroSplashIfEligible()
 
         serverGroups = movie.serverGroups.orEmpty()
         if (serverGroups.isNotEmpty()) {
@@ -830,6 +839,158 @@ class PlayerActivity : AppCompatActivity() {
         )
         val drawerPad = (16 * dp).toInt()
         drawerBinding?.playerDrawer?.setPadding(drawerPad, drawerPad + topPad, drawerPad + cutoutRightPx, drawerPad + botPad)
+        introSplashBinding?.let { sb ->
+            val hPad = (if (deviceProfile == ResolvedDeviceProfile.TABLET) 36 * dp else 24 * dp).toInt()
+            val vBot = (if (deviceProfile == ResolvedDeviceProfile.TABLET) 34 * dp else 24 * dp).toInt()
+            sb.introLogoContainer.setPadding(hPad + cutoutLeftPx, 0, hPad + cutoutRightPx, vBot + maxOf(0, cutoutBottomPx / 2))
+            (sb.btnIntroClose.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.leftMargin = (14 * dp).toInt() + cutoutLeftPx
+                lp.topMargin = (14 * dp).toInt() + maxOf(0, cutoutTopPx / 2)
+                sb.btnIntroClose.layoutParams = lp
+            }
+        }
+    }
+
+    private fun startPlayIntroSplashIfEligible() {
+        if (!PlayerUtils.shouldShowPlayIntroSplash(deviceProfile)) return
+        val sb = LayoutPlayerIntroSplashBinding.bind(binding.stubIntroSplash.inflate())
+        introSplashBinding = sb
+        introSplashActive = true
+        introMinDurationPassed = false
+        introStreamReady = false
+        binding.loadingOverlay.visibility = View.GONE
+
+        sb.introSplashOverlay.visibility = View.VISIBLE
+        sb.introSplashOverlay.alpha = 1f
+        sb.btnIntroClose.setOnClickListener { finish() }
+
+        val accentFrom = palette.accentFrom
+        val accentTo = palette.accentTo
+        sb.introScrimBottom.background = GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(Color.parseColor("#F5050811"), Color.parseColor("#99050811"), Color.parseColor("#1A050811"))
+        )
+        sb.introScrimSide.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#D9050811"), Color.parseColor("#4D050811"), Color.TRANSPARENT)
+        )
+        sb.introMetaPill.background = GradientDrawable().apply {
+            cornerRadius = ThemeManager.dp(this@PlayerActivity, 14f).toFloat()
+            setColor(Color.argb(145, 10, 15, 28))
+            setStroke(ThemeManager.dp(this@PlayerActivity, 1f).coerceAtLeast(1), Color.argb(150, Color.red(accentFrom), Color.green(accentFrom), Color.blue(accentFrom)))
+        }
+        sb.introMetaDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accentFrom)
+        }
+        sb.introAccentBar.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(accentFrom, accentTo)
+        ).apply {
+            cornerRadius = ThemeManager.dp(this@PlayerActivity, 2f).toFloat()
+        }
+        sb.introProgressSpinner.indeterminateTintList = ColorStateList.valueOf(accentFrom)
+
+        val qualityTag = movie.quality.ifBlank { "HD" }.uppercase(Locale.getDefault())
+        val epLabel = if (initialEpisode > 0) "TẬP $initialEpisode" else "TẬP MỚI"
+        sb.txtIntroMeta.text = "HOẠT HÌNH 3D • $epLabel • $qualityTag"
+        sb.txtIntroLogoTitle.text = movie.title.ifBlank { "Hoạt Hình 3D" }
+        sb.txtIntroLogoTitle.textSize = if (deviceProfile == ResolvedDeviceProfile.TABLET) 32f else 25f
+        val origSub = PlayerUtils.formatIntroLogoSubtitle(movie)
+        if (origSub.isNotEmpty()) {
+            sb.txtIntroOrigTitle.visibility = View.VISIBLE
+            sb.txtIntroOrigTitle.text = origSub
+        } else {
+            sb.txtIntroOrigTitle.visibility = View.GONE
+        }
+        sb.txtIntroStatus.text = "Đang kết nối luồng phát tập $initialEpisode..."
+        applyPlayerCutoutPadding()
+
+        val backdropUrl = PlayerUtils.resolveIntroBackdropUrl(movie)
+        if (backdropUrl.isNotEmpty()) {
+            Glide.with(this)
+                .load(backdropUrl)
+                .format(DecodeFormat.PREFER_RGB_565)
+                .override(1280, 720)
+                .centerCrop()
+                .placeholder(R.drawable.bg_poster_placeholder)
+                .error(R.drawable.bg_poster_placeholder)
+                .into(sb.imgIntroPosterBg)
+        } else {
+            sb.imgIntroPosterBg.setImageResource(R.drawable.bg_poster_placeholder)
+        }
+
+        introMinTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            introMinDurationPassed = true
+            maybeFinishIntroSplash()
+        }
+        introMinTimerRunnable = r
+        mainHandler.postDelayed(r, PlayerUtils.PLAY_INTRO_MIN_MS)
+    }
+
+    private fun updateStreamLoadingStatus(message: String? = null, showOverlay: Boolean = true) {
+        if (introSplashActive) {
+            binding.loadingOverlay.visibility = View.GONE
+            if (!message.isNullOrBlank()) {
+                introSplashBinding?.txtIntroStatus?.text = message
+            }
+            return
+        }
+        if (showOverlay) {
+            binding.loadingOverlay.visibility = View.VISIBLE
+        } else {
+            binding.loadingOverlay.visibility = View.GONE
+        }
+        if (!message.isNullOrBlank()) {
+            binding.loadingText.text = message
+        }
+    }
+
+    private fun maybeFinishIntroSplash() {
+        if (!introSplashActive || !introMinDurationPassed || !introStreamReady) return
+        if (isFinishing || isDestroyed) return
+        finishIntroSplashAndPlay()
+    }
+
+    private fun finishIntroSplashAndPlay() {
+        introSplashActive = false
+        introMinTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        introMinTimerRunnable = null
+        exoPlayer?.playWhenReady = true
+        updatePlayPauseButton()
+        val sb = introSplashBinding ?: return
+        sb.introSplashOverlay.animate().cancel()
+        val reduced = DeviceProfileResolver.shouldUseReducedMotion(this, deviceProfile, settings.reducedMotion)
+        if (reduced) {
+            sb.introSplashOverlay.visibility = View.GONE
+            Glide.with(this).clear(sb.imgIntroPosterBg)
+            return
+        }
+        sb.introSplashOverlay.animate()
+            .alpha(0f)
+            .setDuration(220L)
+            .withEndAction {
+                sb.introSplashOverlay.visibility = View.GONE
+                sb.introSplashOverlay.alpha = 1f
+                if (!isFinishing && !isDestroyed) {
+                    Glide.with(this@PlayerActivity).clear(sb.imgIntroPosterBg)
+                }
+            }
+            .start()
+    }
+
+    private fun dismissIntroSplashImmediately() {
+        if (!introSplashActive && introSplashBinding?.introSplashOverlay?.visibility != View.VISIBLE) return
+        introSplashActive = false
+        introMinTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        introMinTimerRunnable = null
+        val sb = introSplashBinding ?: return
+        sb.introSplashOverlay.animate().cancel()
+        sb.introSplashOverlay.visibility = View.GONE
+        if (!isFinishing && !isDestroyed) {
+            Glide.with(this).clear(sb.imgIntroPosterBg)
+        }
     }
 
     private fun isCompactPortraitActions(): Boolean =
@@ -981,14 +1142,14 @@ class PlayerActivity : AppCompatActivity() {
             .build().apply {
                 setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 playbackParameters = PlaybackParameters(playbackSpeed)
-                playWhenReady = true
+                playWhenReady = !introSplashActive
             }
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
-                        binding.loadingOverlay.visibility = View.VISIBLE
+                        updateStreamLoadingStatus(showOverlay = true)
                     }
                     Player.STATE_READY -> {
                         retriedCurrentStreamOnce = false
@@ -1015,6 +1176,11 @@ class PlayerActivity : AppCompatActivity() {
                             showToast("Phát tiếp từ ${PlayerUtils.formatPlayerTimeMs(clamped)}")
                         } else {
                             maybeAutoSkipIntro()
+                        }
+                        if (introSplashActive) {
+                            introStreamReady = true
+                            introSplashBinding?.txtIntroStatus?.text = "Sẵn sàng phát..."
+                            maybeFinishIntroSplash()
                         }
                         updatePlayPauseButton()
                         preResolveNextEpisode()
@@ -1071,7 +1237,7 @@ class PlayerActivity : AppCompatActivity() {
                         val p = exoPlayer ?: return@postDelayed
                         p.prepare()
                         if (resumePosMs > 1000L) p.seekTo(resumePosMs)
-                        p.playWhenReady = true
+                        p.playWhenReady = !introSplashActive
                     }, 300L)
                     showToast("TV đang hạ về 720p để giải mã mượt hơn...")
                     return
@@ -1089,7 +1255,7 @@ class PlayerActivity : AppCompatActivity() {
                         val p = exoPlayer ?: return@postDelayed
                         p.prepare()
                         if (resumePosMs > 1000L) p.seekTo(resumePosMs)
-                        p.playWhenReady = true
+                        p.playWhenReady = !introSplashActive
                     }, 400L)
                     return
                 }
@@ -1347,8 +1513,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun fetchMovieServersAndStart() {
-        binding.loadingOverlay.visibility = View.VISIBLE
-        binding.loadingText.text = "Đang nạp máy chủ & danh sách tập..."
+        updateStreamLoadingStatus("Đang nạp máy chủ & danh sách tập...", showOverlay = true)
         var fastStarted = false
         lifecycleScope.launch {
             val detail = runCatching {
@@ -1480,9 +1645,8 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         loadEpisodeJob = lifecycleScope.launch {
-            binding.loadingOverlay.visibility = View.VISIBLE
             errorOverlayBinding?.errorOverlay?.visibility = View.GONE
-            binding.loadingText.text = "Đang tải: $epTitle • ${srv?.serverName ?: "Trình phát Tích hợp"}"
+            updateStreamLoadingStatus("Đang tải: $epTitle • ${srv?.serverName ?: "Trình phát Tích hợp"}", showOverlay = true)
 
             var m3u8 = epItem?.linkM3u8.orEmpty()
             var embed = epItem?.linkEmbed.orEmpty()
@@ -1631,7 +1795,7 @@ class PlayerActivity : AppCompatActivity() {
         if (targetSeekMs > 0L) {
             player.seekTo(targetSeekMs)
         }
-        player.playWhenReady = true
+        player.playWhenReady = !introSplashActive
     }
 
     private fun attachExternalSubtitle(uri: Uri) {
@@ -1724,6 +1888,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showNoDirectStreamError(title: String, subtitle: String) {
         exoPlayer?.stop()
+        dismissIntroSplashImmediately()
         binding.loadingOverlay.visibility = View.GONE
         binding.hudContainer.visibility = View.GONE
         val eb = ensureErrorOverlayBinding()
@@ -2670,6 +2835,12 @@ class PlayerActivity : AppCompatActivity() {
         persistWatchProgressNow()
         PrefsStore.flushPendingWrites()
         cancelUnlockHideTimer()
+        introMinTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        introMinTimerRunnable = null
+        introSplashBinding?.imgIntroPosterBg?.let { img ->
+            runCatching { Glide.with(this).clear(img) }
+        }
+        introSplashBinding = null
         sleepTimerRunnable = null
         drawerController = null
         drawerBinding = null
