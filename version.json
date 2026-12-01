@@ -1,11 +1,11 @@
 {
-    "versionCode":  69,
-    "versionName":  "3.7.9-v69",
-    "tag":  "v69",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v69/HoatHinh3d.apk",
+    "versionCode":  70,
+    "versionName":  "3.8.0-v70",
+    "tag":  "v70",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v70/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "a05b3dadc02f59c75b355d9abd8f8b2072be891c8a16a031a11f5acd5e55ba39",
-    "apkSizeBytes":  12468726,
-    "changelog":  "v3.7.9-v69: Gom series nhieu phan chong trung lap hang loat tren nguon KKPhim \u0026 them bo chon Cac phan trong Chi tiet phim",
-    "releasedAt":  "2026-11-30T11:28:27Z"
+    "sha256":  "46f33a2dfc658e01e748e0849903e5eee7863187983f92176d7b3bb3e9da0b90",
+    "apkSizeBytes":  12475153,
+    "changelog":  "v3.8.0-v70: Khai thác triệt để yanhh3d.now qua MovieSourceProvider, loại bỏ VSMov và thiết kế lại giao diện Chọn nguồn phim rõ ràng hơn.",
+    "releasedAt":  "2026-12-01T01:57:17Z"
 }
