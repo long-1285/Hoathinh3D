@@ -1,11 +1,11 @@
 {
-    "versionCode":  73,
-    "versionName":  "3.8.3-v73",
-    "tag":  "v73",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v73/HoatHinh3d.apk",
+    "versionCode":  74,
+    "versionName":  "3.8.4-v74",
+    "tag":  "v74",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v74/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "7d9c4c54e286f832b2e6bcaa9bd1aa4fa86049cbab25d2a3a8cb91cbc6ecb3aa",
-    "apkSizeBytes":  12510556,
-    "changelog":  "v3.8.3-v73: Sua loi tai va cai dat OTA tu GitHub tren MiTV4 (noi nguong dung luong 16MB, tach client tai doc lap, retry/resume 206, fallback DoH, bao loi chi tiet + mo trinh duyet)",
-    "releasedAt":  "2026-12-01T04:19:53Z"
+    "sha256":  "8f61be44be6f5c19817114921e7cd82f1fd6bc33e8007862a665bac538a5d8d2",
+    "apkSizeBytes":  12518607,
+    "changelog":  "v3.8.4-v74: Man hinh cho Poster full man va Logo ten phim chuan TMDB toi thieu 2s khi bam Play (chi ap dung Mobile, Tablet, gia lap PC; khong ap dung MiTV4)",
+    "releasedAt":  "2026-12-01T04:39:27Z"
 }
