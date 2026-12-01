@@ -944,4 +944,121 @@ class NguonCApiAndRepoTest {
         assertEquals("https://cdn.vieflix.org/dp.jpg", rscMovies[0].poster)
         assertTrue(rscMovies[0].sources.contains("Web_vieflix_101"))
     }
+
+    @Test
+    fun customSourceParser_detectsM3u8EmbedAndOphimJsonApiWithDetailServers() {
+        val customJsonSrc = com.hoathinh3d.donghua.data.model.DonghuaSource(
+            id = "Web_OPhim_202",
+            name = "OPhim Custom",
+            url = "https://ophim1.com/v1/api/danh-sach/phim-moi-cap-nhat",
+            hostname = "ophim1.com",
+            type = "JSON / CMS API",
+            ping = "60ms",
+            quality = "4K 60FPS",
+            desc = "JSON API",
+            enabled = true,
+            isCustom = true
+        )
+
+        // 1. JSON API chuẩn OPhim (giữ đúng APP_DOMAIN_CDN_IMAGE + gắn customWebUrl trỏ tới /v1/api/phim/<slug>)
+        val ophimListJson = """
+            {
+              "status": "success",
+              "data": {
+                "APP_DOMAIN_CDN_IMAGE": "https://img.ophim.live",
+                "items": [
+                  {
+                    "name": "Tiên Nghịch",
+                    "slug": "tien-nghich",
+                    "origin_name": "Renegade Immortal",
+                    "thumb_url": "tien-nghich-thumb.jpg",
+                    "episode_current": "Tập 75",
+                    "lang": "Thuyết Minh",
+                    "quality": "FHD"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsedList = com.hoathinh3d.donghua.data.source.CustomSourceParser.extractMoviesFromJsonText(
+            jsonText = ophimListJson,
+            baseOrigin = "https://ophim1.com",
+            source = customJsonSrc,
+            forcedGenre = null,
+            pageUrl = "https://ophim1.com/v1/api/danh-sach/phim-moi-cap-nhat"
+        )
+        assertEquals(1, parsedList.size)
+        assertEquals("https://img.ophim.live/uploads/movies/tien-nghich-thumb.jpg", parsedList[0].poster)
+        assertEquals("https://ophim1.com/v1/api/phim/tien-nghich", parsedList[0].customWebUrl)
+        assertEquals(75, parsedList[0].latestEp)
+        assertEquals("Thuyết Minh", parsedList[0].audioModes.first())
+
+        // 2. JSON chi tiết phim OPhim (data.item.episodes[].server_data[])
+        val ophimDetailJson = """
+            {
+              "status": "success",
+              "data": {
+                "APP_DOMAIN_CDN_IMAGE": "https://img.ophim.live",
+                "item": {
+                  "name": "Tiên Nghịch",
+                  "slug": "tien-nghich",
+                  "episodes": [
+                    {
+                      "server_name": "Vietsub #1",
+                      "server_data": [
+                        {
+                          "name": "75",
+                          "slug": "75",
+                          "link_embed": "https://player.ophim.live/embed/tn75",
+                          "link_m3u8": "https://cdn.ophim.live/tn75/index.m3u8"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val detailServers = com.hoathinh3d.donghua.data.source.CustomSourceParser.parseJsonDetailServers(
+            ophimDetailJson,
+            "https://ophim1.com",
+            "OPhim Custom"
+        )
+        assertEquals(1, detailServers.size)
+        assertEquals("Tập 75", detailServers[0].episodes[0].name)
+        assertEquals("https://cdn.ophim.live/tn75/index.m3u8", detailServers[0].episodes[0].linkM3u8)
+
+        // 3. Nhận diện M3U8 (kể cả không có đuôi .m3u8 qua Content-Type / #EXTM3U), MP4 & Embed
+        assertTrue(com.hoathinh3d.donghua.data.source.CustomSourceParser.isM3u8Url("https://cdn.site/master.m3u8?token=abc"))
+        assertTrue(
+            com.hoathinh3d.donghua.data.source.CustomSourceParser.isM3u8Payload(
+                url = "https://cdn.site/play?id=999",
+                contentType = "application/vnd.apple.mpegurl",
+                body = ""
+            )
+        )
+        assertTrue(
+            com.hoathinh3d.donghua.data.source.CustomSourceParser.isM3u8Payload(
+                url = "https://cdn.site/stream",
+                contentType = "text/plain",
+                body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\nchunk.m3u8"
+            )
+        )
+        assertTrue(com.hoathinh3d.donghua.data.source.CustomSourceParser.isDirectBinaryVideoUrl("https://cdn.site/ep1.mp4?download=1"))
+        assertTrue(com.hoathinh3d.donghua.data.source.CustomSourceParser.looksLikeEmbedUrl("https://player.example.com/embed/dau-pha-01"))
+        assertFalse(com.hoathinh3d.donghua.data.source.CustomSourceParser.looksLikeEmbedUrl("https://cdn.site/master.m3u8"))
+
+        // 4. Bóc tách iframe data-src từ trang Embed HTML
+        val embedHtml = """
+            <html><body>
+              <iframe data-src="https://iframe.player.test/e/xyz123" allowfullscreen></iframe>
+            </body></html>
+        """.trimIndent()
+        val embedGroup = com.hoathinh3d.donghua.data.source.CustomSourceParser.extractPlayableGroupFromHtml(
+            "https://player.example.com/embed/1",
+            embedHtml,
+            "EmbedVIP"
+        )
+        assertEquals("https://iframe.player.test/e/xyz123", embedGroup?.episodes?.firstOrNull()?.linkEmbed)
+    }
 }

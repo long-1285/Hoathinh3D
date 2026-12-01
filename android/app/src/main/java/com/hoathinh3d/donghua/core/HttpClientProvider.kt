@@ -360,7 +360,9 @@ object HttpClientProvider {
                     throw IOException("HTTP ${resp.code} for $url")
                 }
                 val body = resp.body
-                val bodyStr = if (body == null) {
+                val cType = body?.contentType()
+                val mediaType = cType?.type?.lowercase().orEmpty()
+                val bodyStr = if (body == null || mediaType == "video" || mediaType == "audio" || mediaType == "image") {
                     ""
                 } else {
                     val buf = ByteArray(8192)
@@ -374,7 +376,7 @@ object HttpClientProvider {
                             total += n
                         }
                     }
-                    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                    val charset = cType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
                     out.toString(charset.name())
                 }
                 val respHeaders = LinkedHashMap<String, String>()
@@ -408,6 +410,101 @@ object HttpClientProvider {
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8000L
     ): String = getTextWithHeaders(url, headers, timeoutMs).body
+
+    /**
+     * Dò nhanh endpoint media/stream bằng HEAD (hoặc GET tối đa 4KB nếu server từ chối HEAD),
+     * tránh tải toàn bộ file video nhị phân (.mp4/.mkv) vào RAM.
+     */
+    suspend fun probeEndpoint(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 5000L
+    ): HttpResponseData = withContext(Dispatchers.IO) {
+        val client = okHttpClient.newBuilder()
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs + 1500L, TimeUnit.MILLISECONDS)
+            .build()
+
+        fun buildReq(headOnly: Boolean): Request {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", DEFAULT_UA)
+            if (headOnly) b.head() else b.get().header("Range", "bytes=0-4095")
+            for ((k, v) in headers) {
+                if (v.isNotBlank()) b.header(k, v)
+            }
+            return b.build()
+        }
+
+        fun extractHeaders(resp: okhttp3.Response): Map<String, String> {
+            val map = LinkedHashMap<String, String>()
+            for (name in resp.headers.names()) {
+                map[name.lowercase()] = resp.header(name) ?: ""
+            }
+            return map
+        }
+
+        fun executeProbe(): HttpResponseData {
+            client.newCall(buildReq(headOnly = true)).execute().use { headResp ->
+                if (headResp.isSuccessful) {
+                    return HttpResponseData(
+                        code = headResp.code,
+                        body = "",
+                        headers = extractHeaders(headResp),
+                        finalUrl = headResp.request.url.toString()
+                    )
+                }
+            }
+            return client.newCall(buildReq(headOnly = false)).execute().use { getResp ->
+                if (!getResp.isSuccessful) {
+                    throw IOException("HTTP ${getResp.code} for $url")
+                }
+                val body = getResp.body
+                val cType = body?.contentType()
+                val mediaType = cType?.type?.lowercase().orEmpty()
+                val snippet = if (body == null || mediaType == "video" || mediaType == "audio" || mediaType == "image") {
+                    ""
+                } else {
+                    val buf = ByteArray(4096)
+                    var total = 0
+                    val out = java.io.ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        while (total < 4096) {
+                            val n = input.read(buf, 0, 4096 - total)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                    }
+                    val charset = cType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                    out.toString(charset.name())
+                }
+                HttpResponseData(
+                    code = getResp.code,
+                    body = snippet,
+                    headers = extractHeaders(getResp),
+                    finalUrl = getResp.request.url.toString()
+                )
+            }
+        }
+
+        try {
+            executeProbe()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+            val isNetworkErr = e is UnknownHostException ||
+                e is java.net.ConnectException ||
+                e is java.net.SocketTimeoutException ||
+                e is javax.net.ssl.SSLException
+            if (isNetworkErr && host.isNotBlank() && refreshDnsViaDoh(host)) {
+                runCatching { return@withContext executeProbe() }
+            }
+            throw e
+        }
+    }
 
     suspend fun getBytes(
         url: String,

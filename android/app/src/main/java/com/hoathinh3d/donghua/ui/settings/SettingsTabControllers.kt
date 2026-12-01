@@ -40,7 +40,9 @@ import com.hoathinh3d.donghua.core.ThemePalette
 import com.hoathinh3d.donghua.data.model.DarkModePreference
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.DonghuaSource
+import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
+import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.source.CustomSourceParser
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
@@ -526,6 +528,17 @@ class SourcesSettingsTabController {
             background = ThemeManager.glassPanelDrawable(ctx, p, 12f, isCard = true)
             val pad = ThemeManager.dp(ctx, 10f)
             setPadding(pad, pad, pad, pad)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val v = s?.toString().orEmpty()
+                    if (v != draftUrl) {
+                        draftUrl = v
+                        lastProbeResult = null
+                    }
+                }
+            })
         }
         val nameInput = EditText(ctx).apply {
             hint = "Tên hiển thị nguồn (VD: Web Phim 3D VIP)"
@@ -539,6 +552,13 @@ class SourcesSettingsTabController {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    draftName = s?.toString().orEmpty()
+                }
+            })
         }
         formBox.addView(urlInput)
         formBox.addView(nameInput)
@@ -555,6 +575,8 @@ class SourcesSettingsTabController {
                     "Laravel Scraper + StreamRPT",
                     "WP Scraper + AJAX",
                     "M3U8 Stream",
+                    "MP4 Direct",
+                    "Iframe Embed",
                     "JSON / CMS API"
                 ),
                 draftType,
@@ -591,13 +613,13 @@ class SourcesSettingsTabController {
             setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
         }
         actionRow.addView(
-            SettingsUiKit.styledButton(ctx, if (isProbingSource) "⏳ Đang quét..." else "📡 Quét & Kiểm tra", p, false) {
+            SettingsUiKit.styledButton(ctx, if (isProbingSource) "Đang quét..." else "Quét & Kiểm tra", p, false) {
                 if (isProbingSource) return@styledButton
                 draftUrl = urlInput.text.toString()
                 draftName = nameInput.text.toString()
                 val normalized = CustomSourceParser.normalizeUrl(draftUrl)
                 if (normalized.isBlank()) {
-                    h.showToast("Vui lòng nhập URL trang web trước khi quét!")
+                    h.showToast("Vui lòng nhập URL trang web, M3U8, Embed hoặc JSON API trước khi quét!")
                     return@styledButton
                 }
                 isProbingSource = true
@@ -607,7 +629,10 @@ class SourcesSettingsTabController {
                     isProbingSource = false
                     lastProbeResult = res
                     if (res.ok) {
-                        h.showToast("Quét thành công ${res.hostname} (${res.pingMs}ms)!")
+                        if (draftType == "Smart Scraper" && res.detectedType.isNotBlank()) {
+                            draftType = res.detectedType
+                        }
+                        h.showToast("Quét thành công ${res.hostname} (${res.pingMs}ms) • ${res.detectedType}")
                     } else {
                         h.showToast("Không kết nối được tới ${res.hostname}: ${res.note}")
                     }
@@ -616,13 +641,13 @@ class SourcesSettingsTabController {
             }
         )
         actionRow.addView(
-            SettingsUiKit.styledButton(ctx, if (isAddingSource) "⏳ Đang nạp..." else "➕ Thêm Nguồn Web", p, true) {
+            SettingsUiKit.styledButton(ctx, if (isAddingSource) "Đang nạp..." else "Thêm Nguồn Web", p, true) {
                 if (isAddingSource) return@styledButton
                 draftUrl = urlInput.text.toString()
                 draftName = nameInput.text.toString()
                 val normalized = CustomSourceParser.normalizeUrl(draftUrl)
                 if (normalized.isBlank()) {
-                    h.showToast("Vui lòng nhập URL của trang web nguồn phim!")
+                    h.showToast("Vui lòng nhập URL nguồn Web, M3U8, Embed hoặc JSON API!")
                     return@styledButton
                 }
                 val hostName = CustomSourceParser.extractHost(normalized)
@@ -635,20 +660,25 @@ class SourcesSettingsTabController {
                     ?.takeIf { it.startsWith("http", true) }
                     ?: normalized
                 val effectiveHost = CustomSourceParser.extractHost(effectiveUrl).ifBlank { hostName }
+                val effectiveType = if (draftType == "Smart Scraper") {
+                    lastProbeResult?.detectedType?.ifBlank { draftType } ?: draftType
+                } else {
+                    draftType
+                }
                 val idSlug = "Web_${displayName.replace(Regex("[^a-zA-Z0-9]"), "").take(12)}_${(100..999).random()}"
                 val newSrc = DonghuaSource(
                     id = idSlug,
                     name = displayName,
                     url = effectiveUrl,
                     hostname = effectiveHost,
-                    type = lastProbeResult?.detectedType ?: draftType,
+                    type = effectiveType,
                     ping = if (lastProbeResult?.hostname == effectiveHost && lastProbeResult!!.pingMs > 0) {
                         "${lastProbeResult!!.pingMs}ms"
                     } else {
                         "..."
                     },
                     quality = draftQuality,
-                    desc = "Nguồn Web tùy chỉnh ($effectiveHost • $draftType)",
+                    desc = "Nguồn tùy chỉnh ($effectiveHost • $effectiveType)",
                     enabled = true,
                     isCustom = true,
                     addedAt = System.currentTimeMillis()
@@ -675,23 +705,43 @@ class SourcesSettingsTabController {
                             importedCount = scraped.size
                             h.refreshCustomMovies()
                         } else if (
-                            effectiveUrl.contains(".m3u8", ignoreCase = true) ||
-                            effectiveUrl.contains(".mp4", ignoreCase = true)
+                            effectiveType in listOf("M3U8 Stream", "MP4 Direct", "Iframe Embed") ||
+                            CustomSourceParser.isLikelyDirectOrEmbedUrl(effectiveUrl)
                         ) {
-                            val directGrp = runCatching {
+                            val extractedGrp = runCatching {
                                 CustomSourceParser.extractDirectStreamsFromWebUrl(effectiveUrl, displayName)
                             }.getOrNull()
+                            val directGrp = extractedGrp ?: if (
+                                effectiveType == "Iframe Embed" || CustomSourceParser.looksLikeEmbedUrl(effectiveUrl)
+                            ) {
+                                ServerGroup(
+                                    serverName = "$displayName • Embed/Sniffer",
+                                    episodes = listOf(
+                                        EpisodeItem(
+                                            name = "Tập 1",
+                                            slug = "tap-1",
+                                            linkEmbed = effectiveUrl,
+                                            wpBaseUrl = CustomSourceParser.extractOrigin(effectiveUrl),
+                                            wpPageUrl = effectiveUrl
+                                        )
+                                    )
+                                )
+                            } else null
                             if (directGrp != null && directGrp.episodes.any { it.linkM3u8.isNotBlank() || it.linkEmbed.isNotBlank() }) {
                                 val singleMovie = DonghuaMovie(
                                     id = "custom_dh_${System.currentTimeMillis()}",
                                     slug = idSlug.lowercase(Locale.ROOT),
                                     title = displayName,
-                                    originalTitle = "Luồng trực tiếp từ $effectiveHost",
+                                    originalTitle = if (effectiveType == "Iframe Embed" || CustomSourceParser.looksLikeEmbedUrl(effectiveUrl)) {
+                                        "Trang nhúng Embed từ $effectiveHost"
+                                    } else {
+                                        "Luồng trực tiếp từ $effectiveHost"
+                                    },
                                     studio = displayName,
                                     latestEp = 1,
                                     totalEp = 1,
                                     rating = 9.6,
-                                    views = "Direct",
+                                    views = if (effectiveType == "Iframe Embed") "Embed" else "Direct",
                                     viewsNum = 1.0,
                                     quality = draftQuality,
                                     audioModes = listOf("Thuyết Minh", "Vietsub"),
@@ -716,9 +766,10 @@ class SourcesSettingsTabController {
                     if (draftSetPreferred) h.selectSource(idSlug)
                     draftUrl = ""
                     draftName = ""
+                    draftType = "Smart Scraper"
                     lastProbeResult = null
                     val msg = if (importedCount > 0) {
-                        "Đã thêm \"$displayName\" & nạp được $importedCount phim thật!"
+                        "Đã thêm \"$displayName\" & nạp được $importedCount phim/luồng!"
                     } else {
                         "Đã thêm \"$displayName\" ($effectiveHost) — chưa đọc được thẻ phim tự động từ HTML trang chủ"
                     }
@@ -738,8 +789,8 @@ class SourcesSettingsTabController {
             formBox.addView(
                 SettingsUiKit.mutedText(
                     ctx,
-                    if (pr.ok) "✓ Kết nối: ${pr.hostname} • Ping: ${pr.pingMs}ms • ${pr.detectedType} • ${pr.note}"
-                    else "⚠ Lỗi kết nối ${pr.hostname}: ${pr.note}",
+                    if (pr.ok) "[OK] Kết nối: ${pr.hostname} • Ping: ${pr.pingMs}ms • ${pr.detectedType} • ${pr.note}"
+                    else "[!] Lỗi kết nối ${pr.hostname}: ${pr.note}",
                     p
                 ).apply {
                     setTextColor(Color.parseColor(if (pr.ok) "#10B981" else "#F43F5E"))

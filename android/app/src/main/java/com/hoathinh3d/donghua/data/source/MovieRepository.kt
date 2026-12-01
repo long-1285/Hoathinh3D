@@ -1042,6 +1042,7 @@ object MovieRepository {
                             val srcUrlLow = customSrc.url.lowercase()
                             if (srcUrlLow.contains("kkphim") || srcUrlLow.contains("phimapi") ||
                                 srcUrlLow.contains("nguonc") || srcUrlLow.contains("500phim") ||
+                                srcUrlLow.contains("/v1/api") || srcUrlLow.contains("/api/films") ||
                                 YanHh3dNowScraper.isYanNowUrl(srcUrlLow) ||
                                 com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(srcUrlLow)
                             ) {

@@ -20,6 +20,7 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URI
+import java.net.URLEncoder
 
 object CustomSourceParser {
 
@@ -47,17 +48,96 @@ object CustomSourceParser {
         )
     }
 
-    internal suspend fun fetchCustomText(
+    internal data class CustomFetchResult(
+        val finalUrl: String,
+        val body: String,
+        val contentType: String = ""
+    )
+
+    internal suspend fun fetchCustomResponse(
         url: String,
         timeoutMs: Long = 8000L,
         referer: String? = null
-    ): Pair<String, String> {
+    ): CustomFetchResult {
         val resp = HttpClientProvider.getTextWithHeaders(
             url = url,
             headers = customHttpHeaders(url, referer),
             timeoutMs = timeoutMs
         )
-        return (resp.finalUrl.ifBlank { url }) to resp.body
+        return CustomFetchResult(
+            finalUrl = resp.finalUrl.ifBlank { url },
+            body = resp.body,
+            contentType = resp.headers["content-type"].orEmpty()
+        )
+    }
+
+    internal suspend fun fetchCustomText(
+        url: String,
+        timeoutMs: Long = 8000L,
+        referer: String? = null
+    ): Pair<String, String> {
+        val res = fetchCustomResponse(url, timeoutMs, referer)
+        return res.finalUrl to res.body
+    }
+
+    fun isM3u8Url(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        return Regex("""\.m3u8(?:[?#&]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+    }
+
+    fun isDirectBinaryVideoUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        return Regex("""\.(?:mp4|mkv|webm|flv|mov|avi)(?:[?#&]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+    }
+
+    fun isM3u8Payload(url: String, contentType: String = "", body: String = ""): Boolean {
+        if (isM3u8Url(url)) return true
+        if (contentType.contains("mpegurl", ignoreCase = true)) return true
+        return body.trimStart().startsWith("#EXTM3U")
+    }
+
+    fun isDirectVideoPayload(url: String, contentType: String = ""): Boolean {
+        if (isDirectBinaryVideoUrl(url)) return true
+        return contentType.trim().lowercase().startsWith("video/")
+    }
+
+    fun looksLikeEmbedUrl(url: String): Boolean {
+        val low = url.lowercase().trim()
+        if (low.isEmpty()) return false
+        if (isM3u8Url(low) || isDirectBinaryVideoUrl(low)) return false
+        return low.contains("/embed") ||
+            low.contains("embed.") ||
+            low.contains("embed.php") ||
+            low.contains("/player") ||
+            low.contains("player.") ||
+            low.contains("/iframe") ||
+            low.contains("/e/") ||
+            low.contains("?url=http") ||
+            low.contains("&url=http") ||
+            low.contains("ok.ru/videoembed") ||
+            low.contains("streamtape.") ||
+            low.contains("dood") ||
+            low.contains("mixdrop.")
+    }
+
+    fun isLikelyDirectOrEmbedUrl(url: String): Boolean {
+        return isM3u8Url(url) || isDirectBinaryVideoUrl(url) || looksLikeEmbedUrl(url)
+    }
+
+    private fun resolveCdnPosterUrl(rawPoster: String, cdnBase: String, pathImage: String = ""): String {
+        val clean = rawPoster.trim()
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return ""
+        return when {
+            clean.startsWith("http://", true) || clean.startsWith("https://", true) -> clean
+            clean.startsWith("//") -> "https:$clean"
+            pathImage.startsWith("http", true) -> "${pathImage.trimEnd('/')}/${clean.trimStart('/')}"
+            !clean.contains('/') && cdnBase.contains("ophim", ignoreCase = true) ->
+                "${cdnBase.trimEnd('/')}/uploads/movies/${clean.trimStart('/')}"
+            cdnBase.startsWith("http", true) -> "${cdnBase.trimEnd('/')}/${clean.trimStart('/')}"
+            else -> ""
+        }
     }
 
     private fun looksLikeCloudflareChallenge(body: String): Boolean {
@@ -117,9 +197,9 @@ object CustomSourceParser {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        // 1. JSON API thuần (KKPhim / Ophim / NguonC / WP-JSON / custom array)
+        // 1. JSON API thuần (KKPhim / Ophim / NguonC / WP-JSON / custom array / detail JSON)
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            val apiMovies = extractMoviesFromJsonText(trimmed, origin, source, forcedGenre)
+            val apiMovies = extractMoviesFromJsonText(trimmed, origin, source, forcedGenre, pageUrl)
             if (apiMovies.isNotEmpty()) return apiMovies
         }
 
@@ -238,21 +318,23 @@ object CustomSourceParser {
         return emptyList()
     }
 
-    private fun extractMoviesFromJsonText(
+    internal fun extractMoviesFromJsonText(
         jsonText: String,
         baseOrigin: String,
         source: DonghuaSource,
-        forcedGenre: String?
+        forcedGenre: String?,
+        pageUrl: String = baseOrigin
     ): List<DonghuaMovie> {
         return try {
             val trimmed = jsonText.trim()
             if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
-                return extractMoviesFromJsonArray(arr, baseOrigin, source, forcedGenre, baseOrigin)
+                return extractMoviesFromJsonArray(arr, baseOrigin, source, forcedGenre, baseOrigin, pageUrl)
             }
             val obj = JSONObject(trimmed)
             val dataObj = obj.optJSONObject("data")
             val cdnDomain = dataObj?.optString("APP_DOMAIN_CDN_IMAGE")?.trimEnd('/').orEmpty()
+            val pathImage = obj.optString("pathImage").trimEnd('/')
             val items = obj.optJSONArray("items")
                 ?: dataObj?.optJSONArray("items")
                 ?: dataObj?.optJSONArray("movies")
@@ -260,21 +342,94 @@ object CustomSourceParser {
                 ?: obj.optJSONArray("results")
                 ?: obj.optJSONArray("data")
             if (items != null && items.length() > 0) {
-                val sample = items.optJSONObject(0)
-                if (dataObj != null && sample?.has("thumb_url") == true) {
-                    return NguonCApiClient.mapPhimApiItems(items, source.name, forcedGenre = forcedGenre)
-                        .map { m -> m.copy(sources = (listOf(source.id, source.name) + m.sources).distinct()) }
+                val resolvedCdn = when {
+                    cdnDomain.startsWith("http", true) -> cdnDomain
+                    pathImage.startsWith("http", true) -> pathImage
+                    baseOrigin.contains("kkphim", true) || baseOrigin.contains("phimapi", true) -> "https://phimimg.com"
+                    baseOrigin.contains("ophim", true) -> "https://img.ophim.live"
+                    else -> baseOrigin
                 }
-                if (sample?.has("thumb_url") == true && sample.has("casts")) {
-                    return NguonCApiClient.mapNguonCItems(items, source.name, forcedGenre = forcedGenre)
-                        .map { m -> m.copy(sources = (listOf(source.id, source.name) + m.sources).distinct()) }
-                }
-                return extractMoviesFromJsonArray(items, baseOrigin, source, forcedGenre, cdnDomain.ifBlank { baseOrigin })
+                return extractMoviesFromJsonArray(items, baseOrigin, source, forcedGenre, resolvedCdn, pageUrl, pathImage)
             }
-            emptyList()
+            parseSingleMovieFromDetailJson(obj, pageUrl, baseOrigin, source, forcedGenre)?.let { listOf(it) } ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun parseSingleMovieFromDetailJson(
+        obj: JSONObject,
+        pageUrl: String,
+        baseOrigin: String,
+        source: DonghuaSource,
+        forcedGenre: String?
+    ): DonghuaMovie? {
+        val dataObj = obj.optJSONObject("data")
+        val itemObj = dataObj?.optJSONObject("item")
+            ?: obj.optJSONObject("movie")
+            ?: dataObj?.optJSONObject("movie")
+            ?: obj
+        val title = itemObj.optString("name")
+            .ifBlank { itemObj.optString("title") }
+            .ifBlank { itemObj.optJSONObject("title")?.optString("rendered").orEmpty() }
+            .trim()
+        val servers = parseJsonDetailServersFromObj(obj, baseOrigin, source.name)
+        if (title.isBlank() && servers.isEmpty()) return null
+        val effectiveTitle = title.ifBlank { source.name }
+        val slug = itemObj.optString("slug").trim()
+            .ifBlank { pageUrl.trimEnd('/').substringAfterLast('/').substringBefore('?') }
+        val cdnBase = dataObj?.optString("APP_DOMAIN_CDN_IMAGE")?.trimEnd('/').orEmpty()
+            .ifBlank {
+                when {
+                    baseOrigin.contains("kkphim", true) || baseOrigin.contains("phimapi", true) -> "https://phimimg.com"
+                    baseOrigin.contains("ophim", true) -> "https://img.ophim.live"
+                    else -> baseOrigin
+                }
+            }
+        val rawPoster = itemObj.optString("poster_url")
+            .ifBlank { itemObj.optString("thumb_url") }
+            .ifBlank { itemObj.optString("poster") }
+            .ifBlank { itemObj.optString("thumb") }
+            .ifBlank { itemObj.optString("image") }
+        val poster = resolveCdnPosterUrl(rawPoster, cdnBase, obj.optString("pathImage").trimEnd('/'))
+        val maxEps = servers.maxOfOrNull { it.episodes.size } ?: 1
+        val epRaw = itemObj.optString("episode_current").ifBlank { itemObj.optString("current_episode") }
+        val epNum = maxOf(
+            maxEps,
+            Regex("""(\d+)""").find(epRaw)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        )
+        val lang = itemObj.optString("lang")
+        val isDub = lang.contains("Thuyết Minh", true) || lang.contains("Lồng Tiếng", true)
+        val rawDesc = itemObj.optString("content")
+            .ifBlank { itemObj.optString("description") }
+            .replace(Regex("<[^>]+>"), "")
+            .trim()
+        val genres = if (!forcedGenre.isNullOrBlank() && forcedGenre != "Tất cả") listOf(forcedGenre) else listOf("Phim Hot")
+
+        return DonghuaMovie(
+            id = "custom_${source.id}_${(slug.ifBlank { pageUrl }).hashCode().toUInt()}",
+            slug = slug.ifBlank { null },
+            title = effectiveTitle,
+            originalTitle = itemObj.optString("origin_name").ifBlank { itemObj.optString("original_name") }.ifBlank { "JSON API • ${source.name}" },
+            studio = source.name,
+            latestEp = epNum,
+            totalEp = epNum,
+            rating = 9.5,
+            views = "JSON",
+            viewsNum = 1.6,
+            quality = itemObj.optString("quality").ifBlank { source.quality },
+            audioModes = if (isDub) listOf("Thuyết Minh", "Vietsub") else listOf("Vietsub", "Thuyết Minh"),
+            sources = listOf(source.id, source.name).distinct(),
+            genres = genres,
+            scheduleDay = "Chủ Nhật",
+            scheduleTime = "10:00",
+            poster = poster,
+            thumb = poster.takeIf { it.isNotBlank() },
+            description = rawDesc.takeIf { it.isNotBlank() },
+            serverGroups = servers,
+            customWebUrl = pageUrl,
+            streamIndex = 0
+        )
     }
 
     private fun extractMoviesFromJsonArray(
@@ -282,7 +437,9 @@ object CustomSourceParser {
         baseOrigin: String,
         source: DonghuaSource,
         forcedGenre: String?,
-        cdnBase: String
+        cdnBase: String,
+        pageUrl: String = baseOrigin,
+        pathImage: String = ""
     ): List<DonghuaMovie> {
         val out = mutableListOf<DonghuaMovie>()
         val seen = HashSet<String>()
@@ -293,11 +450,30 @@ object CustomSourceParser {
                 .ifBlank { o.optJSONObject("title")?.optString("rendered").orEmpty() }
                 .trim()
             val slug = o.optString("slug").trim()
-            val rawUrl = o.optString("url")
-                .ifBlank { o.optString("link") }
-                .ifBlank { if (slug.isNotBlank()) "$baseOrigin/phim/$slug" else "" }
-            if (title.isBlank() || (slug.isBlank() && rawUrl.isBlank())) continue
-            val key = (slug.ifBlank { rawUrl }).lowercase()
+            val explicitUrl = o.optString("url").ifBlank { o.optString("link") }.trim()
+            val resolvedExplicit = when {
+                explicitUrl.startsWith("http", true) -> explicitUrl
+                explicitUrl.startsWith("/") -> "$baseOrigin$explicitUrl"
+                else -> ""
+            }
+            val detailUrl = when {
+                resolvedExplicit.isNotBlank() -> resolvedExplicit
+                slug.isNotBlank() && pageUrl.contains("/v1/api", true) -> "$baseOrigin/v1/api/phim/$slug"
+                slug.isNotBlank() && pageUrl.contains("/api/films", true) -> "$baseOrigin/api/film/$slug"
+                slug.isNotBlank() -> "$baseOrigin/phim/$slug"
+                else -> ""
+            }
+            val inlineM3u8 = o.optString("link_m3u8")
+                .ifBlank { o.optString("m3u8") }
+                .ifBlank { o.optString("stream_url") }
+                .ifBlank { o.optString("video_url") }
+                .trim()
+            val inlineEmbed = o.optString("link_embed")
+                .ifBlank { o.optString("embed") }
+                .ifBlank { o.optString("embed_url") }
+                .trim()
+            if (title.isBlank() || (slug.isBlank() && detailUrl.isBlank() && inlineM3u8.isBlank() && inlineEmbed.isBlank())) continue
+            val key = (slug.ifBlank { detailUrl.ifBlank { inlineM3u8.ifBlank { title } } }).lowercase()
             if (!seen.add(key)) continue
 
             val wpFeatured = o.optJSONObject("_embedded")
@@ -306,6 +482,7 @@ object CustomSourceParser {
                 ?.optString("source_url")
                 .orEmpty()
             val rawPoster = wpFeatured
+                .ifBlank { o.optString("poster_url_webp") }
                 .ifBlank { o.optString("poster_url") }
                 .ifBlank { o.optString("thumb_url") }
                 .ifBlank { o.optString("poster") }
@@ -313,17 +490,38 @@ object CustomSourceParser {
                 .ifBlank { o.optString("image") }
                 .ifBlank { o.optString("thumbnail") }
                 .trim()
-            val poster = when {
-                rawPoster.startsWith("http", true) -> rawPoster
-                rawPoster.startsWith("//") -> "https:$rawPoster"
-                rawPoster.isNotBlank() && cdnBase.startsWith("http", true) -> "${cdnBase.trimEnd('/')}/${rawPoster.trimStart('/')}"
-                else -> ""
-            }
-            val epRaw = o.optString("episode_current").ifBlank { o.optString("latestEp") }
+            val poster = resolveCdnPosterUrl(rawPoster, cdnBase, pathImage)
+            val epRaw = o.optString("episode_current")
+                .ifBlank { o.optString("current_episode") }
+                .ifBlank { o.optString("latestEp") }
             val epNum = Regex("""(\d+)""").find(epRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            val totalEpRaw = o.optString("episode_total").ifBlank { o.optString("total_episodes") }
+            val totalEp = Regex("""(\d+)""").find(totalEpRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(epNum) ?: epNum
             val quality = o.optString("quality").ifBlank { source.quality }
-            val orig = o.optString("origin_name").ifBlank { o.optString("originalTitle") }.ifBlank { "Nguồn: ${source.name}" }
-            val genres = if (!forcedGenre.isNullOrBlank() && forcedGenre != "Tất cả") listOf(forcedGenre) else listOf("Phim Hot")
+            val lang = o.optString("lang")
+            val isDub = lang.contains("Thuyết Minh", true) || lang.contains("Lồng Tiếng", true)
+            val orig = o.optString("origin_name")
+                .ifBlank { o.optString("original_name") }
+                .ifBlank { o.optString("originalTitle") }
+                .ifBlank { "Nguồn: ${source.name}" }
+            val rawDesc = o.optString("description")
+                .ifBlank { o.optString("content") }
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.replace(Regex("<[^>]+>"), "")
+                ?.trim()
+
+            val genres = mutableListOf<String>()
+            if (!forcedGenre.isNullOrBlank() && forcedGenre != "Tất cả") genres.add(forcedGenre)
+            val cats = o.optJSONArray("category")
+            if (cats != null) {
+                for (cIdx in 0 until cats.length()) {
+                    val catName = cats.optJSONObject(cIdx)?.optString("name")?.trim().orEmpty()
+                    if (catName.isNotBlank() && !genres.contains(catName)) genres.add(catName)
+                }
+            }
+            if (genres.isEmpty()) genres.add("Phim Hot")
+
+            val inlineServers = parseJsonDetailServersFromObj(o, baseOrigin, source.name)
 
             out.add(
                 DonghuaMovie(
@@ -333,19 +531,21 @@ object CustomSourceParser {
                     originalTitle = orig,
                     studio = source.name,
                     latestEp = epNum,
-                    totalEp = epNum,
+                    totalEp = totalEp,
                     rating = 9.5,
-                    views = "Web",
+                    views = "JSON",
                     viewsNum = 1.5,
                     quality = quality,
-                    audioModes = listOf("Thuyết Minh", "Vietsub"),
+                    audioModes = if (isDub) listOf("Thuyết Minh", "Vietsub") else listOf("Vietsub", "Thuyết Minh"),
                     sources = listOf(source.id, source.name).distinct(),
                     genres = genres,
                     scheduleDay = "Chủ Nhật",
                     scheduleTime = "10:00",
                     poster = poster,
                     thumb = poster.takeIf { it.isNotBlank() },
-                    customWebUrl = rawUrl,
+                    description = rawDesc,
+                    serverGroups = inlineServers.takeIf { it.isNotEmpty() },
+                    customWebUrl = detailUrl.ifBlank { inlineM3u8.ifBlank { inlineEmbed } },
                     streamIndex = out.size % 4
                 )
             )
@@ -527,11 +727,24 @@ object CustomSourceParser {
         var hintCount = 0
         var resolvedFinalUrl = normalized
         var challengeBlocked = false
+        var isDirectOrEmbedDetected = false
         try {
-            val (finalUrl, body) = fetchCustomText(normalized, timeoutMs = 6500L)
+            val resp = if (isDirectBinaryVideoUrl(normalized)) {
+                val headRes = HttpClientProvider.probeEndpoint(normalized, customHttpHeaders(normalized), timeoutMs = 5000L)
+                CustomFetchResult(
+                    finalUrl = headRes.finalUrl.ifBlank { normalized },
+                    body = headRes.body,
+                    contentType = headRes.headers["content-type"].orEmpty()
+                )
+            } else {
+                fetchCustomResponse(normalized, timeoutMs = 6500L)
+            }
+            val finalUrl = resp.finalUrl
+            val body = resp.body
+            val contentType = resp.contentType
             resolvedFinalUrl = finalUrl
             val trimmed = body.trim()
-            fetchOk = trimmed.isNotEmpty()
+            fetchOk = trimmed.isNotEmpty() || isDirectVideoPayload(finalUrl, contentType) || isM3u8Payload(finalUrl, contentType, trimmed)
             challengeBlocked = looksLikeCloudflareChallenge(trimmed)
 
             val probeStub = DonghuaSource(
@@ -548,17 +761,19 @@ object CustomSourceParser {
             )
 
             autoDetected = when {
-                finalUrl.contains(".m3u8", ignoreCase = true) || trimmed.startsWith("#EXTM3U") -> {
+                isM3u8Payload(finalUrl, contentType, trimmed) -> {
                     hintCount = 1
+                    isDirectOrEmbedDetected = true
                     "M3U8 Stream"
                 }
-                finalUrl.contains(".mp4", ignoreCase = true) -> {
+                isDirectVideoPayload(finalUrl, contentType) -> {
                     hintCount = 1
+                    isDirectOrEmbedDetected = true
                     "MP4 Direct"
                 }
                 trimmed.startsWith("{") || trimmed.startsWith("[") -> {
-                    val apiItems = extractMoviesFromJsonText(trimmed, extractOrigin(finalUrl), probeStub, null)
-                    hintCount = apiItems.size.coerceAtLeast(Regex("\"slug\"").findAll(trimmed).count())
+                    val apiItems = extractMoviesFromJsonText(trimmed, extractOrigin(finalUrl), probeStub, null, finalUrl)
+                    hintCount = apiItems.size.coerceAtLeast(Regex("\"slug\"|\"link_m3u8\"|\"m3u8\"").findAll(trimmed).count())
                     "JSON / CMS API"
                 }
                 finalUrl.contains("500phim.net", ignoreCase = true) -> {
@@ -589,12 +804,23 @@ object CustomSourceParser {
                     val parsedCount = extractMoviesFromHtmlOrScripts(body, finalUrl, probeStub).size
                     hintCount = parsedCount
                     if (hintCount == 0 && !challengeBlocked) {
-                        val cmsRes = probeStandardCmsCatalog(extractOrigin(finalUrl), probeStub, null)
-                        if (cmsRes != null && cmsRes.movies.isNotEmpty()) {
-                            hintCount = cmsRes.movies.size
-                            "JSON / CMS API"
+                        val playable = extractPlayableGroupFromHtml(finalUrl, trimmed, probeStub.name)
+                        if (playable != null) {
+                            hintCount = playable.episodes.size.coerceAtLeast(1)
+                            isDirectOrEmbedDetected = true
+                            if (playable.episodes.any { it.linkM3u8.isNotBlank() }) "M3U8 Stream" else "Iframe Embed"
+                        } else if (looksLikeEmbedUrl(finalUrl) || selectedType == "Iframe Embed") {
+                            hintCount = 1
+                            isDirectOrEmbedDetected = true
+                            "Iframe Embed"
                         } else {
-                            selectedType
+                            val cmsRes = probeStandardCmsCatalog(extractOrigin(finalUrl), probeStub, null)
+                            if (cmsRes != null && cmsRes.movies.isNotEmpty()) {
+                                hintCount = cmsRes.movies.size
+                                "JSON / CMS API"
+                            } else {
+                                selectedType
+                            }
                         }
                     } else {
                         selectedType
@@ -613,6 +839,7 @@ object CustomSourceParser {
         val note = when {
             !fetchOk -> "Không thể kết nối hoặc bị chặn truy cập ($host)"
             challengeBlocked -> "$finalHost đang bật Cloudflare JS Challenge — chỉ xem được khi trình phát sniffer hỗ trợ"
+            isDirectOrEmbedDetected -> "Phát hiện luồng $autoDetected$redirectNote • Sẵn sàng nạp & phát ngay"
             hintCount > 0 -> "Phát hiện ~$hintCount phim/luồng$redirectNote • Sẵn sàng nạp lên Trang chủ"
             pingMs > 0 -> "Kết nối OK (${pingMs}ms)$redirectNote • Trang có thể dùng JS/SPA động (chưa lộ sẵn thẻ phim trong HTML)"
             else -> "Kết nối OK$redirectNote"
@@ -739,6 +966,10 @@ object CustomSourceParser {
     suspend fun fetchCategories(source: DonghuaSource, forceRefresh: Boolean = false): List<GenreItem> {
         val url = normalizeUrl(source.url)
         val origin = extractOrigin(url)
+        val defaultOnly = listOf(GenreItem("Tất cả", "Thể loại phim", "grid"))
+        if (source.type in listOf("M3U8 Stream", "MP4 Direct", "Iframe Embed") || isLikelyDirectOrEmbedUrl(url)) {
+            return defaultOnly
+        }
         return try {
             if (url.contains("500phim.net", ignoreCase = true)) {
                 return Phim500SourceProvider.fetchCategoriesForApp(forceRefresh = forceRefresh)
@@ -756,18 +987,36 @@ object CustomSourceParser {
                     forceRefresh = forceRefresh
                 )
             }
+            if (url.contains("/v1/api", ignoreCase = true)) {
+                val catJson = runCatching { fetchCustomText("$origin/v1/api/the-loai", timeoutMs = 5000L).second }.getOrDefault("")
+                val apiCats = parseCategoriesFromApiJson(catJson, origin, isPhimApi = true)
+                if (apiCats.size > 1) return apiCats
+            }
+            if (url.contains("/api/films", ignoreCase = true)) {
+                val apiCats = parseCategoriesFromApiJson("", origin, isPhimApi = false)
+                if (apiCats.size > 1) return apiCats
+            }
             val (finalUrl, body) = fetchCustomText(url, timeoutMs = 7000L)
             val finalOrigin = extractOrigin(finalUrl)
+            val trimmed = body.trim()
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                if (trimmed.contains("APP_DOMAIN_CDN_IMAGE", ignoreCase = true) || finalUrl.contains("/v1/api", ignoreCase = true)) {
+                    val catJson = runCatching { fetchCustomText("$finalOrigin/v1/api/the-loai", timeoutMs = 5000L).second }.getOrDefault("")
+                    val apiCats = parseCategoriesFromApiJson(catJson, finalOrigin, isPhimApi = true)
+                    if (apiCats.size > 1) return apiCats
+                }
+                return defaultOnly
+            }
             if (finalUrl.contains("yanhh3d", ignoreCase = true) || body.contains("/wp-json/wp/v2/")) {
                 val tax = YanHh3dScraper.fetchTaxonomies(finalOrigin, forceRefresh = forceRefresh)
                 if (tax.genres.isNotEmpty()) return tax.genres
             }
             val parsed = parseCategoriesFromHtml(body, finalOrigin)
-            if (parsed.size > 1) parsed else listOf(GenreItem("Tất cả", "Thể loại phim", "grid"))
+            if (parsed.size > 1) parsed else defaultOnly
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            listOf(GenreItem("Tất cả", "Thể loại phim", "grid"))
+            defaultOnly
         }
     }
 
@@ -824,12 +1073,46 @@ object CustomSourceParser {
             )
             return CatalogPageResult(res.movies, page, res.totalPages.coerceAtLeast(if (res.movies.isNotEmpty()) page else 1))
         }
-        val targetUrl = if (rawSpec.startsWith("http", true)) {
-            rawSpec
-        } else {
-            "$origin/${rawSpec.trimStart('/')}"
+        val targetUrl = when {
+            rawSpec.startsWith("http", true) -> rawSpec
+            source.url.contains("/v1/api", true) && !rawSpec.startsWith("/v1/api", true) ->
+                "$origin/v1/api/${rawSpec.trimStart('/')}"
+            source.url.contains("/api/films", true) && !rawSpec.startsWith("/api/", true) ->
+                "$origin/api/films/${rawSpec.trimStart('/')}"
+            else -> "$origin/${rawSpec.trimStart('/')}"
         }
         return fetchMoviesByUrl(targetUrl, source, page = page, forcedGenre = genre.id)
+    }
+
+    private fun buildDirectOrEmbedMovie(
+        source: DonghuaSource,
+        finalUrl: String,
+        serverGroup: ServerGroup,
+        isEmbed: Boolean
+    ): DonghuaMovie {
+        val hostLabel = source.hostname?.ifBlank { extractHost(finalUrl) } ?: extractHost(finalUrl)
+        return DonghuaMovie(
+            id = "custom_${source.id}_direct",
+            slug = source.id.lowercase(),
+            title = source.name,
+            originalTitle = if (isEmbed) "Trang nhúng Embed từ $hostLabel" else "Luồng trực tiếp từ $hostLabel",
+            studio = source.name,
+            latestEp = serverGroup.episodes.size.coerceAtLeast(1),
+            totalEp = serverGroup.episodes.size.coerceAtLeast(1),
+            rating = 9.6,
+            views = if (isEmbed) "Embed" else "Direct",
+            viewsNum = 1.0,
+            quality = source.quality,
+            audioModes = listOf("Thuyết Minh", "Vietsub"),
+            sources = listOf(source.id, source.name).distinct(),
+            genres = listOf("Phim Hot"),
+            scheduleDay = "Hàng ngày",
+            scheduleTime = "10:00",
+            poster = "",
+            streamIndex = 0,
+            serverGroups = listOf(serverGroup),
+            customWebUrl = finalUrl
+        )
     }
 
     private suspend fun fetchMoviesByUrl(
@@ -838,16 +1121,39 @@ object CustomSourceParser {
         page: Int,
         forcedGenre: String?
     ): CatalogPageResult {
+        val normalizedTarget = normalizeUrl(baseTargetUrl)
+        val origin = extractOrigin(normalizedTarget)
+        if (isM3u8Url(normalizedTarget) || isDirectBinaryVideoUrl(normalizedTarget)) {
+            if (page > 1) return CatalogPageResult(emptyList(), page, 1)
+            val srv = ServerGroup(
+                serverName = "${source.name} • Direct Stream",
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = normalizedTarget, wpBaseUrl = origin))
+            )
+            return CatalogPageResult(listOf(buildDirectOrEmbedMovie(source, normalizedTarget, srv, isEmbed = false)), 1, 1)
+        }
+
         val pagedUrl = if (page <= 1) {
-            baseTargetUrl
+            normalizedTarget
         } else {
-            val sep = if (baseTargetUrl.contains("?")) "&" else "?"
-            "${baseTargetUrl}${sep}page=$page"
+            val sep = if (normalizedTarget.contains("?")) "&" else "?"
+            "${normalizedTarget}${sep}page=$page"
         }
         return try {
-            val (finalUrl, body) = fetchCustomText(pagedUrl, timeoutMs = 8000L)
+            val resp = fetchCustomResponse(pagedUrl, timeoutMs = 8000L)
+            val finalUrl = resp.finalUrl
+            val body = resp.body
+            val contentType = resp.contentType
             val trimmed = body.trim()
             val finalOrigin = extractOrigin(finalUrl)
+
+            if (isM3u8Payload(finalUrl, contentType, trimmed) || isDirectVideoPayload(finalUrl, contentType)) {
+                if (page > 1) return CatalogPageResult(emptyList(), page, 1)
+                val srv = ServerGroup(
+                    serverName = "${source.name} • Direct Stream",
+                    episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = finalUrl, wpBaseUrl = finalOrigin))
+                )
+                return CatalogPageResult(listOf(buildDirectOrEmbedMovie(source, finalUrl, srv, isEmbed = false)), 1, 1)
+            }
 
             if (YanHh3dNowScraper.isYanNowUrl(finalUrl) && forcedGenre == null) {
                 val res = YanHh3dNowScraper.fetchMoviesByPath(
@@ -872,8 +1178,36 @@ object CustomSourceParser {
 
             val parsedList = extractMoviesFromHtmlOrScripts(body, finalUrl, source, forcedGenre)
             if (parsedList.isNotEmpty()) {
-                val hasNextPage = Regex("""[?&]page=${page + 1}\b|/page/${page + 1}\b""").containsMatchIn(body)
+                val hasNextPage = if (trimmed.startsWith("{")) {
+                    trimmed.contains("\"totalPages\"", true) || trimmed.contains("\"totalItems\"", true)
+                } else {
+                    Regex("""[?&]page=${page + 1}\b|/page/${page + 1}\b""").containsMatchIn(body)
+                }
                 return CatalogPageResult(parsedList, page, if (hasNextPage) page + 1 else page)
+            }
+
+            // Nếu là link Embed / Player hoặc HTML có thẻ <video>/<iframe>: nạp thẳng thành phim phát ngay
+            if (page == 1 && forcedGenre == null) {
+                val directSrv = extractPlayableGroupFromHtml(finalUrl, trimmed, source.name)
+                if (directSrv != null && directSrv.episodes.any { it.linkM3u8.isNotBlank() || it.linkEmbed.isNotBlank() }) {
+                    val isEmb = directSrv.episodes.all { it.linkM3u8.isBlank() }
+                    return CatalogPageResult(listOf(buildDirectOrEmbedMovie(source, finalUrl, directSrv, isEmbed = isEmb)), 1, 1)
+                }
+                if (source.type == "Iframe Embed" || looksLikeEmbedUrl(finalUrl)) {
+                    val embedSrv = ServerGroup(
+                        serverName = "${source.name} • Embed/Sniffer",
+                        episodes = listOf(
+                            EpisodeItem(
+                                name = "Tập 1",
+                                slug = "tap-1",
+                                linkEmbed = finalUrl,
+                                wpBaseUrl = finalOrigin,
+                                wpPageUrl = finalUrl
+                            )
+                        )
+                    )
+                    return CatalogPageResult(listOf(buildDirectOrEmbedMovie(source, finalUrl, embedSrv, isEmbed = true)), 1, 1)
+                }
             }
 
             // Tự dò các endpoint CMS phổ biến khi trang chủ chỉ trả vỏ HTML/SPA (chỉ chạy ở trang 1 & khi chưa lọc thể loại)
@@ -881,36 +1215,6 @@ object CustomSourceParser {
                 val probed = probeStandardCmsCatalog(finalOrigin, source, forcedGenre)
                 if (probed != null && probed.movies.isNotEmpty()) {
                     return probed
-                }
-            }
-
-            // Cuối cùng: nếu trang là link .m3u8/.mp4 hoặc có <video>/<iframe> phát thẳng
-            if (page == 1 && forcedGenre == null) {
-                val directSrv = extractPlayableGroupFromHtml(finalUrl, trimmed, source.name)
-                if (directSrv != null && directSrv.episodes.any { it.linkM3u8.isNotBlank() || it.linkEmbed.isNotBlank() }) {
-                    val directMovie = DonghuaMovie(
-                        id = "custom_${source.id}_direct",
-                        slug = source.id.lowercase(),
-                        title = source.name,
-                        originalTitle = "Luồng trực tiếp từ ${source.hostname ?: extractHost(finalUrl)}",
-                        studio = source.name,
-                        latestEp = 1,
-                        totalEp = 1,
-                        rating = 9.6,
-                        views = "Direct",
-                        viewsNum = 1.0,
-                        quality = source.quality,
-                        audioModes = listOf("Thuyết Minh", "Vietsub"),
-                        sources = listOf(source.id, source.name).distinct(),
-                        genres = listOf("Phim Hot"),
-                        scheduleDay = "Hàng ngày",
-                        scheduleTime = "10:00",
-                        poster = "",
-                        streamIndex = 0,
-                        serverGroups = listOf(directSrv),
-                        customWebUrl = finalUrl
-                    )
-                    return CatalogPageResult(listOf(directMovie), 1, 1)
                 }
             }
 
@@ -925,6 +1229,7 @@ object CustomSourceParser {
 
     suspend fun searchCustomSource(source: DonghuaSource, query: String): List<DonghuaMovie> {
         val url = normalizeUrl(source.url)
+        val origin = extractOrigin(url)
         return try {
             when {
                 url.contains("500phim.net", ignoreCase = true) -> Phim500SourceProvider.searchAsDonghuaMovies(query)
@@ -933,15 +1238,25 @@ object CustomSourceParser {
                     KKPhimSourceProvider.searchAsDonghuaMovies(query)
                 YanHh3dNowScraper.isYanNowUrl(url) -> YanHh3dNowScraper.searchMovies(
                     query,
-                    YanHh3dNowScraper.migrateLegacyDomainUrl(extractOrigin(url)),
+                    YanHh3dNowScraper.migrateLegacyDomainUrl(origin),
                     source.name
                 )
                 url.contains("yanhh3d", ignoreCase = true) -> YanHh3dScraper.fetchMovies(
-                    baseUrl = extractOrigin(url),
+                    baseUrl = origin,
                     sourceName = source.name,
                     perPage = 20,
                     search = query
                 ).movies
+                url.contains("/v1/api", ignoreCase = true) -> {
+                    val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                    val (finalUrl, json) = fetchCustomText("$origin/v1/api/tim-kiem?keyword=$encoded&limit=20", timeoutMs = 6500L)
+                    extractMoviesFromJsonText(json, extractOrigin(finalUrl), source, null, finalUrl)
+                }
+                url.contains("/api/films", ignoreCase = true) -> {
+                    val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                    val (finalUrl, json) = fetchCustomText("$origin/api/films/search?keyword=$encoded", timeoutMs = 6500L)
+                    extractMoviesFromJsonText(json, extractOrigin(finalUrl), source, null, finalUrl)
+                }
                 else -> fetchFromCustomSource(source).filter {
                     VietnameseSearch.scoreMovieMatch(it, query) > 0
                 }
@@ -953,29 +1268,156 @@ object CustomSourceParser {
         }
     }
 
-    private fun extractPlayableGroupFromHtml(pageUrl: String, html: String, sourceName: String): ServerGroup? {
+    internal fun parseJsonDetailServersFromObj(
+        obj: JSONObject,
+        baseOrigin: String,
+        sourceName: String
+    ): List<ServerGroup> {
+        val groups = mutableListOf<ServerGroup>()
+        val dataObj = obj.optJSONObject("data")
+        val itemObj = dataObj?.optJSONObject("item")
+        val movieObj = obj.optJSONObject("movie") ?: dataObj?.optJSONObject("movie")
+        val rawEpisodes = obj.optJSONArray("episodes")
+            ?: itemObj?.optJSONArray("episodes")
+            ?: movieObj?.optJSONArray("episodes")
+            ?: dataObj?.optJSONArray("episodes")
+
+        if (rawEpisodes != null && rawEpisodes.length() > 0) {
+            for (i in 0 until rawEpisodes.length()) {
+                val srv = rawEpisodes.optJSONObject(i) ?: continue
+                val epArr = srv.optJSONArray("server_data")
+                    ?: srv.optJSONArray("items")
+                    ?: srv.optJSONArray("episodes")
+                val serverLabel = srv.optString("server_name").ifBlank { "Server ${i + 1}" }
+                if (epArr != null && epArr.length() > 0) {
+                    val eps = ArrayList<EpisodeItem>(epArr.length())
+                    for (j in 0 until epArr.length()) {
+                        val ep = epArr.optJSONObject(j) ?: continue
+                        val rawName = ep.optString("name").ifBlank { ep.optString("title") }.ifBlank { "${j + 1}" }.trim()
+                        val epName = if (rawName.startsWith("Tập", true) || rawName.equals("Full", true)) rawName else "Tập $rawName"
+                        val rawUrlField = ep.optString("url").trim()
+                        val m3u8 = ep.optString("link_m3u8")
+                            .ifBlank { ep.optString("m3u8") }
+                            .ifBlank { ep.optString("stream_url") }
+                            .ifBlank { if (isM3u8Url(rawUrlField) || isDirectBinaryVideoUrl(rawUrlField)) rawUrlField else "" }
+                            .trim()
+                        val embed = ep.optString("link_embed")
+                            .ifBlank { ep.optString("embed") }
+                            .ifBlank { ep.optString("embed_url") }
+                            .ifBlank { if (m3u8.isBlank() && rawUrlField.isNotBlank()) rawUrlField else "" }
+                            .trim()
+                        if (m3u8.isBlank() && embed.isBlank()) continue
+                        eps.add(
+                            EpisodeItem(
+                                name = epName,
+                                slug = ep.optString("slug").ifBlank { "tap-${j + 1}" },
+                                linkM3u8 = m3u8,
+                                linkEmbed = embed,
+                                wpBaseUrl = baseOrigin,
+                                wpPageUrl = embed.ifBlank { m3u8 }
+                            )
+                        )
+                    }
+                    if (eps.isNotEmpty()) {
+                        groups.add(ServerGroup(serverName = "$sourceName • $serverLabel", episodes = eps))
+                    }
+                } else {
+                    val m3u8 = srv.optString("link_m3u8").ifBlank { srv.optString("m3u8") }.ifBlank { srv.optString("stream_url") }.trim()
+                    val embed = srv.optString("link_embed").ifBlank { srv.optString("embed") }.trim()
+                    if (m3u8.isNotBlank() || embed.isNotBlank()) {
+                        val rawName = srv.optString("name").ifBlank { "${i + 1}" }.trim()
+                        val epName = if (rawName.startsWith("Tập", true) || rawName.equals("Full", true)) rawName else "Tập $rawName"
+                        groups.add(
+                            ServerGroup(
+                                serverName = "$sourceName • JSON",
+                                episodes = listOf(EpisodeItem(name = epName, slug = srv.optString("slug").ifBlank { "tap-${i + 1}" }, linkM3u8 = m3u8, linkEmbed = embed, wpBaseUrl = baseOrigin))
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        if (groups.isNotEmpty()) return groups
+
+        val candidateObjs = listOfNotNull(obj, dataObj, itemObj, movieObj)
+        for (c in candidateObjs) {
+            val rawUrlField = c.optString("url").trim()
+            val m3u8 = c.optString("link_m3u8")
+                .ifBlank { c.optString("m3u8") }
+                .ifBlank { c.optString("streamUrl") }
+                .ifBlank { c.optString("stream_url") }
+                .ifBlank { c.optString("videoUrl") }
+                .ifBlank { c.optString("video_url") }
+                .ifBlank { if (isM3u8Url(rawUrlField) || isDirectBinaryVideoUrl(rawUrlField)) rawUrlField else "" }
+                .trim()
+            val embed = c.optString("link_embed")
+                .ifBlank { c.optString("embed") }
+                .ifBlank { c.optString("embedUrl") }
+                .ifBlank { c.optString("embed_url") }
+                .ifBlank { if (m3u8.isBlank() && rawUrlField.isNotBlank()) rawUrlField else "" }
+                .trim()
+            if (m3u8.isNotBlank() || embed.isNotBlank()) {
+                return listOf(
+                    ServerGroup(
+                        serverName = if (m3u8.isNotBlank()) "$sourceName • HLS/MP4" else "$sourceName • Embed",
+                        episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = m3u8, linkEmbed = embed, wpBaseUrl = baseOrigin))
+                    )
+                )
+            }
+        }
+        return emptyList()
+    }
+
+    internal fun parseJsonDetailServers(jsonText: String, baseOrigin: String, sourceName: String): List<ServerGroup> {
+        val trimmed = jsonText.trim()
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return emptyList()
+        return runCatching {
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                val wrapper = JSONObject().put("episodes", arr)
+                parseJsonDetailServersFromObj(wrapper, baseOrigin, sourceName)
+            } else {
+                parseJsonDetailServersFromObj(JSONObject(trimmed), baseOrigin, sourceName)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun extractPlayableGroupFromHtml(pageUrl: String, html: String, sourceName: String): ServerGroup? {
+        val trimmed = html.trim()
+        val baseOrigin = extractOrigin(pageUrl)
+        if (isM3u8Payload(pageUrl, body = trimmed) || isDirectBinaryVideoUrl(pageUrl)) {
+            return ServerGroup(
+                serverName = "$sourceName • Direct Stream",
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = pageUrl, wpBaseUrl = baseOrigin))
+            )
+        }
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val jsonGroups = parseJsonDetailServers(trimmed, baseOrigin, sourceName)
+            if (jsonGroups.isNotEmpty()) return jsonGroups.first()
+        }
         val unescaped = html.replace("\\/", "/").replace("\\u0026", "&")
         val extracted = HtmlStreamExtractor.extractStreamFromEmbedHtml(unescaped, pageUrl, CUSTOM_MOBILE_UA)
         if (extracted != null && extracted.streamUrl.isNotBlank()) {
             return ServerGroup(
                 serverName = "$sourceName • HLS/MP4",
-                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = extracted.streamUrl))
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = extracted.streamUrl, wpBaseUrl = baseOrigin))
             )
         }
-        val videoSrc = Regex("""<(?:video|source)[^>]+src=["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
+        val videoSrc = Regex("""<(?:video|source)[^>]+(?:src|data-src)=["']([^"']+\.(?:m3u8|mp4|mkv|webm)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .find(unescaped)?.groupValues?.getOrNull(1).orEmpty()
         if (videoSrc.isNotBlank()) {
             val abs = if (videoSrc.startsWith("http", true)) videoSrc else runCatching { URI(pageUrl).resolve(videoSrc).toString() }.getOrDefault(videoSrc)
             return ServerGroup(
                 serverName = "$sourceName • Video",
-                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = abs))
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = abs, wpBaseUrl = baseOrigin))
             )
         }
-        val iframe = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val iframe = Regex("""<iframe[^>]+(?:src|data-src)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             .findAll(unescaped)
             .map { it.groupValues[1].trim() }
             .firstOrNull { src ->
                 src.isNotBlank() &&
+                    !src.startsWith("about:", true) &&
                     !src.contains("googletagmanager", true) &&
                     !src.contains("facebook.com/tr", true) &&
                     !src.contains("doubleclick", true)
@@ -984,35 +1426,60 @@ object CustomSourceParser {
         if (iframe.isNotBlank()) {
             val absIframe = if (iframe.startsWith("http", true)) iframe else runCatching { URI(pageUrl).resolve(iframe).toString() }.getOrDefault(iframe)
             return ServerGroup(
-                serverName = "$sourceName • Sniffer",
-                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkEmbed = absIframe, wpPageUrl = pageUrl))
+                serverName = "$sourceName • Embed",
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkEmbed = absIframe, wpBaseUrl = baseOrigin, wpPageUrl = pageUrl))
             )
         }
         return null
     }
 
     /**
-     * Trích xuất trực tiếp stream/danh sách tập từ URL phim thuộc nguồn Web tùy chỉnh.
+     * Trích xuất trực tiếp stream/danh sách tập từ URL phim thuộc nguồn Web / JSON API / M3U8 / Embed tùy chỉnh.
      */
     suspend fun fetchCustomDetailServers(movie: DonghuaMovie): List<ServerGroup> {
         val cwUrl = movie.customWebUrl?.trim().orEmpty()
         if (cwUrl.isBlank()) return emptyList()
         val sourceName = movie.studio.ifBlank { "Web" }
         val url = normalizeUrl(cwUrl)
+        val initialOrigin = extractOrigin(url)
 
-        if (url.contains(".m3u8", true) || url.contains(".mp4", true)) {
+        if (isM3u8Url(url) || isDirectBinaryVideoUrl(url)) {
             return listOf(
                 ServerGroup(
                     serverName = "$sourceName • Direct",
-                    episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = url))
+                    episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = url, wpBaseUrl = initialOrigin))
                 )
             )
         }
 
         return try {
-            val (finalUrl, html) = fetchCustomText(url, timeoutMs = 7000L)
+            var resp = fetchCustomResponse(url, timeoutMs = 7000L)
+            if ((resp.body.isBlank() || resp.body.trim().startsWith("{")) && url.contains("/v1/api/phim/", true)) {
+                val parsedPrimary = parseJsonDetailServers(resp.body, extractOrigin(resp.finalUrl), sourceName)
+                if (parsedPrimary.isNotEmpty()) return parsedPrimary
+                val altUrl = url.replace("/v1/api/phim/", "/phim/", ignoreCase = true)
+                runCatching { resp = fetchCustomResponse(altUrl, timeoutMs = 6000L) }
+            }
+
+            val finalUrl = resp.finalUrl
+            val body = resp.body
             val origin = extractOrigin(finalUrl)
-            val doc = Jsoup.parse(html, finalUrl)
+            if (isM3u8Payload(finalUrl, resp.contentType, body) || isDirectVideoPayload(finalUrl, resp.contentType)) {
+                return listOf(
+                    ServerGroup(
+                        serverName = "$sourceName • Direct",
+                        episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = finalUrl, wpBaseUrl = origin))
+                    )
+                )
+            }
+
+            val trimmed = body.trim()
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                val jsonGroups = parseJsonDetailServers(trimmed, origin, sourceName)
+                if (jsonGroups.isNotEmpty()) return jsonGroups
+            }
+
+            val doc = Jsoup.parse(body, finalUrl)
 
             // 1. Dò danh sách tập trên trang chi tiết web (tap-X, ep-item, episode links)
             val epAnchors = doc.select(
@@ -1047,13 +1514,13 @@ object CustomSourceParser {
             }
 
             // 2. Fallback: bóc tách trực tiếp luồng/iframe trên trang hiện tại
-            val direct = extractPlayableGroupFromHtml(finalUrl, html, sourceName)
+            val direct = extractPlayableGroupFromHtml(finalUrl, body, sourceName)
             if (direct != null) return listOf(direct)
 
             // 3. Nếu không tìm thấy iframe/m3u8 tĩnh, vẫn trả link trang web để HeadlessWebViewSniffer dò lúc Play
             listOf(
                 ServerGroup(
-                    serverName = "$sourceName • Web",
+                    serverName = "$sourceName • Embed/Sniffer",
                     episodes = listOf(
                         EpisodeItem(
                             name = "Tập 1",
@@ -1074,15 +1541,28 @@ object CustomSourceParser {
 
     suspend fun extractDirectStreamsFromWebUrl(webUrl: String, sourceName: String): ServerGroup? {
         val url = normalizeUrl(webUrl)
-        if (url.contains(".m3u8", ignoreCase = true) || url.contains(".mp4", ignoreCase = true)) {
+        val origin = extractOrigin(url)
+        if (isM3u8Url(url) || isDirectBinaryVideoUrl(url)) {
             return ServerGroup(
                 serverName = "$sourceName • Direct Stream",
-                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = url))
+                episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = url, wpBaseUrl = origin))
             )
         }
         return try {
-            val (finalUrl, html) = fetchCustomText(url, timeoutMs = 7000L)
-            extractPlayableGroupFromHtml(finalUrl, html, sourceName)
+            val resp = fetchCustomResponse(url, timeoutMs = 7000L)
+            val finalUrl = resp.finalUrl
+            if (isM3u8Payload(finalUrl, resp.contentType, resp.body) || isDirectVideoPayload(finalUrl, resp.contentType)) {
+                return ServerGroup(
+                    serverName = "$sourceName • Direct Stream",
+                    episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkM3u8 = finalUrl, wpBaseUrl = extractOrigin(finalUrl)))
+                )
+            }
+            extractPlayableGroupFromHtml(finalUrl, resp.body, sourceName) ?: if (looksLikeEmbedUrl(finalUrl)) {
+                ServerGroup(
+                    serverName = "$sourceName • Embed/Sniffer",
+                    episodes = listOf(EpisodeItem(name = "Tập 1", slug = "tap-1", linkEmbed = finalUrl, wpBaseUrl = extractOrigin(finalUrl), wpPageUrl = finalUrl))
+                )
+            } else null
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
@@ -1103,13 +1583,32 @@ object CustomSourceParser {
             "Origin" to origin,
             "User-Agent" to CUSTOM_MOBILE_UA
         )
-        if (url.contains(".m3u8", true) || url.contains(".mp4", true)) {
+        if (isM3u8Url(url) || isDirectBinaryVideoUrl(url)) {
             return StreamResult(linkM3u8 = url, headers = headers)
         }
 
-        // Bước 1: Quét HTML bằng YanHh3dNowScraper / HtmlStreamExtractor
+        // Bước 1: Quét phản hồi HTTP (M3U8 ẩn đuôi / JSON detail / HTML / Nested Iframe)
         runCatching {
-            val (finalUrl, html) = fetchCustomText(url, timeoutMs = 7000L, referer = refererBase ?: "$origin/")
+            val resp = fetchCustomResponse(url, timeoutMs = 7000L, referer = refererBase ?: "$origin/")
+            val finalUrl = resp.finalUrl
+            val html = resp.body
+            if (isM3u8Payload(finalUrl, resp.contentType, html) || isDirectVideoPayload(finalUrl, resp.contentType)) {
+                return StreamResult(linkM3u8 = finalUrl, headers = headers)
+            }
+            val trimmed = html.trim()
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                val jsonGroups = parseJsonDetailServers(trimmed, extractOrigin(finalUrl), "JSON")
+                val firstEp = jsonGroups.firstOrNull()?.episodes?.firstOrNull()
+                if (firstEp != null) {
+                    if (firstEp.linkM3u8.isNotBlank()) {
+                        return StreamResult(linkEmbed = finalUrl, linkM3u8 = firstEp.linkM3u8, headers = headers)
+                    }
+                    if (firstEp.linkEmbed.isNotBlank() && firstEp.linkEmbed != url && firstEp.linkEmbed != finalUrl) {
+                        val resolvedNested = resolvePlayableStreamResult(firstEp.linkEmbed, finalUrl, context)
+                        if (resolvedNested.linkM3u8.isNotBlank()) return resolvedNested
+                    }
+                }
+            }
             if (html.contains("list_sv", true) && html.contains("btn3dsv", true)) {
                 val nowBtns = YanHh3dNowScraper.parseWatchButtons(html)
                 for (btn in nowBtns) {
@@ -1127,11 +1626,19 @@ object CustomSourceParser {
                     storyboardUrl = direct.storyboardUrl
                 )
             }
-            val nestedIframe = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val nestedIframe = Regex("""<iframe[^>]+(?:src|data-src)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .findAll(html)
+                .map { it.groupValues[1].trim() }
+                .firstOrNull { src ->
+                    src.isNotBlank() && !src.startsWith("about:", true) && !src.contains("googletagmanager", true)
+                }
+                .orEmpty()
             if (nestedIframe.isNotBlank()) {
                 val absIframe = if (nestedIframe.startsWith("http", true)) nestedIframe
                 else runCatching { URI(finalUrl).resolve(nestedIframe).toString() }.getOrDefault(nestedIframe)
+                if (isM3u8Url(absIframe) || isDirectBinaryVideoUrl(absIframe)) {
+                    return StreamResult(linkEmbed = finalUrl, linkM3u8 = absIframe, headers = headers)
+                }
                 val (_, iframeHtml) = runCatching { fetchCustomText(absIframe, timeoutMs = 6000L, referer = finalUrl) }
                     .getOrDefault(absIframe to "")
                 val subExtracted = HtmlStreamExtractor.extractStreamFromEmbedHtml(iframeHtml, absIframe, CUSTOM_MOBILE_UA)

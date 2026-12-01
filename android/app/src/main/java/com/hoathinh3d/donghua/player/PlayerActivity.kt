@@ -1601,6 +1601,18 @@ class PlayerActivity : AppCompatActivity() {
                     if (m3u8.isNotBlank() && res.headers.isNotEmpty()) {
                         HlsCacheProvider.registerStreamHeaders(m3u8, res.headers)
                     }
+                    if (externalSubtitleUri == null && !res.subtitleUrl.isNullOrBlank()) {
+                        val subUrl = res.subtitleUrl
+                        externalSubtitleUri = Uri.parse(subUrl)
+                        externalSubtitleMime = if (subUrl.contains(".srt", true)) {
+                            MimeTypes.APPLICATION_SUBRIP
+                        } else {
+                            MimeTypes.TEXT_VTT
+                        }
+                    }
+                    if (!res.storyboardUrl.isNullOrBlank() && storyboardCues.isEmpty()) {
+                        loadStoryboardVtt(res.storyboardUrl)
+                    }
                 }
             }
 
