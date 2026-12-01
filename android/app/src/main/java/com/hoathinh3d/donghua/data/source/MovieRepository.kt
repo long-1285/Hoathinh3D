@@ -930,7 +930,21 @@ object MovieRepository {
                 GenreItem(id = "Tất cả", label = "Thể loại phim", icon = "grid"),
                 page
             )
-            if (out.movies.isNotEmpty()) setCached(cacheKey, out, CAT_CACHE_TTL_MS)
+            if (out.movies.isNotEmpty()) {
+                setCached(cacheKey, out, CAT_CACHE_TTL_MS)
+                return out
+            }
+            if (page == 1) {
+                val localCustom = PrefsStore.getCustomMovies().filter { m ->
+                    m.sources.any {
+                        it.equals(customSrc.id, ignoreCase = true) ||
+                            it.equals(customSrc.name, ignoreCase = true)
+                    }
+                }
+                if (localCustom.isNotEmpty()) {
+                    return CatalogPageResult(localCustom, 1, 1)
+                }
+            }
             return out
         }
 
@@ -1025,11 +1039,24 @@ object MovieRepository {
                     else -> {
                         val customSrc = PrefsStore.getSources().firstOrNull { it.id == sourceId && it.isCustom }
                         if (customSrc != null) {
-                            CustomSourceParser.fetchMoviesByCategory(
-                                customSrc,
-                                GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
-                                page
-                            )
+                            val srcUrlLow = customSrc.url.lowercase()
+                            if (srcUrlLow.contains("kkphim") || srcUrlLow.contains("phimapi") ||
+                                srcUrlLow.contains("nguonc") || srcUrlLow.contains("500phim") ||
+                                YanHh3dNowScraper.isYanNowUrl(srcUrlLow) ||
+                                com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(srcUrlLow)
+                            ) {
+                                CustomSourceParser.fetchMoviesByCategory(
+                                    customSrc,
+                                    GenreItem("Phim Lẻ", "Phim Lẻ", "film", sourceSlug = "danh-sach/phim-le"),
+                                    page
+                                )
+                            } else {
+                                val baseRes = fetchDonghuaPage(page, 30, sourceId, bypassCache = page == 1)
+                                val singleMatched = baseRes.movies.filter {
+                                    CatalogQueryEngine.matchesStatusFilter(it, CatalogStatusFilter.SINGLE)
+                                }
+                                CatalogPageResult(singleMatched, page, baseRes.totalPages.coerceAtLeast(1))
+                            }
                         } else {
                             CatalogPageResult(emptyList(), page, 1)
                         }
@@ -1403,12 +1430,12 @@ object MovieRepository {
                 async {
                     val cwUrl = movie?.customWebUrl
                     if (!cwUrl.isNullOrBlank()) {
-                        val customSrv = withTimeoutOrNull(5000L) {
-                            CustomSourceParser.extractDirectStreamsFromWebUrl(cwUrl, movie.studio)
-                        }
-                        if (customSrv != null) {
+                        val customServers = withTimeoutOrNull(7500L) {
+                            CustomSourceParser.fetchCustomDetailServers(movie)
+                        }.orEmpty()
+                        if (customServers.isNotEmpty()) {
                             mergeMutex.withLock {
-                                serverGroups.add(0, customSrv)
+                                serverGroups.addAll(0, customServers)
                             }
                         }
                     }

@@ -631,20 +631,24 @@ class SourcesSettingsTabController {
                     return@styledButton
                 }
                 val displayName = draftName.trim().ifEmpty { hostName.substringBefore('.').uppercase() }
+                val effectiveUrl = lastProbeResult?.resolvedUrl
+                    ?.takeIf { it.startsWith("http", true) }
+                    ?: normalized
+                val effectiveHost = CustomSourceParser.extractHost(effectiveUrl).ifBlank { hostName }
                 val idSlug = "Web_${displayName.replace(Regex("[^a-zA-Z0-9]"), "").take(12)}_${(100..999).random()}"
                 val newSrc = DonghuaSource(
                     id = idSlug,
                     name = displayName,
-                    url = normalized,
-                    hostname = hostName,
+                    url = effectiveUrl,
+                    hostname = effectiveHost,
                     type = lastProbeResult?.detectedType ?: draftType,
-                    ping = if (lastProbeResult?.hostname == hostName && lastProbeResult!!.pingMs > 0) {
+                    ping = if (lastProbeResult?.hostname == effectiveHost && lastProbeResult!!.pingMs > 0) {
                         "${lastProbeResult!!.pingMs}ms"
                     } else {
                         "..."
                     },
                     quality = draftQuality,
-                    desc = "Nguồn Web tùy chỉnh ($hostName • $draftType)",
+                    desc = "Nguồn Web tùy chỉnh ($effectiveHost • $draftType)",
                     enabled = true,
                     isCustom = true,
                     addedAt = System.currentTimeMillis()
@@ -652,7 +656,7 @@ class SourcesSettingsTabController {
                 isAddingSource = true
                 tc.onRefreshUi()
                 tc.lifecycleScope.launch {
-                    val measuredPing = HttpClientProvider.measureLatencyMs(normalized)
+                    val measuredPing = HttpClientProvider.measureLatencyMs(effectiveUrl)
                     val finalizedSrc = newSrc.copy(ping = if (measuredPing > 0) "${measuredPing}ms" else "Timeout")
                     PrefsStore.addCustomSource(finalizedSrc)
 
@@ -660,36 +664,45 @@ class SourcesSettingsTabController {
                     if (draftImportMovies) {
                         val scraped = runCatching { CustomSourceParser.fetchFromCustomSource(finalizedSrc) }
                             .getOrDefault(emptyList())
+                            .map { m ->
+                                m.copy(
+                                    sources = (listOf(idSlug, displayName) + m.sources).distinct(),
+                                    studio = displayName
+                                )
+                            }
                         if (scraped.isNotEmpty()) {
                             PrefsStore.addCustomMovies(scraped)
                             importedCount = scraped.size
                             h.refreshCustomMovies()
-                        } else {
+                        } else if (
+                            effectiveUrl.contains(".m3u8", ignoreCase = true) ||
+                            effectiveUrl.contains(".mp4", ignoreCase = true)
+                        ) {
                             val directGrp = runCatching {
-                                CustomSourceParser.extractDirectStreamsFromWebUrl(normalized, displayName)
+                                CustomSourceParser.extractDirectStreamsFromWebUrl(effectiveUrl, displayName)
                             }.getOrNull()
                             if (directGrp != null && directGrp.episodes.any { it.linkM3u8.isNotBlank() || it.linkEmbed.isNotBlank() }) {
                                 val singleMovie = DonghuaMovie(
                                     id = "custom_dh_${System.currentTimeMillis()}",
                                     slug = idSlug.lowercase(Locale.ROOT),
                                     title = displayName,
-                                    originalTitle = "Luồng trực tiếp từ $hostName",
+                                    originalTitle = "Luồng trực tiếp từ $effectiveHost",
                                     studio = displayName,
                                     latestEp = 1,
                                     totalEp = 1,
                                     rating = 9.6,
-                                    views = "Custom",
+                                    views = "Direct",
                                     viewsNum = 1.0,
                                     quality = draftQuality,
-                                    audioModes = listOf("Vietsub", "Thuyết Minh"),
-                                    sources = listOf(idSlug),
-                                    genres = listOf("Tu Tiên"),
+                                    audioModes = listOf("Thuyết Minh", "Vietsub"),
+                                    sources = listOf(idSlug, displayName),
+                                    genres = listOf("Phim Hot"),
                                     scheduleDay = "Hàng ngày",
                                     scheduleTime = "10:00",
                                     poster = "",
                                     streamIndex = 0,
                                     serverGroups = listOf(directGrp),
-                                    customWebUrl = normalized
+                                    customWebUrl = effectiveUrl
                                 )
                                 PrefsStore.addCustomMovie(singleMovie)
                                 importedCount = 1
@@ -699,15 +712,15 @@ class SourcesSettingsTabController {
                     }
 
                     isAddingSource = false
-                    if (draftSetPreferred) h.selectSource(idSlug)
                     h.refreshSources()
+                    if (draftSetPreferred) h.selectSource(idSlug)
                     draftUrl = ""
                     draftName = ""
                     lastProbeResult = null
                     val msg = if (importedCount > 0) {
-                        "Đã thêm \"$displayName\" & quét được $importedCount phim thật!"
+                        "Đã thêm \"$displayName\" & nạp được $importedCount phim thật!"
                     } else {
-                        "Đã thêm nguồn web \"$displayName\" ($hostName)!"
+                        "Đã thêm \"$displayName\" ($effectiveHost) — chưa đọc được thẻ phim tự động từ HTML trang chủ"
                     }
                     h.showToast(msg)
                     tc.onRefreshUi()

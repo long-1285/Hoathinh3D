@@ -886,4 +886,62 @@ class NguonCApiAndRepoTest {
         assertEquals(2, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
         com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
     }
+
+    @Test
+    fun customSourceParser_extractsModernTailwindCards_andNextRsc_withMatchingSourceIds() {
+        val customSrc = com.hoathinh3d.donghua.data.model.DonghuaSource(
+            id = "Web_vieflix_101",
+            name = "vieflix",
+            url = "https://vieflix.org",
+            hostname = "vieflix.org",
+            type = "Smart Scraper",
+            ping = "80ms",
+            quality = "4K 60FPS",
+            desc = "Custom Web",
+            enabled = true,
+            isCustom = true
+        )
+
+        // 1. HTML hiện đại (Tailwind card: <a href> nằm ngang hàng <img>, không lồng nhau)
+        val modernHtml = """
+            <html><body>
+              <div class="grid grid-cols-3 gap-4">
+                <div class="group relative">
+                  <img data-src="https://img.vieflix.org/p1.webp" alt="Phàm Nhân Tu Tiên" />
+                  <a href="/phim/pham-nhan-tu-tien" title="Phàm Nhân Tu Tiên"></a>
+                  <h3>Phàm Nhân Tu Tiên</h3>
+                  <span class="episode">Tập 128</span>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val htmlMovies = com.hoathinh3d.donghua.data.source.CustomSourceParser.extractMoviesFromHtmlOrScripts(
+            modernHtml,
+            "https://vieflix.org/",
+            customSrc
+        )
+        assertEquals(1, htmlMovies.size)
+        assertEquals("Phàm Nhân Tu Tiên", htmlMovies[0].title)
+        assertEquals("https://img.vieflix.org/p1.webp", htmlMovies[0].poster)
+        assertEquals("https://vieflix.org/phim/pham-nhan-tu-tien", htmlMovies[0].customWebUrl)
+        assertTrue(htmlMovies[0].sources.contains("Web_vieflix_101"))
+        assertTrue(htmlMovies[0].sources.contains("vieflix"))
+
+        // 2. Next.js RSC Flight payload (self.__next_f.push)
+        val rscHtml = """
+            <html><body>
+              <div id="root"></div>
+              <script>self.__next_f.push([1,"{\"movies\":[{\"slug\":\"dau-pha-thuong-khung\",\"name\":\"Đấu Phá Thương Khung\",\"poster_url\":\"https://cdn.vieflix.org/dp.jpg\"}]}"])</script>
+            </body></html>
+        """.trimIndent()
+        val rscMovies = com.hoathinh3d.donghua.data.source.CustomSourceParser.extractMoviesFromHtmlOrScripts(
+            rscHtml,
+            "https://vieflix.org/",
+            customSrc
+        )
+        assertEquals(1, rscMovies.size)
+        assertEquals("Đấu Phá Thương Khung", rscMovies[0].title)
+        assertEquals("https://cdn.vieflix.org/dp.jpg", rscMovies[0].poster)
+        assertTrue(rscMovies[0].sources.contains("Web_vieflix_101"))
+    }
 }

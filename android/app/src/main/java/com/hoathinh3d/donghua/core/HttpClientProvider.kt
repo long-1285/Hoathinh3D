@@ -329,7 +329,8 @@ object HttpClientProvider {
     data class HttpResponseData(
         val code: Int,
         val body: String,
-        val headers: Map<String, String>
+        val headers: Map<String, String>,
+        val finalUrl: String = ""
     )
 
     suspend fun getTextWithHeaders(
@@ -347,15 +348,14 @@ object HttpClientProvider {
                 .build()
         }
 
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", DEFAULT_UA)
-        for ((k, v) in headers) {
-            reqBuilder.header(k, v)
-        }
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+        suspend fun executeOnce(): HttpResponseData {
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", DEFAULT_UA)
+            for ((k, v) in headers) {
+                reqBuilder.header(k, v)
+            }
+            return client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw IOException("HTTP ${resp.code} for $url")
                 }
@@ -381,11 +381,23 @@ object HttpClientProvider {
                 for (name in resp.headers.names()) {
                     respHeaders[name.lowercase()] = resp.header(name) ?: ""
                 }
-                HttpResponseData(resp.code, bodyStr, respHeaders)
+                HttpResponseData(resp.code, bodyStr, respHeaders, resp.request.url.toString())
             }
+        }
+
+        try {
+            executeOnce()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
+            val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+            val isNetworkErr = e is UnknownHostException ||
+                e is java.net.ConnectException ||
+                e is java.net.SocketTimeoutException ||
+                e is javax.net.ssl.SSLException
+            if (isNetworkErr && host.isNotBlank() && refreshDnsViaDoh(host)) {
+                runCatching { return@withContext executeOnce() }
+            }
             AppDiagnostics.log("HTTP", "${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)} ($url)")
             throw e
         }
