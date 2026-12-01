@@ -1,10 +1,16 @@
 package com.hoathinh3d.donghua
 
 import android.content.SharedPreferences
+import com.hoathinh3d.donghua.core.AppUpdateChecker
 import com.hoathinh3d.donghua.core.LanSyncManager
 import com.hoathinh3d.donghua.core.PrefsStore
+import com.hoathinh3d.donghua.core.RemoteSourceConfig
 import com.hoathinh3d.donghua.data.model.AppSettings
 import com.hoathinh3d.donghua.data.model.WatchProgress
+import com.hoathinh3d.donghua.data.source.YanHh3dEeSourceProvider
+import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
+import com.hoathinh3d.donghua.data.source.YanHh3dNowSourceProvider
+import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -536,5 +542,61 @@ class PrefsStoreTest {
         assertEquals(25, PrefsStore.getSettings().defaultOutroSec)
         assertEquals(15, PrefsStore.getMovieSkipOutroSec("tiennghich"))
         assertEquals(0, PrefsStore.getMovieSkipOutroSec("dptk"))
+    }
+
+    @Test
+    fun remoteSourceConfig_parsesManifest_updatesProvidersAndRewritesLegacyUrls() {
+        try {
+            val manifestJson = """
+                {
+                  "versionCode": 99,
+                  "versionName": "4.0.0-v99",
+                  "apkUrl": "https://github.com/long-1285/Hoathinh3D/releases/download/v99/HoatHinh3d.apk",
+                  "sourceDomains": {
+                    "YanHH3DNow": "https://yanhh3d.vip/",
+                    "YanHH3D": "https://yanhh3d.cc",
+                    "BadSource": "javascript:alert(1)"
+                  },
+                  "domainAliases": {
+                    "yanhh3d.now": "https://yanhh3d.you",
+                    "yanhh3d.org": "https://yanhh3d.vip"
+                  }
+                }
+            """.trimIndent()
+
+            val parsed = AppUpdateChecker.parseManifestJson(manifestJson)!!
+            assertEquals("https://yanhh3d.vip", parsed.sourceDomains["YanHH3DNow"])
+            assertEquals("https://yanhh3d.cc", parsed.sourceDomains["YanHH3D"])
+            assertFalse(parsed.sourceDomains.containsKey("BadSource"))
+
+            val changed = RemoteSourceConfig.applyRemoteConfig(
+                domains = parsed.sourceDomains,
+                aliases = parsed.domainAliases,
+                persist = true
+            )
+            assertTrue(changed)
+            assertEquals("https://yanhh3d.vip", YanHh3dNowScraper.YAN_NOW_BASE)
+            assertEquals("https://yanhh3d.vip", YanHh3dNowSourceProvider.baseUrl)
+            assertEquals("https://yanhh3d.cc", YanHh3dScraper.YAN_BASE)
+            assertEquals("https://yanhh3d.cc", YanHh3dEeSourceProvider.baseUrl)
+
+            // Nguồn đã lưu trong PrefsStore tự cập nhật sang domain mới
+            val storedNow = PrefsStore.getSources().first { it.id == "YanHH3DNow" }
+            assertEquals("https://yanhh3d.vip", storedNow.url)
+
+            // Tự chuyển tiếp URL cũ (.now -> .you -> .vip) cho lịch sử / poster
+            assertEquals(
+                "https://yanhh3d.vip/storage/movies/tien-nghich.png",
+                RemoteSourceConfig.rewriteUrl("https://yanhh3d.now/storage/movies/tien-nghich.png")
+            )
+            assertTrue(RemoteSourceConfig.isYanNowUrl("https://yanhh3d.org/phim-a"))
+            assertTrue(RemoteSourceConfig.isYanEeUrl("https://yanhh3d.cc/post-1"))
+
+            // Khởi động lại (tạo PrefsStore mới trên cùng backing prefs) phải nạp lại từ PrefsStore
+            RemoteSourceConfig.applySavedConfig()
+            assertEquals("https://yanhh3d.vip", YanHh3dNowScraper.YAN_NOW_BASE)
+        } finally {
+            RemoteSourceConfig.resetForTest()
+        }
     }
 }

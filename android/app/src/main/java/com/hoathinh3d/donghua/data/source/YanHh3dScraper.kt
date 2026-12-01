@@ -18,7 +18,13 @@ import org.jsoup.Jsoup
 import java.net.URLEncoder
 
 object YanHh3dScraper {
-    const val YAN_BASE = "https://yanhh3d.ee"
+    @Volatile
+    var YAN_BASE: String = "https://yanhh3d.ee"
+
+    fun clearDomainCache() {
+        wpCache.clear()
+        categoryMaps.clear()
+    }
     private const val CACHE_TTL_MS = 2L * 60L * 60L * 1000L
 
     private val wpCache = BoundedLruCache<String, Any>(48)

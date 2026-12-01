@@ -45,7 +45,8 @@ import java.util.concurrent.TimeUnit
  */
 object KKPhimSourceProvider : MovieSourceProvider {
 
-    const val WEB_BASE = "https://kkphim.com"
+    @Volatile
+    var WEB_BASE: String = "https://kkphim.com"
     const val WEB_MIRROR_BASE = "https://kkphim1.com"
     const val API_BASE = "https://phimapi.com"
     const val CDN_IMAGE_BASE = "https://phimimg.com"
@@ -61,7 +62,7 @@ object KKPhimSourceProvider : MovieSourceProvider {
 
     override val sourceId: String = SOURCE_ID
     override val sourceName: String = SOURCE_NAME
-    override val baseUrl: String = WEB_BASE
+    override val baseUrl: String get() = WEB_BASE
 
     private val httpHelper = BaseSourceHttpClient(
         tag = "KKPhim",
@@ -70,6 +71,14 @@ object KKPhimSourceProvider : MovieSourceProvider {
         defaultTimeoutMs = 10_000L,
         cacheCapacity = 48
     )
+
+    fun updateBaseUrl(newBase: String) {
+        val clean = newBase.trim().trimEnd('/')
+        if (clean.isBlank() || clean.equals(WEB_BASE, ignoreCase = true)) return
+        WEB_BASE = clean
+        httpHelper.updateDefaultReferer("$clean/")
+        httpHelper.cache.clear()
+    }
     private val memoryCache get() = httpHelper.cache
 
     private fun <T> getCached(key: String): T? = httpHelper.getCached(key)

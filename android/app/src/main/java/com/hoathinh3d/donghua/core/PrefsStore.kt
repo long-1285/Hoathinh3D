@@ -64,9 +64,13 @@ object PrefsStore {
         const val QUALITY_BEST_SOURCE_DEFAULT_V59 = "hh3d_quality_best_source_v59"
         const val AUTO_CLEAR_CACHE_DEFAULT_V76 = "hh3d_auto_clear_cache_default_v76"
         const val SEARCH_HISTORY = "hh3d_search_history_v1"
+        const val REMOTE_SOURCE_DOMAINS = "hh3d_remote_source_domains_v1"
+        const val REMOTE_DOMAIN_ALIASES = "hh3d_remote_domain_aliases_v1"
     }
 
     private lateinit var prefs: SharedPreferences
+
+    fun isInitialized(): Boolean = ::prefs.isInitialized
 
     private val historyRam = ConcurrentHashMap<String, WatchProgress>()
     private val watchedEpisodesRam = ConcurrentHashMap<String, Set<Int>>()
@@ -917,6 +921,88 @@ object PrefsStore {
         synchronized(writeLock) {
             val updated = getSources().filterNot { it.id == id }
             saveSources(updated)
+        }
+    }
+
+    fun getRemoteSourceDomains(): Map<String, String> {
+        if (!::prefs.isInitialized) return emptyMap()
+        val raw = prefs.getString(Keys.REMOTE_SOURCE_DOMAINS, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, String>()
+            for (k in obj.keys()) {
+                val norm = RemoteSourceConfig.normalizeHttpBaseUrl(obj.optString(k))
+                if (norm != null) map[k] = norm
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveRemoteSourceDomains(domains: Map<String, String>) {
+        if (!::prefs.isInitialized) return
+        synchronized(writeLock) {
+            val obj = JSONObject()
+            for ((k, v) in domains) {
+                val norm = RemoteSourceConfig.normalizeHttpBaseUrl(v)
+                if (norm != null) obj.put(k, norm)
+            }
+            prefs.edit().putString(Keys.REMOTE_SOURCE_DOMAINS, obj.toString()).apply()
+        }
+    }
+
+    fun getRemoteDomainAliases(): Map<String, String> {
+        if (!::prefs.isInitialized) return emptyMap()
+        val raw = prefs.getString(Keys.REMOTE_DOMAIN_ALIASES, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, String>()
+            for (k in obj.keys()) {
+                val host = RemoteSourceConfig.extractHost(k)
+                val norm = RemoteSourceConfig.normalizeHttpBaseUrl(obj.optString(k))
+                if (host.isNotBlank() && norm != null) map[host] = norm
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveRemoteDomainAliases(aliases: Map<String, String>) {
+        if (!::prefs.isInitialized) return
+        synchronized(writeLock) {
+            val obj = JSONObject()
+            for ((k, v) in aliases) {
+                val host = RemoteSourceConfig.extractHost(k)
+                val norm = RemoteSourceConfig.normalizeHttpBaseUrl(v)
+                if (host.isNotBlank() && norm != null) obj.put(host, norm)
+            }
+            prefs.edit().putString(Keys.REMOTE_DOMAIN_ALIASES, obj.toString()).apply()
+        }
+    }
+
+    fun updateBuiltInSourceUrls(domains: Map<String, String>): Boolean {
+        if (!::prefs.isInitialized || domains.isEmpty()) return false
+        synchronized(writeLock) {
+            val current = getSources()
+            var changed = false
+            val updated = current.map { src ->
+                if (!src.isCustom) {
+                    val overrideUrl = RemoteSourceConfig.normalizeHttpBaseUrl(domains[src.id])
+                    if (overrideUrl != null && !src.url.equals(overrideUrl, ignoreCase = true)) {
+                        changed = true
+                        val oldHost = RemoteSourceConfig.extractHost(src.url)
+                        val newHost = RemoteSourceConfig.extractHost(overrideUrl)
+                        val updatedDesc = if (oldHost.isNotBlank() && newHost.isNotBlank()) {
+                            src.desc.replace(oldHost, newHost, ignoreCase = true)
+                        } else src.desc
+                        src.copy(url = overrideUrl, desc = updatedDesc)
+                    } else src
+                } else {
+                    src
+                }
+            }
+            if (changed) {
+                saveSources(updated)
+            }
+            return changed
         }
     }
 

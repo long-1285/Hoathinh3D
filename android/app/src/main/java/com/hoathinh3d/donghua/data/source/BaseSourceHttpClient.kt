@@ -23,10 +23,15 @@ import java.util.concurrent.TimeUnit
 class BaseSourceHttpClient(
     private val tag: String,
     private val userAgent: String,
-    private val defaultReferer: String,
+    @Volatile private var defaultReferer: String,
     private val defaultTimeoutMs: Long = 10_000L,
     cacheCapacity: Int = 48
 ) {
+    fun updateDefaultReferer(referer: String) {
+        if (referer.isNotBlank()) {
+            defaultReferer = referer
+        }
+    }
     private val cookieLock = Any()
     private val cookieStore = object : LinkedHashMap<String, MutableList<Cookie>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableList<Cookie>>?): Boolean {

@@ -193,6 +193,35 @@ $Changelog
     $ghToken = $null
 }
 
+$existingSourceDomains = [ordered]@{
+    YanHH3DNow = "https://yanhh3d.you"
+    YanHH3D    = "https://yanhh3d.ee"
+    Phim500    = "https://www.500phim.net"
+    NguonC     = "https://phim.nguonc.com"
+    KKPhim     = "https://kkphim.com"
+}
+$existingDomainAliases = [ordered]@{
+    "yanhh3d.now"     = "https://yanhh3d.you"
+    "www.yanhh3d.now" = "https://yanhh3d.you"
+    "yanhh3d.tv"      = "https://yanhh3d.ee"
+    "www.yanhh3d.tv"  = "https://yanhh3d.ee"
+}
+if (Test-Path $versionJsonPath) {
+    try {
+        $prevManifest = Get-Content -LiteralPath $versionJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($prevManifest.sourceDomains) {
+            $tmpDom = [ordered]@{}
+            foreach ($p in $prevManifest.sourceDomains.PSObject.Properties) { $tmpDom[$p.Name] = [string]$p.Value }
+            if ($tmpDom.Count -gt 0) { $existingSourceDomains = $tmpDom }
+        }
+        if ($prevManifest.domainAliases) {
+            $tmpAl = [ordered]@{}
+            foreach ($p in $prevManifest.domainAliases.PSObject.Properties) { $tmpAl[$p.Name] = [string]$p.Value }
+            if ($tmpAl.Count -gt 0) { $existingDomainAliases = $tmpAl }
+        }
+    } catch { }
+}
+
 $manifestObj = [ordered]@{
     versionCode    = $versionCode
     versionName    = $versionName
@@ -203,8 +232,10 @@ $manifestObj = [ordered]@{
     apkSizeBytes   = $apkSize
     changelog      = $Changelog
     releasedAt     = $releasedAt
+    sourceDomains  = $existingSourceDomains
+    domainAliases  = $existingDomainAliases
 }
-$manifestJson = ($manifestObj | ConvertTo-Json -Depth 4) + "`n"
+$manifestJson = ($manifestObj | ConvertTo-Json -Depth 6) + "`n"
 [System.IO.File]::WriteAllText($versionJsonPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 Write-Host "[3/3] Đã cập nhật manifest OTA: $versionJsonPath" -ForegroundColor Green
 Write-Host "      APK URL: $apkUrl" -ForegroundColor Green

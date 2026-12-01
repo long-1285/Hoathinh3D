@@ -96,7 +96,8 @@ object MovieRepository {
 
     fun getOptimizedPosterUrl(url: String, width: Int = 420): String {
         if (isDeadOrBlankPoster(url) || !url.startsWith("http")) return ""
-        val low = url.lowercase()
+        val migrated = com.hoathinh3d.donghua.core.RemoteSourceConfig.rewriteUrl(url)
+        val low = migrated.lowercase()
         if (low.contains("wsrv.nl") ||
             low.endsWith(".webp") ||
             low.endsWith(".avif") ||
@@ -106,9 +107,9 @@ object MovieRepository {
             low.contains("yanhh3d.") ||
             low.contains("googleusercontent.com")
         ) {
-            return YanHh3dNowScraper.migrateLegacyDomainUrl(url)
+            return migrated
         }
-        return "https://wsrv.nl/?url=${URLEncoder.encode(url, "UTF-8")}&w=$width&output=webp&q=82"
+        return "https://wsrv.nl/?url=${URLEncoder.encode(migrated, "UTF-8")}&w=$width&output=webp&q=82"
     }
 
     fun isDirectStreamServer(server: ServerGroup): Boolean =
@@ -1247,8 +1248,8 @@ object MovieRepository {
         val isYanNowEnabled = allSources.any { it.id == "YanHH3DNow" && it.enabled }
 
         val isYanMovie = movie?.sources?.any { it.contains("YanHH3D VIP", true) || it == "YanHH3D" } == true ||
-            movie?.yanUrl?.contains("yanhh3d.ee", ignoreCase = true) == true ||
-            movie?.wpSources?.any { it.baseUrl == YanHh3dScraper.YAN_BASE } == true
+            com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(movie?.yanUrl) ||
+            movie?.wpSources?.any { com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(it.baseUrl) } == true
         val isYanEnabled = allSources.any { it.id == "YanHH3D" && it.enabled }
 
         return coroutineScope {
@@ -1339,8 +1340,12 @@ object MovieRepository {
                 async {
                     if (isYanMovie || isYanEnabled) {
                         val yanRes = withTimeoutOrNull(6500L) {
-                            val known = movie?.wpSources?.firstOrNull { it.baseUrl == YanHh3dScraper.YAN_BASE }
-                            var targetUrl = known?.url ?: movie?.yanUrl?.takeIf { it.contains("yanhh3d.ee", ignoreCase = true) }
+                            val known = movie?.wpSources?.firstOrNull {
+                                com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(it.baseUrl)
+                            }
+                            var targetUrl = (known?.url
+                                ?: movie?.yanUrl?.takeIf { com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(it) })
+                                ?.let { com.hoathinh3d.donghua.core.RemoteSourceConfig.rewriteUrl(it) }
                             var postId = known?.postId ?: movie?.yanPostId ?: 0
 
                             if (targetUrl.isNullOrBlank() && slug.isNotBlank()) {

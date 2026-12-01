@@ -32,20 +32,20 @@ import kotlin.math.floor
  * - Giải mã trực tiếp streamrpt1 `data-obf -> pU (stream-plain)` (#EXTM3U) và `play-fb-v8 -> cccc` (.mp4)
  */
 object YanHh3dNowScraper {
-    const val YAN_NOW_BASE = "https://yanhh3d.you"
-    private const val LEGACY_YAN_NOW_HOST = "yanhh3d.now"
-    private val LEGACY_YAN_NOW_REGEX = Regex("""https?://(www\.)?yanhh3d\.now""", RegexOption.IGNORE_CASE)
+    @Volatile
+    var YAN_NOW_BASE: String = "https://yanhh3d.you"
 
-    fun isYanNowUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        return url.contains("yanhh3d.you", ignoreCase = true) ||
-            url.contains(LEGACY_YAN_NOW_HOST, ignoreCase = true)
-    }
+    fun isYanNowUrl(url: String?): Boolean =
+        com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanNowUrl(url)
 
-    fun migrateLegacyDomainUrl(url: String): String {
-        if (url.isBlank() || !url.contains(LEGACY_YAN_NOW_HOST, ignoreCase = true)) return url
-        return url.replace(LEGACY_YAN_NOW_REGEX, YAN_NOW_BASE)
-            .replace(LEGACY_YAN_NOW_HOST, "yanhh3d.you", ignoreCase = true)
+    fun migrateLegacyDomainUrl(url: String): String =
+        com.hoathinh3d.donghua.core.RemoteSourceConfig.rewriteUrl(url)
+
+    fun clearDomainCache() {
+        cache.clear()
+        watchButtonsCache.clear()
+        homeHtmlCache.clear()
+        cachedCsrfToken = ""
     }
     private const val CACHE_TTL_MS = 60L * 60L * 1000L
     private const val STREAM_CACHE_TTL_MS = 6L * 60L * 1000L

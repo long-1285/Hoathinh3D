@@ -31,7 +31,16 @@ data class UpdateManifest(
     val changelog: String = "",
     val sha256: String = "",
     val fallbackApkUrl: String = "",
-    val apkSizeBytes: Long = 0L
+    val apkSizeBytes: Long = 0L,
+    val sourceDomains: Map<String, String> = emptyMap(),
+    val domainAliases: Map<String, String> = emptyMap()
+)
+
+data class RemoteSyncResult(
+    val ok: Boolean,
+    val sourcesChanged: Boolean = false,
+    val domainsCount: Int = 0,
+    val errorReason: String? = null
 )
 
 sealed class ApkDownloadResult {
@@ -162,8 +171,19 @@ object AppUpdateChecker {
                     .ifBlank { obj.optString("version") }
                     .ifBlank { if (code > 0) "build $code" else "" }
                 val log = obj.optString("changelog").ifBlank { obj.optString("notes") }
+                val remoteCfg = RemoteSourceConfig.parseConfigFromJson(jsonText)
                 if (code > 0 || name.isNotBlank()) {
-                    return UpdateManifest(code, name, directApk, log.trim(), explicitSha, fallbackApk, apkSize)
+                    return UpdateManifest(
+                        versionCode = code,
+                        versionName = name,
+                        apkUrl = directApk,
+                        changelog = log.trim(),
+                        sha256 = explicitSha,
+                        fallbackApkUrl = fallbackApk,
+                        apkSizeBytes = apkSize,
+                        sourceDomains = remoteCfg.sourceDomains,
+                        domainAliases = remoteCfg.domainAliases
+                    )
                 }
             }
             // Hỗ trợ GitHub Releases API JSON: {tag_name, body, assets:[{browser_download_url, size}]}
@@ -247,6 +267,13 @@ object AppUpdateChecker {
                     throw primaryErr
                 }
             }
+            if (parsed.sourceDomains.isNotEmpty() || parsed.domainAliases.isNotEmpty()) {
+                RemoteSourceConfig.applyRemoteConfig(
+                    domains = parsed.sourceDomains,
+                    aliases = parsed.domainAliases,
+                    persist = true
+                )
+            }
             if (isNewerVersion(parsed.versionCode, parsed.versionName)) {
                 UpdateCheckResult.Available(parsed)
             } else {
@@ -256,6 +283,32 @@ object AppUpdateChecker {
             if (t is kotlinx.coroutines.CancellationException) throw t
             AppDiagnostics.log("Update", "Lỗi kiểm tra cập nhật: ${t.message}")
             UpdateCheckResult.Error("Không thể kiểm tra cập nhật: ${t.message ?: "Lỗi mạng"}")
+        }
+    }
+
+    suspend fun syncRemoteSourceDomains(manifestUrl: String = DEFAULT_MANIFEST_URL): RemoteSyncResult {
+        val cleanUrl = resolveEffectiveManifestUrl(manifestUrl)
+        if (cleanUrl.substringBefore('?').endsWith(".apk", ignoreCase = true)) {
+            return RemoteSyncResult(ok = false, errorReason = "URL manifest không phải JSON.")
+        }
+        return try {
+            val body = HttpClientProvider.getText(
+                withCacheBuster(cleanUrl),
+                mapOf(
+                    "Accept" to "application/json",
+                    "Cache-Control" to "no-cache",
+                    "Pragma" to "no-cache"
+                ),
+                timeoutMs = 8000L
+            )
+            val cfg = RemoteSourceConfig.parseConfigFromJson(body)
+            val changed = if (cfg.sourceDomains.isNotEmpty() || cfg.domainAliases.isNotEmpty()) {
+                RemoteSourceConfig.applyRemoteConfig(cfg.sourceDomains, cfg.domainAliases, persist = true)
+            } else false
+            RemoteSyncResult(ok = true, sourcesChanged = changed, domainsCount = cfg.sourceDomains.size)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            RemoteSyncResult(ok = false, errorReason = t.message)
         }
     }
 

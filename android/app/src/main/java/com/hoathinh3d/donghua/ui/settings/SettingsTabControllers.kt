@@ -28,7 +28,9 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.hoathinh3d.donghua.BuildConfig
 import com.hoathinh3d.donghua.core.AppCacheCleanupManager
+import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.AppExitCleanupService
+import com.hoathinh3d.donghua.core.AppUpdateChecker
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.core.LanSyncManager
@@ -41,6 +43,8 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.source.CustomSourceParser
+import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
+import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import com.hoathinh3d.donghua.player.PlayerUtils
 import com.hoathinh3d.donghua.ui.AppHost
 import kotlinx.coroutines.Dispatchers
@@ -1265,6 +1269,51 @@ class BackupSettingsTabController {
 
         tc.container.addView(backupBox)
         tc.container.addView(syncBox)
+
+        val communityBox = SettingsUiKit.cardContainer(ctx, p)
+        communityBox.addView(SettingsUiKit.headingText(ctx, "Thông Tin, Miễn Trừ Trách Nhiệm & Hỗ Trợ", p, 15f))
+        val domainsSummary = "YanHH3D Now: ${YanHh3dNowScraper.YAN_NOW_BASE} • YanHH3D VIP: ${YanHh3dScraper.YAN_BASE}"
+        communityBox.addView(
+            SettingsUiKit.mutedText(
+                ctx,
+                "• Ứng dụng: Hoạt Hình 3D • Phiên bản v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
+                    "• Tên miền nguồn đang hoạt động: $domainsSummary\n" +
+                    "• Miễn trừ trách nhiệm: Ứng dụng chỉ là trình tổng hợp liên kết và trình phát công khai từ các website bên thứ ba (và nguồn +Web do người dùng tự thêm). Toàn bộ video/hình ảnh thuộc quyền quản lý của máy chủ nguồn gốc; ứng dụng không lưu trữ hay phân phối nội dung trên máy chủ riêng.",
+                p,
+                11.5f
+            )
+        )
+        val supportIssueUrl = "https://github.com/${AppUpdateChecker.OFFICIAL_GITHUB_REPO}/issues"
+        val supportButtons = listOf(
+            SettingsUiKit.styledButton(ctx, "Đồng bộ tên miền", p, true) {
+                h.syncRemoteDomainsManual()
+            },
+            SettingsUiKit.styledButton(ctx, "Sao chép nhật ký lỗi", p, false) {
+                val activeSrcs = st.sources.filter { it.enabled }.joinToString(", ") { "${it.id}=${it.url}" }
+                val report = buildString {
+                    appendLine("HoatHinh3D v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | API ${Build.VERSION.SDK_INT} | ${st.resolvedDevice}")
+                    appendLine("Active Sources: $activeSrcs")
+                    val logs = AppDiagnostics.dump().trim()
+                    appendLine("--- Diagnostics ---")
+                    appendLine(if (logs.isBlank()) "(Không có lỗi được ghi nhận)" else logs)
+                }
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("HH3D Diagnostics", report))
+                h.showToast("Đã sao chép nhật ký lỗi an toàn vào Clipboard!")
+            },
+            SettingsUiKit.styledButton(ctx, "Hỗ trợ / Báo lỗi", p, false) {
+                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(supportIssueUrl))
+                runCatching { tc.onStartActivity(viewIntent) }
+                    .onFailure {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("HH3D Support URL", supportIssueUrl))
+                        h.showToast("Đã sao chép link hỗ trợ: $supportIssueUrl")
+                    }
+            }
+        )
+        communityBox.addView(SettingsUiKit.buttonGrid(ctx, supportButtons, columns = if (isWide) 3 else 2, topMarginDp = 10f))
+        tc.container.addView(communityBox)
     }
 }
 

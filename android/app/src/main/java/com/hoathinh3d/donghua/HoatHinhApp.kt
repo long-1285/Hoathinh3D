@@ -27,6 +27,7 @@ class HoatHinhApp : Application() {
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
         installCrashRecorder()
         PrefsStore.init(this)
+        com.hoathinh3d.donghua.core.RemoteSourceConfig.applySavedConfig()
         HttpClientProvider.init(this)
         com.hoathinh3d.donghua.data.source.MovieRepository.prefer1080pOnUltraLowRam =
             DeviceProfileResolver.isUltraLowRamDevice(this)

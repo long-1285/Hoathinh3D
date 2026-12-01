@@ -107,6 +107,7 @@ interface AppHost {
     fun updateUser(user: UserProfile?)
     fun openGoogleLoginDialog()
     fun checkAppUpdate(manual: Boolean = false)
+    fun syncRemoteDomainsManual()
     fun navigateTab(tab: MainTab)
     fun setSettingsSubtab(subtab: SettingsSubtab)
     fun closeSettingsDetail()
@@ -273,6 +274,13 @@ class MainActivity : AppCompatActivity(), AppHost {
                 delay(4500L)
                 if (!isFinishing && !isDestroyed) {
                     checkAppUpdate(manual = false)
+                }
+            }
+        } else {
+            lifecycleScope.launch {
+                delay(1800L)
+                if (!isFinishing && !isDestroyed) {
+                    syncRemoteDomainsQuietly()
                 }
             }
         }
@@ -2195,10 +2203,58 @@ class MainActivity : AppCompatActivity(), AppHost {
             .show()
     }
 
+    private fun onRemoteDomainsMaybeChanged(beforeUrl: String?, forceReloadIfChanged: Boolean = true) {
+        viewModel.refreshSources()
+        val afterUrl = state.sources.firstOrNull { it.id == state.activeSourceId }?.url
+        if (!beforeUrl.isNullOrBlank() && !afterUrl.isNullOrBlank() && !beforeUrl.equals(afterUrl, ignoreCase = true)) {
+            com.hoathinh3d.donghua.core.AppCacheRegistry.onTrimMemory(clearAll = true)
+            if (forceReloadIfChanged) {
+                loadLiveDonghuaFeed(state.activeSourceId, silentOnSuccess = true)
+                showToast("Đã đồng bộ tên miền nguồn mới nhất")
+            }
+        }
+    }
+
+    private suspend fun syncRemoteDomainsQuietly() {
+        val manifestUrl = com.hoathinh3d.donghua.core.AppUpdateChecker.resolveEffectiveManifestUrl(
+            state.settings.updateManifestUrl
+        )
+        val beforeUrl = state.sources.firstOrNull { it.id == state.activeSourceId }?.url
+        val res = withContext(Dispatchers.IO) {
+            com.hoathinh3d.donghua.core.AppUpdateChecker.syncRemoteSourceDomains(manifestUrl)
+        }
+        if (res.ok && res.sourcesChanged && !isFinishing && !isDestroyed) {
+            onRemoteDomainsMaybeChanged(beforeUrl, forceReloadIfChanged = true)
+        }
+    }
+
+    override fun syncRemoteDomainsManual() {
+        val manifestUrl = com.hoathinh3d.donghua.core.AppUpdateChecker.resolveEffectiveManifestUrl(
+            state.settings.updateManifestUrl
+        )
+        val beforeUrl = state.sources.firstOrNull { it.id == state.activeSourceId }?.url
+        showToast("Đang đồng bộ tên miền nguồn từ máy chủ...")
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                com.hoathinh3d.donghua.core.AppUpdateChecker.syncRemoteSourceDomains(manifestUrl)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            when {
+                !res.ok -> showToast("Chưa thể đồng bộ tên miền: ${res.errorReason ?: "Lỗi mạng"}")
+                res.sourcesChanged -> {
+                    onRemoteDomainsMaybeChanged(beforeUrl, forceReloadIfChanged = true)
+                    showToast("Đã cập nhật tên miền mới (${res.domainsCount} nguồn)!")
+                }
+                else -> showToast("Tên miền các nguồn đang ở bản mới nhất (${res.domainsCount} nguồn)")
+            }
+        }
+    }
+
     override fun checkAppUpdate(manual: Boolean) {
         val manifestUrl = com.hoathinh3d.donghua.core.AppUpdateChecker.resolveEffectiveManifestUrl(
             state.settings.updateManifestUrl
         )
+        val beforeUrl = state.sources.firstOrNull { it.id == state.activeSourceId }?.url
 
         if (manifestUrl.substringBefore('?').endsWith(".apk", ignoreCase = true)) {
             if (manual) {
@@ -2221,6 +2277,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                 com.hoathinh3d.donghua.core.AppUpdateChecker.checkForUpdate(manifestUrl)
             }
             if (isFinishing || isDestroyed) return@launch
+            onRemoteDomainsMaybeChanged(beforeUrl, forceReloadIfChanged = true)
             when (result) {
                 is com.hoathinh3d.donghua.core.UpdateCheckResult.Available -> {
                     showAvailableUpdateDialog(result.manifest)

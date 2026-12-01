@@ -29,7 +29,8 @@ import java.net.URLEncoder
  */
 object YanHh3dNowSourceProvider : MovieSourceProvider {
 
-    const val YAN_NOW_BASE = "https://yanhh3d.you"
+    @Volatile
+    var YAN_NOW_BASE: String = "https://yanhh3d.you"
     const val SOURCE_ID = "YanHH3DNow"
     const val SOURCE_NAME = "YanHH3D Now"
 
@@ -41,7 +42,7 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
 
     override val sourceId: String = SOURCE_ID
     override val sourceName: String = SOURCE_NAME
-    override val baseUrl: String = YAN_NOW_BASE
+    override val baseUrl: String get() = YAN_NOW_BASE
 
     internal val httpHelper = BaseSourceHttpClient(
         tag = "YanHH3DNow",
@@ -50,6 +51,16 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         defaultTimeoutMs = 9500L,
         cacheCapacity = 64
     )
+
+    fun updateBaseUrl(newBase: String) {
+        val clean = newBase.trim().trimEnd('/')
+        if (clean.isBlank() || clean.equals(YAN_NOW_BASE, ignoreCase = true)) return
+        YAN_NOW_BASE = clean
+        YanHh3dNowScraper.YAN_NOW_BASE = clean
+        httpHelper.updateDefaultReferer("$clean/")
+        httpHelper.cache.clear()
+        YanHh3dNowScraper.clearDomainCache()
+    }
 
     fun encodeUrlParam(raw: String): String =
         URLEncoder.encode(raw.trim(), "UTF-8")

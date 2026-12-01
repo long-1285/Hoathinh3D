@@ -62,13 +62,13 @@ android {
         applicationId "com.hoathinh3d.donghua"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 80
-        versionName "3.8.10-v80"
+        versionCode 81
+        versionName "4.0.0-v81"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         resourceConfigurations += ["vi", "en"]
-        resValue "string", "app_name", "HH3D v${versionName}"
-        resValue "string", "title_activity_main", "HH3D v${versionName}"
+        resValue "string", "app_name", "Hoạt Hình 3D"
+        resValue "string", "title_activity_main", "Hoạt Hình 3D"
     }
 
     buildFeatures {

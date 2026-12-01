@@ -43,7 +43,8 @@ import java.util.concurrent.TimeUnit
  */
 object Phim500SourceProvider : MovieSourceProvider {
 
-    const val BASE_URL = "https://www.500phim.net"
+    @Volatile
+    var BASE_URL: String = "https://www.500phim.net"
     const val SOURCE_ID = "Phim500"
     const val SOURCE_NAME = "500Phim"
     const val SERVER_TYPE_500PHIM = "500phim"
@@ -56,7 +57,7 @@ object Phim500SourceProvider : MovieSourceProvider {
 
     override val sourceId: String = SOURCE_ID
     override val sourceName: String = SOURCE_NAME
-    override val baseUrl: String = BASE_URL
+    override val baseUrl: String get() = BASE_URL
 
     private val httpHelper = BaseSourceHttpClient(
         tag = "500Phim",
@@ -65,6 +66,14 @@ object Phim500SourceProvider : MovieSourceProvider {
         defaultTimeoutMs = 10_000L,
         cacheCapacity = 48
     )
+
+    fun updateBaseUrl(newBase: String) {
+        val clean = newBase.trim().trimEnd('/')
+        if (clean.isBlank() || clean.equals(BASE_URL, ignoreCase = true)) return
+        BASE_URL = clean
+        httpHelper.updateDefaultReferer("$clean/")
+        httpHelper.cache.clear()
+    }
     private val memoryCache get() = httpHelper.cache
 
     private fun <T> getCached(key: String): T? = httpHelper.getCached(key)
