@@ -1,11 +1,11 @@
 {
-    "versionCode":  70,
-    "versionName":  "3.8.0-v70",
-    "tag":  "v70",
-    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v70/HoatHinh3d.apk",
+    "versionCode":  71,
+    "versionName":  "3.8.1-v71",
+    "tag":  "v71",
+    "apkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/download/v71/HoatHinh3d.apk",
     "fallbackApkUrl":  "https://github.com/long-1285/Hoathinh3D/releases/latest/download/HoatHinh3d.apk",
-    "sha256":  "46f33a2dfc658e01e748e0849903e5eee7863187983f92176d7b3bb3e9da0b90",
-    "apkSizeBytes":  12475153,
-    "changelog":  "v3.8.0-v70: Khai thác triệt để yanhh3d.now qua MovieSourceProvider, loại bỏ VSMov và thiết kế lại giao diện Chọn nguồn phim rõ ràng hơn.",
-    "releasedAt":  "2026-12-01T01:57:17Z"
+    "sha256":  "543b343b01ba490f7665d139f4437896dd456b184b5468009a69773f75b343c3",
+    "apkSizeBytes":  12497662,
+    "changelog":  "v3.8.1-v71: Khai thác triệt để yanhh3d.ee qua MovieSourceProvider, sửa lỗi co dòng Cài đặt \u0026 Yêu thích trên điện thoại, làm nổi bật nút Thoát MiTV4 và tăng độ mờ nền bảng Chọn nguồn \u0026 thanh điều hướng đáy.",
+    "releasedAt":  "2026-12-01T02:39:42Z"
 }
