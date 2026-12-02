@@ -42,6 +42,7 @@ import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
+import com.hoathinh3d.donghua.player.AiDubWorkerClient
 import com.hoathinh3d.donghua.player.PlayerUtils
 import com.hoathinh3d.donghua.ui.AppHost
 import kotlinx.coroutines.Dispatchers
@@ -1235,5 +1236,171 @@ class ExtensionsSettingsTabController {
             isWide
         )
         tc.container.addView(box)
+
+        val dubBox = SettingsUiKit.cardContainer(ctx, p)
+        dubBox.addView(SettingsUiKit.headingText(ctx, "Thuyết Minh & Dịch Tiếng Việt AI (Thời Gian Thực)", p, 15f))
+        dubBox.addView(
+            SettingsUiKit.mutedText(
+                ctx,
+                "Tầng 1: Đọc & dịch phụ đề .srt/.vtt ngay trên app • Tầng 2: Kết nối AI Dub Worker (FastAPI + ffmpeg + Whisper + LLM + Edge-TTS) để dịch trực tiếp phim Hardsub/Raw.",
+                p,
+                11.5f
+            )
+        )
+        dubBox.addView(
+            SettingsUiKit.switchRow(
+                ctx,
+                "Bật mặc định Thuyết minh AI khi xem phim",
+                "Tự động thuyết minh tiếng Việt & hạ âm lượng nền phim",
+                ext.aiDubEnabled,
+                p,
+                tc.onSetPendingFocusTag
+            ) { checked ->
+                h.updateSettings { it.copy(extensions = it.extensions.copy(aiDubEnabled = checked)) }
+                h.showToast(if (checked) "Đã bật mặc định Thuyết minh AI" else "Đã tắt Thuyết minh AI mặc định")
+            }
+        )
+
+        val voiceRow = listOf(
+            SettingsUiKit.styledButton(ctx, "Giọng Nữ (Hoài My)", p, ext.aiDubVoice != "male") {
+                h.updateSettings { it.copy(extensions = it.extensions.copy(aiDubVoice = "female")) }
+                h.showToast("Đã chọn giọng AI Nữ truyền cảm")
+            },
+            SettingsUiKit.styledButton(ctx, "Giọng Nam (Nam Minh)", p, ext.aiDubVoice == "male") {
+                h.updateSettings { it.copy(extensions = it.extensions.copy(aiDubVoice = "male")) }
+                h.showToast("Đã chọn giọng AI Nam trầm ấm")
+            }
+        )
+        dubBox.addView(SettingsUiKit.buttonGrid(ctx, voiceRow, columns = 2, topMarginDp = 8f))
+
+        dubBox.addView(
+            SettingsUiKit.mutedText(ctx, "Âm lượng nền phim khi giọng Việt đọc (${ext.aiDubBgVolume}%):", p, 11.5f).apply {
+                setPadding(0, ThemeManager.dp(ctx, 10f), 0, 0)
+            }
+        )
+        val duckButtons = listOf(15, 25, 40, 60).map { pct ->
+            SettingsUiKit.styledButton(ctx, "${pct}%", p, ext.aiDubBgVolume == pct) {
+                h.updateSettings { it.copy(extensions = it.extensions.copy(aiDubBgVolume = pct)) }
+                h.showToast("Âm nền khi thuyết minh: ${pct}%")
+            }
+        }
+        dubBox.addView(SettingsUiKit.buttonGrid(ctx, duckButtons, columns = 4, topMarginDp = 6f))
+
+        val workerSummary = buildString {
+            append("• AI Worker: ")
+            append(if (ext.aiDubWorkerUrl.isBlank()) "Chưa cấu hình (chỉ chạy Tầng 1 từ phụ đề)" else ext.aiDubWorkerUrl)
+            append("\n• Whisper Key: ")
+            append(if (ext.aiDubWhisperApiKey.isBlank()) "Dùng trên Worker / Chưa nhập" else "Đã lưu (${ext.aiDubWhisperApiKey.take(6)}...)")
+            append(" • LLM Key: ")
+            append(if (ext.aiDubLlmApiKey.isBlank()) "Dùng trên Worker / Chưa nhập" else "Đã lưu (${ext.aiDubLlmApiKey.take(6)}...)")
+        }
+        dubBox.addView(
+            SettingsUiKit.mutedText(ctx, workerSummary, p, 11f).apply {
+                setPadding(0, ThemeManager.dp(ctx, 10f), 0, 0)
+            }
+        )
+        dubBox.addView(
+            SettingsUiKit.styledButton(ctx, "Cấu hình AI Worker & API Key", p, true) {
+                val isTv = st.resolvedDevice == ResolvedDeviceProfile.TV
+                val dlgBox = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val pad = ThemeManager.dp(ctx, 16f)
+                    setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
+                }
+                fun mkInput(hintTxt: String, curVal: String, isSecret: Boolean = false): EditText {
+                    val bg = GradientDrawable().apply {
+                        cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
+                        setColor(Color.parseColor("#0F172A"))
+                        setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.accentFrom)
+                    }
+                    return EditText(ctx).apply {
+                        hint = hintTxt
+                        setText(curVal)
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        setHintTextColor(Color.parseColor("#94A3B8"))
+                        textSize = 12f
+                        isSingleLine = true
+                        if (isSecret) {
+                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
+                        background = bg
+                        val ep = ThemeManager.dp(ctx, 10f)
+                        setPadding(ep, ep, ep, ep)
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                    }
+                }
+
+                dlgBox.addView(TextView(ctx).apply {
+                    text = "Nhập URL FastAPI Worker (Tầng 2 cho phim Hardsub/Raw) và/hoặc API Key riêng của bạn (tùy chọn):"
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#475569"))
+                })
+                val workerUrlInput = mkInput("URL Worker (vd: http://192.168.1.10:8088)", ext.aiDubWorkerUrl)
+                val whisperKeyInput = mkInput("Whisper API Key (gsk_... / sk-... - tùy chọn)", ext.aiDubWhisperApiKey, isSecret = true)
+                val llmKeyInput = mkInput("LLM API Key (AIza... / gsk_... / sk-...)", ext.aiDubLlmApiKey, isSecret = true)
+                val llmModelInput = mkInput("Model LLM (vd: gemini-2.0-flash - để trống tự chọn)", ext.aiDubLlmModel)
+                val healthStatusTv = TextView(ctx).apply {
+                    text = ""
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#0EA5E9"))
+                    setPadding(0, ThemeManager.dp(ctx, 6f), 0, 0)
+                    visibility = View.GONE
+                }
+                val testBtn = SettingsUiKit.styledButton(ctx, "Kiểm tra kết nối Worker", p, false) {
+                    val urlNow = workerUrlInput.text.toString()
+                    healthStatusTv.visibility = View.VISIBLE
+                    healthStatusTv.text = "Đang kiểm tra /health..."
+                    healthStatusTv.setTextColor(Color.parseColor("#0EA5E9"))
+                    tc.lifecycleScope.launch {
+                        val stHealth = AiDubWorkerClient.checkHealth(urlNow)
+                        healthStatusTv.text = stHealth.message
+                        healthStatusTv.setTextColor(Color.parseColor(if (stHealth.ok) "#10B981" else "#F43F5E"))
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                }
+
+                dlgBox.addView(workerUrlInput)
+                dlgBox.addView(whisperKeyInput)
+                dlgBox.addView(llmKeyInput)
+                dlgBox.addView(llmModelInput)
+                dlgBox.addView(testBtn)
+                dlgBox.addView(healthStatusTv)
+
+                val dialog = AlertDialog.Builder(ctx)
+                    .setTitle("Cấu Hình AI Thuyết Minh")
+                    .setView(dlgBox)
+                    .setNegativeButton("Hủy", null)
+                    .setPositiveButton("Lưu cấu hình") { _, _ ->
+                        h.updateSettings { cur ->
+                            cur.copy(
+                                extensions = cur.extensions.copy(
+                                    aiDubWorkerUrl = workerUrlInput.text.toString().trim(),
+                                    aiDubWhisperApiKey = whisperKeyInput.text.toString().trim(),
+                                    aiDubLlmApiKey = llmKeyInput.text.toString().trim(),
+                                    aiDubLlmModel = llmModelInput.text.toString().trim()
+                                )
+                            )
+                        }
+                        h.showToast("Đã lưu cấu hình AI Thuyết minh!")
+                    }
+                    .show()
+                if (isTv) {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = ThemeManager.dp(ctx, 10f) }
+            }
+        )
+        tc.container.addView(dubBox)
     }
 }

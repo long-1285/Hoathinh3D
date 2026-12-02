@@ -193,6 +193,25 @@
             android:textSize="10sp" />
     </LinearLayout>
 
+    <!-- Live AI Dubbing Vietnamese Subtitle Overlay (cho Tầng 1 Dịch sub & Tầng 2 AI Worker) -->
+    <TextView
+        android:id="@+id/txtLiveAiSubtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginHorizontal="36dp"
+        android:layout_marginBottom="98dp"
+        android:background="@drawable/bg_player_overlay_card"
+        android:gravity="center"
+        android:maxLines="3"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="6dp"
+        android:text=""
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Loading Spinner Overlay -->
     <LinearLayout
         android:id="@+id/loadingOverlay"

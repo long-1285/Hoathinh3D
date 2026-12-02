@@ -35,3 +35,9 @@ android/signing/
 .DS_Store
 Thumbs.db
 *.log
+
+# Python AI Dub Worker runtime & cache
+ai-dub-worker/cache/
+ai-dub-worker/.venv/
+**/__pycache__/
+**/.pytest_cache/

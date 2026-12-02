@@ -1070,10 +1070,19 @@ object PrefsStore {
                 }
 
                 val extObj = obj.optJSONObject("extensions")
+                val rawVoice = extObj?.optString("aiDubVoice", "female")?.trim()?.lowercase().orEmpty()
+                val safeVoice = if (rawVoice == "male") "male" else "female"
                 val extensions = ExtensionSettings(
                     adblock = extObj?.optBoolean("adblock", true) ?: true,
                     aiUpscale = extObj?.optBoolean("aiUpscale", false) ?: false,
-                    bilingualSub = extObj?.optBoolean("bilingualSub", false) ?: false
+                    bilingualSub = extObj?.optBoolean("bilingualSub", false) ?: false,
+                    aiDubEnabled = extObj?.optBoolean("aiDubEnabled", false) ?: false,
+                    aiDubVoice = safeVoice,
+                    aiDubBgVolume = (extObj?.optInt("aiDubBgVolume", 25) ?: 25).coerceIn(10, 80),
+                    aiDubWorkerUrl = extObj?.optString("aiDubWorkerUrl", "")?.trim().orEmpty(),
+                    aiDubWhisperApiKey = extObj?.optString("aiDubWhisperApiKey", "")?.trim().orEmpty(),
+                    aiDubLlmApiKey = extObj?.optString("aiDubLlmApiKey", "")?.trim().orEmpty(),
+                    aiDubLlmModel = extObj?.optString("aiDubLlmModel", "")?.trim().orEmpty()
                 )
 
                 val needsV45Migration = !prefs.contains(Keys.APPEARANCE_DEFAULTS_V45)
@@ -1270,7 +1279,7 @@ object PrefsStore {
             put("favorites", favArr)
             put("favoriteMovies", favMoviesObj)
             put(if (compact) "sourceStates" else "sources", srcArr)
-            put("settings", settingsToJson(getSettings()))
+            put("settings", settingsToJson(getSettings(), includeSecrets = !compact))
             if (!watchedRaw.isNullOrBlank()) {
                 runCatching { JSONObject(watchedRaw) }.getOrNull()?.let { put("watchedEpisodes", it) }
             }
@@ -1541,7 +1550,7 @@ object PrefsStore {
         addedAt = if (o.isNull("addedAt")) null else o.optLong("addedAt")
     )
 
-    private fun settingsToJson(s: AppSettings) = JSONObject().apply {
+    private fun settingsToJson(s: AppSettings, includeSecrets: Boolean = true) = JSONObject().apply {
         put("deviceMode", s.deviceMode)
         put("theme", s.theme)
         put("darkMode", s.darkMode)
@@ -1577,6 +1586,15 @@ object PrefsStore {
             put("adblock", s.extensions.adblock)
             put("aiUpscale", s.extensions.aiUpscale)
             put("bilingualSub", s.extensions.bilingualSub)
+            put("aiDubEnabled", s.extensions.aiDubEnabled)
+            put("aiDubVoice", s.extensions.aiDubVoice)
+            put("aiDubBgVolume", s.extensions.aiDubBgVolume)
+            put("aiDubWorkerUrl", s.extensions.aiDubWorkerUrl)
+            if (includeSecrets) {
+                put("aiDubWhisperApiKey", s.extensions.aiDubWhisperApiKey)
+                put("aiDubLlmApiKey", s.extensions.aiDubLlmApiKey)
+            }
+            put("aiDubLlmModel", s.extensions.aiDubLlmModel)
         })
     }
 

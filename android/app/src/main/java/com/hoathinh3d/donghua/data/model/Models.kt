@@ -150,7 +150,14 @@ enum class SettingsSubtab(val wireValue: String, val label: String) {
 data class ExtensionSettings(
     val adblock: Boolean = true,
     val aiUpscale: Boolean = false,
-    val bilingualSub: Boolean = false
+    val bilingualSub: Boolean = false,
+    val aiDubEnabled: Boolean = false,
+    val aiDubVoice: String = "female",
+    val aiDubBgVolume: Int = 25,
+    val aiDubWorkerUrl: String = "",
+    val aiDubWhisperApiKey: String = "",
+    val aiDubLlmApiKey: String = "",
+    val aiDubLlmModel: String = ""
 ) : Serializable
 
 data class AppSettings(
