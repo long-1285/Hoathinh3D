@@ -29,15 +29,18 @@ class HoatHinhApp : Application() {
         PrefsStore.init(this)
         com.hoathinh3d.donghua.core.RemoteSourceConfig.applySavedConfig()
         HttpClientProvider.init(this)
-        com.hoathinh3d.donghua.data.source.MovieRepository.prefer1080pOnUltraLowRam =
-            DeviceProfileResolver.isUltraLowRamDevice(this)
+        val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this)
+        val isLow = DeviceProfileResolver.isLowRamDevice(this)
+        com.hoathinh3d.donghua.data.source.MovieRepository.prefer1080pOnUltraLowRam = isUltraLow
+        HlsCacheProvider.isUltraLowRamProfile = isUltraLow
+        HlsCacheProvider.isLowRamProfile = isLow
         val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
         AppCacheCleanupManager.runStartupCleanupIfNeeded(this, autoClear)
         registerAppLifecycleCallbacks()
 
         runCatching {
             val glide = Glide.get(this)
-            if (DeviceProfileResolver.isLowRamDevice(this)) {
+            if (isLow) {
                 glide.setMemoryCategory(MemoryCategory.LOW)
             }
             glide.registry.replace(

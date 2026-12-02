@@ -348,4 +348,20 @@ class PlayerHelpersTest {
             PlayerUtils.shouldTriggerOutroCountdown(1_185_000L, epDurMs, 20, true, true, true)
         )
     }
+
+    @Test
+    fun smartLoadErrorHandlingPolicy_failsFastOnPermanentHttpErrors() {
+        val policy = com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy(2)
+        assertEquals(2, policy.getMinimumLoadableRetryCount(androidx.media3.common.C.DATA_TYPE_MEDIA))
+
+        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(403))
+        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(404))
+        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(410))
+        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(451))
+        assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(502))
+        assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(503))
+
+        assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(java.io.IOException("Timeout")))
+        assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(null))
+    }
 }

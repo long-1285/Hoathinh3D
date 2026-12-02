@@ -12,6 +12,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -23,6 +24,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
@@ -168,6 +170,28 @@ object HlsPlaylistAdFilter {
 }
 
 @OptIn(UnstableApi::class)
+class SmartLoadErrorHandlingPolicy(
+    minRetryCount: Int
+) : DefaultLoadErrorHandlingPolicy(minRetryCount) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (isPermanentFailure(loadErrorInfo.exception)) {
+            return C.TIME_UNSET
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    companion object {
+        fun shouldFailFastForHttpCode(statusCode: Int): Boolean =
+            statusCode == 403 || statusCode == 404 || statusCode == 410 || statusCode == 451
+
+        fun isPermanentFailure(ex: Throwable?): Boolean {
+            return ex is HttpDataSource.InvalidResponseCodeException &&
+                shouldFailFastForHttpCode(ex.responseCode)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 object HlsCacheProvider {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB LRU HLS segment cache
     private const val LOW_RAM_MAX_CACHE_BYTES = 96L * 1024L * 1024L // 96 MB safe for 2.5GB devices
@@ -176,6 +200,12 @@ object HlsCacheProvider {
     private const val LEGACY_CACHE_DIR_NAME = "media3_hls_cache"
     private const val INITIAL_PEEK_BYTES = 512
     private const val MAX_IMAGE_HEADER_PEEK_BYTES = 8192
+
+    @Volatile
+    var isLowRamProfile: Boolean = false
+
+    @Volatile
+    var isUltraLowRamProfile: Boolean = false
 
     @Volatile
     private var simpleCache: SimpleCache? = null
@@ -219,9 +249,11 @@ object HlsCacheProvider {
     }
 
     private val streamingOkHttpClient: OkHttpClient by lazy {
+        val connectSec = if (isUltraLowRamProfile) 8L else 12L
+        val readSec = if (isUltraLowRamProfile) 15L else 24L
         HttpClientProvider.okHttpClient.newBuilder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(connectSec, TimeUnit.SECONDS)
+            .readTimeout(readSec, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
@@ -305,7 +337,7 @@ object HlsCacheProvider {
         private val upstream: DataSource,
         private val adBlockEnabled: () -> Boolean = { true }
     ) : DataSource {
-        private val peekBuf = ByteArray(MAX_IMAGE_HEADER_PEEK_BYTES)
+        private var peekBuf: ByteArray? = null
         private var peekPos = 0
         private var peekLimit = 0
         private var filteredPlaylistBytes: ByteArray? = null
@@ -316,6 +348,16 @@ object HlsCacheProvider {
         }
 
         private fun isProbablyPlaylist(uri: Uri, headers: Map<String, List<String>>): Boolean {
+            val pathLow = uri.path.orEmpty().lowercase()
+            if (pathLow.endsWith(".ts") ||
+                pathLow.endsWith(".aac") ||
+                pathLow.endsWith(".mp4") ||
+                pathLow.endsWith(".m4s") ||
+                pathLow.endsWith(".webm") ||
+                pathLow.endsWith(".key")
+            ) {
+                return false
+            }
             val uriStr = uri.toString().lowercase()
             if (uriStr.contains(".m3u8") || uriStr.contains("/stream-plain")) return true
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
@@ -328,6 +370,7 @@ object HlsCacheProvider {
             if (pathLow.endsWith(".m3u8") ||
                 pathLow.endsWith(".mp4") ||
                 pathLow.endsWith(".m4s") ||
+                pathLow.endsWith(".aac") ||
                 pathLow.endsWith(".webm") ||
                 pathLow.endsWith(".vtt") ||
                 pathLow.endsWith(".srt") ||
@@ -378,19 +421,20 @@ object HlsCacheProvider {
                 }
             }
             if (dataSpec.position == 0L && shouldInspectSegment(dataSpec.uri)) {
+                val buf = peekBuf ?: ByteArray(MAX_IMAGE_HEADER_PEEK_BYTES).also { peekBuf = it }
                 var filled = 0
                 while (filled < INITIAL_PEEK_BYTES) {
-                    val n = upstream.read(peekBuf, filled, INITIAL_PEEK_BYTES - filled)
+                    val n = upstream.read(buf, filled, INITIAL_PEEK_BYTES - filled)
                     if (n == C.RESULT_END_OF_INPUT || n <= 0) break
                     filled += n
                 }
-                if (isCamouflagedImageHeader(peekBuf, filled)) {
-                    var tsOffset = findPngCamouflageTsOffset(peekBuf, filled)
-                    while (tsOffset == 0 && filled < peekBuf.size) {
-                        val n = upstream.read(peekBuf, filled, peekBuf.size - filled)
+                if (isCamouflagedImageHeader(buf, filled)) {
+                    var tsOffset = findPngCamouflageTsOffset(buf, filled)
+                    while (tsOffset == 0 && filled < buf.size) {
+                        val n = upstream.read(buf, filled, buf.size - filled)
                         if (n == C.RESULT_END_OF_INPUT || n <= 0) break
                         filled += n
-                        tsOffset = findPngCamouflageTsOffset(peekBuf, filled)
+                        tsOffset = findPngCamouflageTsOffset(buf, filled)
                     }
                     peekPos = tsOffset
                     peekLimit = filled
@@ -416,11 +460,14 @@ object HlsCacheProvider {
                 return upstream.read(buffer, offset, length)
             }
             if (peekPos < peekLimit) {
-                val avail = peekLimit - peekPos
-                val toCopy = minOf(avail, length)
-                System.arraycopy(peekBuf, peekPos, buffer, offset, toCopy)
-                peekPos += toCopy
-                return toCopy
+                val buf = peekBuf
+                if (buf != null) {
+                    val avail = peekLimit - peekPos
+                    val toCopy = minOf(avail, length)
+                    System.arraycopy(buf, peekPos, buffer, offset, toCopy)
+                    peekPos += toCopy
+                    return toCopy
+                }
             }
             return upstream.read(buffer, offset, length)
         }
@@ -453,15 +500,20 @@ object HlsCacheProvider {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
+    fun createLoadErrorPolicy(context: Context): SmartLoadErrorHandlingPolicy {
+        val isLow = isLowRamProfile || com.hoathinh3d.donghua.core.DeviceProfileResolver.isLowRamDevice(context.applicationContext)
+        return SmartLoadErrorHandlingPolicy(if (isLow) 2 else 3)
+    }
+
     fun buildMediaSourceFactory(context: Context): DefaultMediaSourceFactory {
         return DefaultMediaSourceFactory(buildDataSourceFactory(context))
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
+            .setLoadErrorHandlingPolicy(createLoadErrorPolicy(context))
     }
 
     fun buildHlsMediaSourceFactory(context: Context): HlsMediaSource.Factory {
         return HlsMediaSource.Factory(buildDataSourceFactory(context))
             .setAllowChunklessPreparation(true)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
+            .setLoadErrorHandlingPolicy(createLoadErrorPolicy(context))
     }
 
     fun getCacheDir(context: Context): File =
@@ -621,7 +673,7 @@ object ExoPlayerStreamHelper {
             HlsCacheProvider.buildHlsMediaSourceFactory(context).createMediaSource(mediaItem)
         } else {
             ProgressiveMediaSource.Factory(upstreamFactory)
-                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
+                .setLoadErrorHandlingPolicy(HlsCacheProvider.createLoadErrorPolicy(context))
                 .createMediaSource(mediaItem)
         }
     }

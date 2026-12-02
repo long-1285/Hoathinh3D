@@ -161,57 +161,6 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Bilingual Subtitles Indicator -->
-    <LinearLayout
-        android:id="@+id/bilingualSubBanner"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="92dp"
-        android:background="@drawable/bg_player_overlay_card"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="6dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/txtBilingualSubHeading"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Phụ đề Song Ngữ Việt - Trung (AI Sub) đang bật"
-            android:textColor="#2CE59B"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/bilingualSubTitleZh"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="双语字幕已开启"
-            android:textColor="#CBD5E1"
-            android:textSize="10sp" />
-    </LinearLayout>
-
-    <!-- Live AI Dubbing Vietnamese Subtitle Overlay (cho Tầng 1 Dịch sub & Tầng 2 AI Worker) -->
-    <TextView
-        android:id="@+id/txtLiveAiSubtitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginHorizontal="36dp"
-        android:layout_marginBottom="98dp"
-        android:background="@drawable/bg_player_overlay_card"
-        android:gravity="center"
-        android:maxLines="3"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="6dp"
-        android:text=""
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
     <!-- Loading Spinner Overlay -->
     <LinearLayout
         android:id="@+id/loadingOverlay"

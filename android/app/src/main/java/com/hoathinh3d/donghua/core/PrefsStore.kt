@@ -1070,19 +1070,9 @@ object PrefsStore {
                 }
 
                 val extObj = obj.optJSONObject("extensions")
-                val rawVoice = extObj?.optString("aiDubVoice", "female")?.trim()?.lowercase().orEmpty()
-                val safeVoice = if (rawVoice == "male") "male" else "female"
                 val extensions = ExtensionSettings(
                     adblock = extObj?.optBoolean("adblock", true) ?: true,
-                    aiUpscale = extObj?.optBoolean("aiUpscale", false) ?: false,
-                    bilingualSub = extObj?.optBoolean("bilingualSub", false) ?: false,
-                    aiDubEnabled = extObj?.optBoolean("aiDubEnabled", false) ?: false,
-                    aiDubVoice = safeVoice,
-                    aiDubBgVolume = (extObj?.optInt("aiDubBgVolume", 25) ?: 25).coerceIn(10, 80),
-                    aiDubWorkerUrl = extObj?.optString("aiDubWorkerUrl", "")?.trim().orEmpty(),
-                    aiDubWhisperApiKey = extObj?.optString("aiDubWhisperApiKey", "")?.trim().orEmpty(),
-                    aiDubLlmApiKey = extObj?.optString("aiDubLlmApiKey", "")?.trim().orEmpty(),
-                    aiDubLlmModel = extObj?.optString("aiDubLlmModel", "")?.trim().orEmpty()
+                    aiUpscale = extObj?.optBoolean("aiUpscale", false) ?: false
                 )
 
                 val needsV45Migration = !prefs.contains(Keys.APPEARANCE_DEFAULTS_V45)
@@ -1108,7 +1098,6 @@ object PrefsStore {
                     autoSkipOutro = obj.optBoolean("autoSkipOutro", false),
                     defaultOutroSec = obj.optInt("defaultOutroSec", 20).coerceIn(10, 90),
                     seekStep = obj.optInt("seekStep", 10),
-                    bilingualSub = obj.optBoolean("bilingualSub", false),
                     defaultAudio = defaultAudio,
                     defaultQuality = if (needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
                         "Nguồn tốt nhất"
@@ -1279,7 +1268,7 @@ object PrefsStore {
             put("favorites", favArr)
             put("favoriteMovies", favMoviesObj)
             put(if (compact) "sourceStates" else "sources", srcArr)
-            put("settings", settingsToJson(getSettings(), includeSecrets = !compact))
+            put("settings", settingsToJson(getSettings()))
             if (!watchedRaw.isNullOrBlank()) {
                 runCatching { JSONObject(watchedRaw) }.getOrNull()?.let { put("watchedEpisodes", it) }
             }
@@ -1550,7 +1539,7 @@ object PrefsStore {
         addedAt = if (o.isNull("addedAt")) null else o.optLong("addedAt")
     )
 
-    private fun settingsToJson(s: AppSettings, includeSecrets: Boolean = true) = JSONObject().apply {
+    private fun settingsToJson(s: AppSettings) = JSONObject().apply {
         put("deviceMode", s.deviceMode)
         put("theme", s.theme)
         put("darkMode", s.darkMode)
@@ -1564,7 +1553,6 @@ object PrefsStore {
         put("autoSkipOutro", s.autoSkipOutro)
         put("defaultOutroSec", s.defaultOutroSec)
         put("seekStep", s.seekStep)
-        put("bilingualSub", s.bilingualSub)
         put("defaultAudio", s.defaultAudio)
         put("defaultQuality", s.defaultQuality)
         put("aspectRatio", s.aspectRatio)
@@ -1585,16 +1573,6 @@ object PrefsStore {
         put("extensions", JSONObject().apply {
             put("adblock", s.extensions.adblock)
             put("aiUpscale", s.extensions.aiUpscale)
-            put("bilingualSub", s.extensions.bilingualSub)
-            put("aiDubEnabled", s.extensions.aiDubEnabled)
-            put("aiDubVoice", s.extensions.aiDubVoice)
-            put("aiDubBgVolume", s.extensions.aiDubBgVolume)
-            put("aiDubWorkerUrl", s.extensions.aiDubWorkerUrl)
-            if (includeSecrets) {
-                put("aiDubWhisperApiKey", s.extensions.aiDubWhisperApiKey)
-                put("aiDubLlmApiKey", s.extensions.aiDubLlmApiKey)
-            }
-            put("aiDubLlmModel", s.extensions.aiDubLlmModel)
         })
     }
 

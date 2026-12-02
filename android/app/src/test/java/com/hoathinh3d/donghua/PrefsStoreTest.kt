@@ -646,43 +646,27 @@ class PrefsStoreTest {
     }
 
     @Test
-    fun extensionSettings_aiDubFields_roundTripAndRedactKeysInCompactSyncCode() {
+    fun extensionSettings_roundTripAndCompactSyncCode() {
         val backing = InMemorySharedPrefs()
         PrefsStore.initForTest(backing)
         PrefsStore.saveSettings(
             AppSettings(
                 extensions = com.hoathinh3d.donghua.data.model.ExtensionSettings(
-                    adblock = true,
-                    aiUpscale = false,
-                    bilingualSub = true,
-                    aiDubEnabled = true,
-                    aiDubVoice = "male",
-                    aiDubBgVolume = 15,
-                    aiDubWorkerUrl = "http://192.168.1.88:8088",
-                    aiDubWhisperApiKey = "gsk_secret_whisper_123456",
-                    aiDubLlmApiKey = "AIzaSecretGemini7890",
-                    aiDubLlmModel = "gemini-2.0-flash"
+                    adblock = false,
+                    aiUpscale = true
                 )
             )
         )
 
         val loaded = PrefsStore.getSettings()
-        assertTrue(loaded.extensions.aiDubEnabled)
-        assertEquals("male", loaded.extensions.aiDubVoice)
-        assertEquals(15, loaded.extensions.aiDubBgVolume)
-        assertEquals("http://192.168.1.88:8088", loaded.extensions.aiDubWorkerUrl)
-        assertEquals("gsk_secret_whisper_123456", loaded.extensions.aiDubWhisperApiKey)
-        assertEquals("AIzaSecretGemini7890", loaded.extensions.aiDubLlmApiKey)
+        assertFalse(loaded.extensions.adblock)
+        assertTrue(loaded.extensions.aiUpscale)
 
         val syncCode = PrefsStore.exportCompactSyncCode()
         PrefsStore.initForTest(InMemorySharedPrefs())
         assertTrue(PrefsStore.importCompactSyncCode(syncCode))
         val restored = PrefsStore.getSettings()
-        assertTrue(restored.extensions.aiDubEnabled)
-        assertEquals("male", restored.extensions.aiDubVoice)
-        assertEquals(15, restored.extensions.aiDubBgVolume)
-        assertEquals("http://192.168.1.88:8088", restored.extensions.aiDubWorkerUrl)
-        assertEquals("", restored.extensions.aiDubWhisperApiKey)
-        assertEquals("", restored.extensions.aiDubLlmApiKey)
+        assertFalse(restored.extensions.adblock)
+        assertTrue(restored.extensions.aiUpscale)
     }
 }

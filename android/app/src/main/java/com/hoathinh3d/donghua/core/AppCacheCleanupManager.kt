@@ -167,9 +167,15 @@ object AppCacheCleanupManager {
             return
         }
         val wasPending = hasPendingExitCleanup(appCtx)
-        if (wasPending) {
-            clearDiskCachesBlocking(appCtx, keepPendingUpdateApk = false)
-        }
         markSessionActive(appCtx, true)
+        if (wasPending) {
+            // Đẩy dọn đĩa tồn đọng sang luồng nền để không làm khựng quá trình mở app trên MiTV4
+            Thread({
+                clearDiskCachesBlocking(appCtx, keepPendingUpdateApk = false)
+                markSessionActive(appCtx, true)
+            }, "hh3d-startup-cleanup").apply {
+                priority = Thread.MIN_PRIORITY
+            }.start()
+        }
     }
 }

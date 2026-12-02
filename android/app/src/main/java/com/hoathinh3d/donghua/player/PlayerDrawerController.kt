@@ -73,9 +73,6 @@ class PlayerDrawerController(
         fun onTogglePortraitLock()
         fun onSelectQuality(opt: QualityTrackOption)
         fun onSelectPlaybackSpeed(speed: Float)
-        fun aiDubStatusText(): String
-        fun onToggleAiDub()
-        fun onSelectAiDubVoice(voice: String)
     }
 
     fun render(activeDrawer: PlayerDrawerType) {
@@ -247,28 +244,6 @@ class PlayerDrawerController(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (6 * dp).toInt() }
-        )
-
-        val aiEnabled = callbacks.settings().extensions.aiDubEnabled
-        val aiDubQuickBtn = Button(context).apply {
-            text = if (aiEnabled) {
-                "AI Thuyết minh (Vietsub/Raw): Đang bật"
-            } else {
-                "AI Thuyết minh (Vietsub/Raw): Đang tắt"
-            }
-            isAllCaps = false
-            textSize = 12f
-            setTextColor(if (aiEnabled) textOnFill else Color.WHITE)
-            background = callbacks.drawerItemBackground(if (aiEnabled) accent else Color.parseColor("#151B26"))
-            isFocusable = true
-            setOnClickListener { callbacks.onToggleAiDub() }
-        }
-        drawerBinding.drawerContentContainer.addView(
-            aiDubQuickBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = (8 * dp).toInt() }
         )
 
@@ -332,59 +307,6 @@ class PlayerDrawerController(
         val subtitleOffsetMs = callbacks.subtitleOffsetMs()
 
         drawerBinding.txtDrawerTitle.text = "Chỉnh Phụ Đề & Phát"
-
-        val aiDubOn = settings.extensions.aiDubEnabled
-        drawerBinding.drawerContentContainer.addView(TextView(context).apply {
-            text = "Thuyết minh & Dịch Tiếng Việt AI"
-            setTextColor(accent)
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-        })
-        drawerBinding.drawerContentContainer.addView(TextView(context).apply {
-            text = callbacks.aiDubStatusText()
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
-            setPadding(0, (2 * dp).toInt(), 0, (4 * dp).toInt())
-        })
-        val aiToggleBtn = Button(context).apply {
-            text = if (aiDubOn) "AI Thuyết minh: Đang bật (Chạm để tắt)" else "AI Thuyết minh: Đang tắt (Chạm để bật)"
-            isAllCaps = false
-            setTextColor(if (aiDubOn) textOnFill else Color.WHITE)
-            background = callbacks.drawerItemBackground(if (aiDubOn) accent else Color.parseColor("#151B26"))
-            isFocusable = true
-            setOnClickListener { callbacks.onToggleAiDub() }
-        }
-        drawerBinding.drawerContentContainer.addView(
-            aiToggleBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (4 * dp).toInt() }
-        )
-        val aiVoiceRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, (6 * dp).toInt(), 0, (8 * dp).toInt())
-        }
-        val voices = listOf("female" to "Giọng Nữ", "male" to "Giọng Nam")
-        voices.forEachIndexed { idx, (vCode, vLbl) ->
-            val vActive = settings.extensions.aiDubVoice == vCode
-            val vBtn = Button(context).apply {
-                text = vLbl
-                isAllCaps = false
-                textSize = 11.5f
-                setTextColor(if (vActive) textOnFill else Color.WHITE)
-                background = callbacks.drawerItemBackground(if (vActive) accent else Color.parseColor("#151B26"))
-                isFocusable = true
-                setOnClickListener { callbacks.onSelectAiDubVoice(vCode) }
-            }
-            aiVoiceRow.addView(
-                vBtn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) marginStart = (6 * dp).toInt()
-                }
-            )
-        }
-        drawerBinding.drawerContentContainer.addView(aiVoiceRow)
 
         drawerBinding.drawerContentContainer.addView(TextView(context).apply {
             text = "Phụ đề rời & Hiển thị"

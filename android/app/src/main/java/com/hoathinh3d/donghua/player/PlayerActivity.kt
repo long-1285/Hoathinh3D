@@ -52,7 +52,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -225,7 +224,7 @@ class PlayerActivity : AppCompatActivity() {
     private var externalSubtitleRawText: String? = null
     private var externalSubtitleIsVtt = false
     private val audioDrc = AudioDrcController()
-    private var aiDubManager: AiDubManager? = null
+    private var builtInSubtitleEnabled = false
 
     private val openSubtitleLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -321,28 +320,6 @@ class PlayerActivity : AppCompatActivity() {
         skipIntroSec = PrefsStore.getMovieSkipIntroSec(movie.id)
         skipOutroSec = PrefsStore.getMovieSkipOutroSec(movie.id, settings)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        aiDubManager = AiDubManager(
-            context = this,
-            scope = lifecycleScope,
-            cacheDir = cacheDir,
-            onStatusChanged = {
-                if (activeDrawer == PlayerDrawerType.PLAYBACK_SETTINGS || activeDrawer == PlayerDrawerType.SOURCES) {
-                    renderDrawer()
-                }
-            },
-            onLiveSubtitleText = { text ->
-                if (text.isNullOrBlank()) {
-                    binding.txtLiveAiSubtitle.visibility = View.GONE
-                } else {
-                    binding.txtLiveAiSubtitle.text = text
-                    binding.txtLiveAiSubtitle.visibility = View.VISIBLE
-                }
-            },
-            onDuckVolume = { vol ->
-                exoPlayer?.volume = vol.coerceIn(0.05f, 1.0f)
-            },
-            onNotifyMessage = { msg -> showToast(msg) }
-        ).also { it.updateConfig(settings.extensions) }
         intent.getStringExtra(EXTRA_STORYBOARD_URL)?.trim()?.takeIf { it.isNotEmpty() }?.let { sbUrl ->
             loadStoryboardVtt(sbUrl)
         }
@@ -400,7 +377,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun setupDeviceAdaptiveUi() {
-        binding.bilingualSubBanner.visibility = View.GONE
         binding.txtSkipIntroSec.text = "+${skipIntroSec}s"
 
         if (settings.extensions.aiUpscale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -618,7 +594,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.verticalGestureFill.setBackgroundColor(accent)
         binding.seekPreviewTime.setTextColor(accent)
         binding.txtSeekThumbTime.setTextColor(accent)
-        binding.txtBilingualSubHeading.setTextColor(accent)
         autoNextOverlayBinding?.let { styleAutoNextOverlayBinding(it) }
         drawerBinding?.let { styleDrawerBinding(it) }
     }
@@ -709,13 +684,8 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onToggleBuiltInSubtitle() {
                     val curDisabled = trackSelector?.parameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
-                    val nextEnable = curDisabled || !(settings.extensions.bilingualSub || settings.bilingualSub)
-                    settings = PrefsStore.saveSettings(
-                        settings.copy(
-                            bilingualSub = nextEnable,
-                            extensions = settings.extensions.copy(bilingualSub = nextEnable)
-                        )
-                    )
+                    val nextEnable = curDisabled || !builtInSubtitleEnabled
+                    builtInSubtitleEnabled = nextEnable
                     trackSelector?.let { ts ->
                         val b = ts.buildUponParameters()
                         b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !nextEnable)
@@ -818,28 +788,6 @@ class PlayerActivity : AppCompatActivity() {
                     binding.btnQuickSpeed.text = PlayerUtils.formatSpeedChip(speed)
                     closeDrawer()
                     showToast("Tốc độ phát: ${speed}x")
-                }
-
-                override fun aiDubStatusText(): String = aiDubManager?.currentStatusText() ?: "Đang tắt"
-
-                override fun onToggleAiDub() {
-                    val next = !settings.extensions.aiDubEnabled
-                    settings = PrefsStore.saveSettings(
-                        settings.copy(extensions = settings.extensions.copy(aiDubEnabled = next))
-                    )
-                    aiDubManager?.updateConfig(settings.extensions)
-                    renderDrawer()
-                    showToast(if (next) "Đã bật Thuyết minh & Dịch Tiếng Việt AI" else "Đã tắt Thuyết minh AI")
-                }
-
-                override fun onSelectAiDubVoice(voice: String) {
-                    val safeVoice = if (voice == "male") "male" else "female"
-                    settings = PrefsStore.saveSettings(
-                        settings.copy(extensions = settings.extensions.copy(aiDubVoice = safeVoice))
-                    )
-                    aiDubManager?.updateConfig(settings.extensions)
-                    renderDrawer()
-                    showToast(if (safeVoice == "male") "Giọng AI: Nam trầm ấm" else "Giọng AI: Nữ truyền cảm")
                 }
             }
         )
@@ -989,7 +937,6 @@ class PlayerActivity : AppCompatActivity() {
             },
             onCommitSeek = { targetMs ->
                 exoPlayer?.seekTo(targetMs)
-                aiDubManager?.onSeek(targetMs)
             }
         )
     }
@@ -1012,18 +959,18 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun initExoPlayer() {
-        val biOn = settings.extensions.bilingualSub || settings.bilingualSub
+        val subOn = builtInSubtitleEnabled || externalSubtitleUri != null
+        val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this@PlayerActivity)
         val adaptiveFactory = AdaptiveTrackSelection.Factory(
-            4_000,  // Tăng độ nét nhanh hơn khi mạng ổn (4s)
-            10_000, // Hạ mượt khi băng thông giảm
+            if (isUltraLow) 6_000 else 4_000, // TV yếu giữ mức ổn định lâu hơn trước khi nâng nét
+            10_000,
             10_000,
             0.75f
         )
         val ts = DefaultTrackSelector(this, adaptiveFactory).apply {
             val builder = buildUponParameters()
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !biOn)
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn)
             val isBestPreset = PlayerUtils.isBestQualityPreset(settings.defaultQuality)
-            val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this@PlayerActivity)
             val presetMaxH = PlayerUtils.maxHeightForQualityPreset(settings.defaultQuality)
             val deviceCapH = DeviceProfileResolver.recommendedMaxVideoHeight(this@PlayerActivity, presetMaxH)
             builder.setForceHighestSupportedBitrate(isBestPreset && !(isUltraLow && presetMaxH == null))
@@ -1032,6 +979,10 @@ class PlayerActivity : AppCompatActivity() {
                 if (presetMaxH != null && maxH < presetMaxH) {
                     showToast("Tối ưu giải mã mượt tới ${maxH}p cho cấu hình thiết bị này")
                 }
+            }
+            if (isUltraLow && presetMaxH == null) {
+                // Chặn stream 1080p bitrate quá nặng gây rớt khung hình trên GPU Mali-450
+                builder.setMaxVideoBitrate(10_000_000)
             }
             setParameters(builder)
         }
@@ -1107,7 +1058,6 @@ class PlayerActivity : AppCompatActivity() {
                         }
                         updatePlayPauseButton()
                         val epKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
-                        aiDubManager?.onPauseOrStop()
                         if (settings.autoNext &&
                             currentEpIdx < totalEpisodesCount() - 1 &&
                             outroCancelledEpKey != epKey
@@ -1125,19 +1075,6 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updatePlayPauseButton()
-                if (!isPlaying) {
-                    aiDubManager?.onPauseOrStop()
-                }
-            }
-
-            override fun onCues(cueGroup: CueGroup) {
-                val posMs = exoPlayer?.currentPosition ?: 0L
-                val line = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" ")
-                if (line.isNotEmpty()) {
-                    aiDubManager?.onLiveTrackCueText(line, posMs, playbackSpeed)
-                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -1319,7 +1256,6 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(sb: SeekBar?) {
                 isUserDraggingSeekBar = true
                 seekBarDragOriginMs = exoPlayer?.currentPosition ?: 0L
-                aiDubManager?.onPauseOrStop()
                 wakeHud()
                 val dur = exoPlayer?.duration ?: 0L
                 if (dur > 0L && sb != null) {
@@ -1335,7 +1271,6 @@ class PlayerActivity : AppCompatActivity() {
                 if (dur > 0L && sb != null) {
                     val targetMs = (dur * sb.progress) / 1000L
                     exoPlayer?.seekTo(targetMs)
-                    aiDubManager?.onSeek(targetMs)
                 }
             }
         })
@@ -1562,7 +1497,6 @@ class PlayerActivity : AppCompatActivity() {
     private fun loadCurrentEpisodeStream() {
         loadEpisodeJob?.cancel()
         cancelAutoNextCountdown()
-        aiDubManager?.onPauseOrStop()
 
         val epItem = currentEpisodeItem()
         val epNum = currentEpisodeNum()
@@ -1570,7 +1504,6 @@ class PlayerActivity : AppCompatActivity() {
         streamLoadStartedAtMs = System.currentTimeMillis()
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
-        binding.bilingualSubTitleZh.text = "${movie.title} • $epTitle • ${srv?.serverName ?: "ExoPlayer"}"
         val hasNextEp = safeEpIdx() < totalEpisodesCount() - 1
         binding.btnActionNextEp.isEnabled = true
         binding.btnActionNextEp.isFocusable = true
@@ -1659,9 +1592,6 @@ class PlayerActivity : AppCompatActivity() {
                                 }.getOrNull()
                                 if (!rawSub.isNullOrBlank()) {
                                     externalSubtitleRawText = rawSub
-                                    withContext(Dispatchers.Main) {
-                                        aiDubManager?.updateRawSubtitleText(rawSub)
-                                    }
                                 }
                             }
                         }
@@ -1792,14 +1722,6 @@ class PlayerActivity : AppCompatActivity() {
             player.seekTo(targetSeekMs)
         }
         player.playWhenReady = true
-        aiDubManager?.attachEpisodeContext(
-            movieSlug = movie.slug ?: movie.id,
-            episodeNum = currentEpisodeNum(),
-            streamUrl = streamUrl,
-            streamHeaders = HlsCacheProvider.resolveHeadersForUrl(streamUrl),
-            rawSubtitleText = externalSubtitleRawText,
-            isNativeDubbed = MovieRepository.isDubbedServerName(currentServer()?.serverName)
-        )
     }
 
     private fun attachExternalSubtitle(uri: Uri) {
@@ -1815,17 +1737,12 @@ class PlayerActivity : AppCompatActivity() {
         subtitleOffsetMs = 0L
         externalSubtitleRawText = null
         externalSubtitleIsVtt = mime == MimeTypes.TEXT_VTT
+        builtInSubtitleEnabled = true
         trackSelector?.let { ts ->
             val b = ts.buildUponParameters()
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             ts.setParameters(b)
         }
-        settings = PrefsStore.saveSettings(
-            settings.copy(
-                bilingualSub = true,
-                extensions = settings.extensions.copy(bilingualSub = true)
-            )
-        )
         val resumePos = exoPlayer?.currentPosition ?: -1L
         if (currentActiveM3u8.isNotBlank()) {
             playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = resumePos)
@@ -1844,7 +1761,6 @@ class PlayerActivity : AppCompatActivity() {
                     externalSubtitleRawText = raw
                     externalSubtitleIsVtt = raw.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
                         mime == MimeTypes.TEXT_VTT
-                    aiDubManager?.updateRawSubtitleText(raw)
                     if (activeDrawer == PlayerDrawerType.PLAYBACK_SETTINGS) renderDrawer()
                 }
             }
@@ -1977,7 +1893,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchToServer(nextIdx: Int) {
-        aiDubManager?.onPauseOrStop()
         persistWatchProgressNow()
         val curPosMs = exoPlayer?.currentPosition ?: 0L
         if (curPosMs > 5_000L) {
@@ -1993,7 +1908,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchToEpisode(nextIdx: Int) {
-        aiDubManager?.onPauseOrStop()
         persistWatchProgressNow()
         initialResumeSec = -1.0
         pendingResumeSeekMs = -1L
@@ -2014,7 +1928,6 @@ class PlayerActivity : AppCompatActivity() {
             autoSkippedEpKey = epKey
             val targetMs = skipIntroSec * 1000L
             exoPlayer?.seekTo(targetMs)
-            aiDubManager?.onSeek(targetMs)
             hasSkippedIntro = true
             hideSkipIntroPillImmediate()
             showToast("Auto Skip Intro: Đã nhảy qua +${skipIntroSec}s mở đầu")
@@ -2027,7 +1940,6 @@ class PlayerActivity : AppCompatActivity() {
         val target = maxOf(player.currentPosition + skipMs, skipMs)
             .coerceAtMost(if (player.duration > 0) player.duration else Long.MAX_VALUE)
         player.seekTo(target)
-        aiDubManager?.onSeek(target)
         hasSkippedIntro = true
         hideSkipIntroPillImmediate()
         showToast("Đã bỏ qua mở đầu (+${skipIntroSec}s)")
@@ -2091,10 +2003,8 @@ class PlayerActivity : AppCompatActivity() {
         val player = exoPlayer ?: return
         if (player.isPlaying) {
             player.pause()
-            aiDubManager?.onPauseOrStop()
         } else {
             player.play()
-            aiDubManager?.onSeek(player.currentPosition.coerceAtLeast(0L))
         }
         updatePlayPauseButton()
     }
@@ -2102,8 +2012,12 @@ class PlayerActivity : AppCompatActivity() {
     private fun preResolveNextEpisode() {
         val nextIdx = safeEpIdx() + 1
         val nextEp = episodesList().getOrNull(nextIdx) ?: return
+        if (resolvedStreams.size > 48) {
+            resolvedStreams.clear()
+        }
         if (nextEp.linkM3u8.isNotBlank()) {
             lifecycleScope.launch {
+                delay(1_200L)
                 HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, nextEp.linkM3u8)
             }
             return
@@ -2113,6 +2027,8 @@ class PlayerActivity : AppCompatActivity() {
         val wpBaseUrl = nextEp.wpBaseUrl ?: YanHh3dScraper.YAN_BASE
         val wpServerSv = nextEp.wpServerSv ?: "1"
         val wpPageUrl = nextEp.wpPageUrl ?: nextEp.yanPageUrl
+        val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this)
+        val preloadDelayMs = if (isUltraLow) 1_800L else 1_000L
         if (wpServerType in setOf(
                 Phim500SourceProvider.SERVER_TYPE_500PHIM,
                 NguonCSourceProvider.SERVER_TYPE_NGUONC,
@@ -2132,12 +2048,14 @@ class PlayerActivity : AppCompatActivity() {
                 if (existing.linkM3u8.isNotBlank()) {
                     HlsCacheProvider.registerStreamHeaders(existing.linkM3u8, existing.headers)
                     lifecycleScope.launch {
+                        delay(preloadDelayMs)
                         HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                     }
                 }
                 return
             }
             lifecycleScope.launch {
+                delay(preloadDelayMs)
                 runCatching {
                     val res = when (wpServerType) {
                         Phim500SourceProvider.SERVER_TYPE_500PHIM -> Phim500SourceProvider.resolveStreamResult(playUrl)
@@ -2160,12 +2078,14 @@ class PlayerActivity : AppCompatActivity() {
             if (existing != null) {
                 if (existing.linkM3u8.isNotBlank()) {
                     lifecycleScope.launch {
+                        delay(preloadDelayMs)
                         HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                     }
                 }
                 return
             }
             lifecycleScope.launch {
+                delay(preloadDelayMs)
                 runCatching {
                     val res = YanHh3dNowScraper.resolveStream(wpPageUrl!!, wpServerType, wpBaseUrl)
                     if (res.linkM3u8.isNotBlank()) {
@@ -2187,6 +2107,7 @@ class PlayerActivity : AppCompatActivity() {
         if (existing != null) {
             if (existing.linkM3u8.isNotBlank()) {
                 lifecycleScope.launch {
+                    delay(preloadDelayMs)
                     HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                 }
             }
@@ -2194,6 +2115,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
+            delay(preloadDelayMs)
             runCatching {
                 val res = YanHh3dScraper.resolveStream(
                     baseUrl = wpBaseUrl,
@@ -2223,7 +2145,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun seekByStep(deltaSec: Int) {
         val player = exoPlayer ?: return
-        aiDubManager?.onPauseOrStop()
         seekCoalescer?.seekBy(
             deltaMs = deltaSec * 1000L,
             currentPosMs = player.currentPosition,
@@ -2280,11 +2201,6 @@ class PlayerActivity : AppCompatActivity() {
         val posSec = posMs / 1000L
         maybeShowSkipIntroForFiveSeconds(posSec)
         maybeTriggerOutroAutoNext(posMs, durMs)
-        aiDubManager?.onPlaybackTick(
-            posMs,
-            player.isPlaying && activeDrawer == PlayerDrawerType.NONE,
-            playbackSpeed
-        )
 
         // Update live resolution badge when HUD is visible (tốc độ nguồn phát đã được bỏ theo yêu cầu)
         if (showHud) {
@@ -2505,7 +2421,6 @@ class PlayerActivity : AppCompatActivity() {
         if (activeDrawer == type) {
             closeDrawer()
         } else {
-            aiDubManager?.onPauseOrStop()
             if (activeDrawer == PlayerDrawerType.NONE) {
                 val cur = currentFocus
                 val drawerRoot = drawerBinding?.playerDrawer
@@ -2522,10 +2437,6 @@ class PlayerActivity : AppCompatActivity() {
         activeDrawer = PlayerDrawerType.NONE
         drawerBinding?.playerDrawer?.visibility = View.GONE
         binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        val player = exoPlayer
-        if (player != null && player.isPlaying) {
-            aiDubManager?.onSeek(player.currentPosition.coerceAtLeast(0L))
-        }
         val prev = lastFocusedBeforeDrawer
         lastFocusedBeforeDrawer = null
         binding.hudContainer.post {
@@ -2658,7 +2569,6 @@ class PlayerActivity : AppCompatActivity() {
             if (dur > 0L) {
                 val targetMs = (dur * (digit * 0.1)).toLong()
                 exoPlayer?.seekTo(targetMs)
-                aiDubManager?.onSeek(targetMs)
                 return true
             }
         }
@@ -3037,7 +2947,6 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         mainHandler.removeCallbacks(progressTicker)
-        aiDubManager?.onPauseOrStop()
         persistWatchProgressNow()
         PrefsStore.flushPendingWrites()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) return
@@ -3047,8 +2956,6 @@ class PlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeToast?.cancel()
         activeToast = null
-        aiDubManager?.release()
-        aiDubManager = null
         persistWatchProgressNow()
         PrefsStore.flushPendingWrites()
         cancelUnlockHideTimer()

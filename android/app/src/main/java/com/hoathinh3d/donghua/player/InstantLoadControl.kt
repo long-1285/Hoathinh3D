@@ -16,13 +16,14 @@ object InstantLoadControl {
         val isUltraLowRam = totalRamMb <= 1800L
         val isLowRam = totalRamMb <= 2560L
 
-        val minBufferMs = if (isUltraLowRam) 8_000 else 10_000
+        val minBufferMs = if (isUltraLowRam) 7_500 else 10_000
         val maxBufferMs = when {
-            isUltraLowRam -> 20_000
-            isLowRam -> 32_000
+            isUltraLowRam -> 18_000
+            isLowRam -> 30_000
             else -> 48_000
         }
-        val backBufferMs = if (isUltraLowRam) 12_000 else 25_000
+        val backBufferMs = if (isUltraLowRam) 10_000 else 25_000
+        val startBufferMs = if (isUltraLowRam) 400 else 450
         val targetBufferBytes = when {
             isUltraLowRam -> 20 * 1024 * 1024 // 20 MB safe for 1.6GB 32-bit MiTV4
             isLowRam -> 34 * 1024 * 1024      // 34 MB safe for 2.5GB Android TV Box
@@ -34,8 +35,8 @@ object InstantLoadControl {
             .setBufferDurationsMs(
                 minBufferMs,
                 maxBufferMs,
-                500,    // bufferForPlaybackMs (instant start)
-                500     // bufferForPlaybackAfterRebufferMs (instant exit from buffering on seek)
+                startBufferMs, // instant start
+                500            // instant exit from buffering on seek
             )
             .setBackBuffer(backBufferMs, true)
             .setTargetBufferBytes(targetBufferBytes)
