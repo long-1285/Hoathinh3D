@@ -849,6 +849,15 @@ object YanHh3dScraper {
             Regex("""<div[^>]+class=["'][^"']*description[^"']*["'][^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
         )
         val descMatch = descRegexes.firstNotNullOfOrNull { it.find(detailHtml)?.groupValues?.getOrNull(1) }
+        val metaDoc = Jsoup.parse(detailHtml)
+        val parsedTitle = metaDoc.selectFirst("h2.film-name, h1.film-name, h1")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: metaDoc.selectFirst("meta[property=og:title]")?.attr("content")
+                ?.replace(Regex("""\s+(?:thuyết minh|vietsub).*$""", RegexOption.IGNORE_CASE), "")
+                ?.trim()
+        val parsedGenres = metaDoc.select(".item-cate a, a[href*='/the-loai/']")
+            .mapNotNull { it.text().trim().takeIf { g -> g.isNotBlank() } }
+            .distinct()
         val description = if (!descMatch.isNullOrBlank()) decodeHtmlEntities(descMatch) else fallbackDesc
 
         // Strategy 1: Halim server blocks
@@ -929,7 +938,15 @@ object YanHh3dScraper {
                     }
                 }
                 val maxEp = groups.maxOfOrNull { it.episodes.size } ?: 1
-                return MovieDetailResult(groups, description, null, maxEp, maxEp) to sampleHref
+                return MovieDetailResult(
+                    serverGroups = groups,
+                    description = description,
+                    poster = null,
+                    totalEp = maxEp,
+                    latestEp = maxEp,
+                    title = parsedTitle,
+                    genres = parsedGenres
+                ) to sampleHref
             }
         }
 
@@ -1031,7 +1048,15 @@ object YanHh3dScraper {
             ).find(detailHtml)?.groupValues?.getOrNull(1)
         val latest = maxOf(highestEp, tickParsed?.latestEp ?: 0)
         val total = maxOf(highestEp, tickParsed?.totalEp ?: 0)
-        return MovieDetailResult(serverGroups, description, posterUrl, total, latest) to parsedEps.last().href
+        return MovieDetailResult(
+            serverGroups = serverGroups,
+            description = description,
+            poster = posterUrl,
+            totalEp = total,
+            latestEp = latest,
+            title = parsedTitle,
+            genres = parsedGenres
+        ) to parsedEps.last().href
     }
 
     suspend fun fetchMovieDetail(

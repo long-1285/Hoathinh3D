@@ -960,13 +960,10 @@ object YanHh3dNowScraper {
         val kw = title?.takeIf { it.isNotBlank() } ?: slug.replace('-', ' ')
         if (kw.isBlank()) return null
         val candidates = searchMovies(kw, cleanBase)
-        val normTarget = VietnameseSearch.removeVietnameseTones(title ?: kw)
+        val expectedLabel = title?.takeIf { it.isNotBlank() } ?: kw
         val exact = candidates.firstOrNull { m ->
-            m.slug == slug || (normTarget.isNotEmpty() && VietnameseSearch.removeVietnameseTones(m.title) == normTarget)
-        } ?: candidates.firstOrNull { m ->
-            val cn = VietnameseSearch.removeVietnameseTones(m.title)
-            normTarget.isNotEmpty() && cn.startsWith(normTarget) && !cn.contains("ova") && !cn.contains("movie")
-        } ?: candidates.firstOrNull()
+            (m.slug == slug || MovieRepository.isExactCrossSourceTitleMatch(expectedLabel, m.title, m.originalTitle))
+        }
         val matchedUrl = exact?.yanUrl ?: return null
         return matchedUrl to ""
     }
@@ -1105,7 +1102,11 @@ object YanHh3dNowScraper {
                 description = description.ifBlank { null },
                 poster = poster?.ifBlank { null },
                 totalEp = if (outTotal > 0) outTotal else null,
-                latestEp = if (outLatest > 0) outLatest else null
+                latestEp = if (outLatest > 0) outLatest else null,
+                title = meta.title.ifBlank { null },
+                originTitle = meta.originTitle.ifBlank { null },
+                genres = meta.genres,
+                countries = meta.countries
             )
             if (out.serverGroups.isNotEmpty()) setCache(cacheKey, out)
             out

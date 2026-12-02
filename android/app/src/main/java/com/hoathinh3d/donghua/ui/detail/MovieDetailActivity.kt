@@ -432,8 +432,10 @@ class MovieDetailActivity : AppCompatActivity() {
         val currentSrv = if (activeGroupIndices.isNotEmpty()) serverGroups.getOrNull(activeServerIdx) else null
 
         val eps = currentSrv?.episodes.orEmpty()
+        val noDirectStreamOnLoadedMovie = !isDetailLoading && serverGroups.isNotEmpty() && visibleServerIndices.isEmpty()
         val totalEpCount = when {
             eps.isNotEmpty() -> eps.size
+            noDirectStreamOnLoadedMovie -> 0
             activeGroupIndices.isEmpty() && visibleServerIndices.isNotEmpty() -> 0
             else -> maxOf(movie.latestEp, 1)
         }
@@ -579,6 +581,12 @@ class MovieDetailActivity : AppCompatActivity() {
 
         // Thông báo trạng thái khi 1 trong 2 nguồn chưa có bản dịch/thuyết minh
         when {
+            noDirectStreamOnLoadedMovie -> {
+                binding.txtAudioServerNotice.text =
+                    "Phim này trên nguồn hiện tại chỉ có liên kết nhúng mã hóa, chưa có luồng phát trực tiếp (.m3u8/.mp4)."
+                binding.txtAudioServerNotice.setTextColor(p.textMuted)
+                binding.txtAudioServerNotice.visibility = View.VISIBLE
+            }
             activeGroupIndices.isEmpty() && visibleServerIndices.isNotEmpty() -> {
                 val missingName = if (selectedAudioIsDub) "Thuyết Minh" else "Vietsub"
                 val availName = if (selectedAudioIsDub) "Vietsub" else "Thuyết Minh"
@@ -789,6 +797,14 @@ class MovieDetailActivity : AppCompatActivity() {
     }
 
     private fun openPlayer(episode: Int, serverIdx: Int, resumeTimeSec: Double = -1.0) {
+        if (!isDetailLoading && serverGroups.isNotEmpty() && MovieRepository.visibleServerIndices(serverGroups, serverIdx).isEmpty()) {
+            Toast.makeText(
+                this,
+                "Phim này chưa có luồng phát trực tiếp (.m3u8/.mp4) trên nguồn hiện tại",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         val resolvedServerIdx = MovieRepository.resolveServerIdxForEpisode(
             serverGroups = serverGroups,
             preferredServerIdx = serverIdx,

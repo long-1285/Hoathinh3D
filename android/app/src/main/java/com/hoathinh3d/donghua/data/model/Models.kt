@@ -232,7 +232,11 @@ data class MovieDetailResult(
     val description: String? = null,
     val poster: String? = null,
     val totalEp: Int? = null,
-    val latestEp: Int? = null
+    val latestEp: Int? = null,
+    val title: String? = null,
+    val originTitle: String? = null,
+    val genres: List<String> = emptyList(),
+    val countries: List<String> = emptyList()
 ) : Serializable
 
 enum class CatalogAudioFilter(val wireValue: String, val label: String) {

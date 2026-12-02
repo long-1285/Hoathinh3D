@@ -23,6 +23,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import java.text.Normalizer
+import java.util.Locale
 
 object MovieRepository {
     private const val CACHE_TTL_MS = 2L * 60L * 60L * 1000L
@@ -369,6 +371,160 @@ object MovieRepository {
     private fun canonicalSlugKey(movie: DonghuaMovie): String {
         val raw = movie.slug?.takeIf { it.isNotBlank() } ?: movie.id
         return raw.trim().trimEnd('/').lowercase()
+    }
+
+    private val DIACRITIC_ORDER_NORMALIZATIONS = listOf(
+        "oà" to "òa", "oá" to "óa", "oả" to "ỏa", "oã" to "õa", "oạ" to "ọa",
+        "oè" to "òe", "oé" to "óe", "oẻ" to "ỏe", "oẽ" to "õe", "oẹ" to "ọe",
+        "uỳ" to "ùy", "uý" to "úy", "uỷ" to "ủy", "uỹ" to "ũy", "uỵ" to "ụy"
+    )
+
+    fun normalizeTitleKeepingDiacritics(title: String?): String {
+        if (title.isNullOrBlank()) return ""
+        var s = Normalizer.normalize(title, Normalizer.Form.NFC)
+            .lowercase(Locale.ROOT)
+        for ((oldForm, newForm) in DIACRITIC_ORDER_NORMALIZATIONS) {
+            if (s.contains(oldForm)) s = s.replace(oldForm, newForm)
+        }
+        s = stripSeasonAndAudioTags(s)
+        val cleaned = StringBuilder(s.length)
+        var lastSpace = true
+        for (ch in s) {
+            if (ch.isLetterOrDigit()) {
+                cleaned.append(ch)
+                lastSpace = false
+            } else if (!lastSpace) {
+                cleaned.append(' ')
+                lastSpace = true
+            }
+        }
+        return cleaned.toString().trim()
+    }
+
+    private fun hasVietnameseDiacritics(normalizedTitle: String): Boolean {
+        if (normalizedTitle.isBlank()) return false
+        return normalizedTitle != VietnameseSearch.removeVietnameseTones(normalizedTitle)
+    }
+
+    fun isAnimationGenreList(
+        genres: List<String>,
+        sources: List<String> = emptyList(),
+        studio: String? = null
+    ): Boolean {
+        val srcLow = sources.joinToString(" ").lowercase()
+        if (srcLow.contains("yanhh3d")) return true
+        val combined = (genres + listOfNotNull(studio)).joinToString(" ").lowercase()
+        return combined.contains("hoạt hình") ||
+            combined.contains("hoat hinh") ||
+            combined.contains("anime") ||
+            combined.contains("donghua") ||
+            combined.contains("tu tiên") ||
+            combined.contains("tu tien") ||
+            combined.contains("tiên hiệp") ||
+            combined.contains("tien hiep") ||
+            combined.contains("huyền huyễn") ||
+            combined.contains("huyen huyen") ||
+            Regex("""\b(?:3d|2d)\b""").containsMatchIn(combined)
+    }
+
+    private fun isNonAnimationLiveActionHint(
+        genres: List<String>,
+        countries: List<String>,
+        candidateSourceId: String
+    ): Boolean {
+        if (isAnimationGenreList(genres)) return false
+        val cLow = countries.joinToString(" ").lowercase()
+        if (cLow.contains("việt nam") || cLow.contains("viet nam") ||
+            cLow.contains("thái lan") || cLow.contains("thai lan") ||
+            cLow.contains("ấn độ") || cLow.contains("an do") ||
+            cLow.contains("philippines")
+        ) {
+            return true
+        }
+        val isMixedCatalogSource = candidateSourceId.equals(KKPhimSourceProvider.SOURCE_ID, ignoreCase = true) ||
+            candidateSourceId.equals(Phim500SourceProvider.SOURCE_ID, ignoreCase = true) ||
+            candidateSourceId.equals(NguonCSourceProvider.SOURCE_ID, ignoreCase = true)
+        return isMixedCatalogSource && genres.isNotEmpty()
+    }
+
+    fun isExactCrossSourceTitleMatch(
+        expectedTitle: String?,
+        candidateTitle: String?,
+        candidateOriginTitle: String? = null,
+        expectedOriginTitle: String? = null
+    ): Boolean {
+        val expRaw = expectedTitle?.trim().orEmpty()
+        val candRaw = candidateTitle?.trim().orEmpty()
+        if (expRaw.isBlank() || candRaw.isBlank()) return false
+
+        val expPlain = VietnameseSearch.removeVietnameseTones(stripSeasonAndAudioTags(expRaw))
+        val candPlain = VietnameseSearch.removeVietnameseTones(stripSeasonAndAudioTags(candRaw))
+        val expFullPlain = VietnameseSearch.removeVietnameseTones(expRaw)
+        val candFullPlain = VietnameseSearch.removeVietnameseTones(candRaw)
+
+        val expOrigClean = expectedOriginTitle?.let {
+            val idx = it.indexOf("•")
+            if (idx >= 0) it.substring(idx + 1).trim() else it.trim()
+        }.orEmpty()
+        val expOrigPlain = VietnameseSearch.removeVietnameseTones(stripSeasonAndAudioTags(expOrigClean))
+        val candOrigPlain = VietnameseSearch.removeVietnameseTones(stripSeasonAndAudioTags(candidateOriginTitle.orEmpty()))
+
+        val plainMatches = (expPlain.isNotEmpty() && expPlain == candPlain) ||
+            (expFullPlain.isNotEmpty() && expFullPlain == candFullPlain) ||
+            (expOrigPlain.length >= 4 && candOrigPlain.length >= 4 &&
+                (expOrigPlain == candOrigPlain || expOrigPlain == candPlain || expPlain == candOrigPlain))
+        if (!plainMatches) return false
+
+        // Nếu cả 2 bên đều có dấu tiếng Việt thì dấu thanh phải khớp nhau (chặn "Hoả Vượng" != "Hoa Vương")
+        val expDiac = normalizeTitleKeepingDiacritics(expRaw)
+        val candDiac = normalizeTitleKeepingDiacritics(candRaw)
+        if (hasVietnameseDiacritics(expDiac) && hasVietnameseDiacritics(candDiac) && expDiac != candDiac) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Ngăn ghép nhầm phim khác hoàn toàn ở nguồn khác chỉ vì trùng slug không dấu
+     * (VD: Hoạt Hình 3D "Hoả Vượng" [hoa-vuong] vs phim bộ Việt Nam "Hoa Vương" [hoa-vuong] hay "Hoa Vương Hải Tặc").
+     */
+    fun isCompatibleCrossSourceDetail(
+        expectedMovie: DonghuaMovie?,
+        candidateTitle: String?,
+        candidateOriginTitle: String? = null,
+        candidateGenres: List<String> = emptyList(),
+        candidateCountries: List<String> = emptyList(),
+        candidateSourceId: String = ""
+    ): Boolean {
+        if (expectedMovie == null) return true
+        if (candidateSourceId.isNotBlank()) {
+            val sameOriginSource = expectedMovie.sources.any { it.equals(candidateSourceId, ignoreCase = true) } ||
+                expectedMovie.wpSources?.any { it.sourceName.equals(candidateSourceId, ignoreCase = true) } == true
+            if (sameOriginSource) return true
+        }
+
+        if (!candidateTitle.isNullOrBlank() &&
+            !isExactCrossSourceTitleMatch(
+                expectedTitle = expectedMovie.title,
+                candidateTitle = candidateTitle,
+                candidateOriginTitle = candidateOriginTitle,
+                expectedOriginTitle = expectedMovie.originalTitle
+            )
+        ) {
+            return false
+        }
+
+        val expIsAnim = isAnimationGenreList(expectedMovie.genres, expectedMovie.sources, expectedMovie.studio)
+        if (expIsAnim) {
+            if (isNonAnimationLiveActionHint(candidateGenres, candidateCountries, candidateSourceId)) {
+                return false
+            }
+        } else if (candidateSourceId.equals("YanHH3D", ignoreCase = true) ||
+            candidateSourceId.equals("YanHH3DNow", ignoreCase = true)
+        ) {
+            return false
+        }
+        return true
     }
 
     private fun baseSlugWithoutAudioSuffix(slugKey: String): String {
@@ -1278,7 +1434,7 @@ object MovieRepository {
         val allSources = runCatching { PrefsStore.getSources() }.getOrDefault(InitialData.DEFAULT_BUILT_IN_SOURCES)
         val enabledIds = allSources.filter { it.enabled }.map { it.id }.sorted().joinToString(",")
         val cwSig = movie?.customWebUrl.orEmpty()
-        val cacheKey = "detail_v6_${slug.ifBlank { movie?.id ?: "" }}_${enabledIds.hashCode()}_${cwSig.hashCode()}"
+        val cacheKey = "detail_v7_${slug.ifBlank { movie?.id ?: "" }}_${enabledIds.hashCode()}_${cwSig.hashCode()}"
         getCached<MovieDetailResult>(cacheKey)?.let { cached ->
             if (cached.serverGroups.isNotEmpty()) {
                 onFastReady?.invoke(cached)
@@ -1286,7 +1442,8 @@ object MovieRepository {
             }
         }
 
-        val targetNormTitle = movie?.title?.let { VietnameseSearch.removeVietnameseTones(it) }.orEmpty()
+        val isExpectedAnim = movie == null || isAnimationGenreList(movie.genres, movie.sources, movie.studio)
+
         val isPhim500Movie = movie?.sources?.contains(Phim500SourceProvider.SOURCE_ID) == true ||
             movie?.sources?.contains(Phim500SourceProvider.SOURCE_NAME) == true ||
             movie?.wpSources?.any { it.baseUrl.contains("500phim.net", ignoreCase = true) } == true
@@ -1321,8 +1478,23 @@ object MovieRepository {
             var latestEp = 0
             var fastEmitted = false
 
-            suspend fun onProviderPart(part: MovieDetailResult, filterDirectOnly: Boolean = false) {
+            suspend fun onProviderPart(
+                part: MovieDetailResult,
+                sourceId: String,
+                filterDirectOnly: Boolean = false
+            ) {
                 if (part.serverGroups.isEmpty()) return
+                if (!isCompatibleCrossSourceDetail(
+                        expectedMovie = movie,
+                        candidateTitle = part.title,
+                        candidateOriginTitle = part.originTitle,
+                        candidateGenres = part.genres,
+                        candidateCountries = part.countries,
+                        candidateSourceId = sourceId
+                    )
+                ) {
+                    return
+                }
                 val groupsToAdd = if (filterDirectOnly) {
                     part.serverGroups.filter { isDirectStreamServer(it) }.ifEmpty { part.serverGroups }
                 } else {
@@ -1358,29 +1530,29 @@ object MovieRepository {
                 async {
                     if (slug.isNotBlank() && (isPhim500Movie || isPhim500Enabled)) {
                         val res = withTimeoutOrNull(6500L) {
-                            Phim500SourceProvider.fetchDetailForApp(slug)
+                            Phim500SourceProvider.fetchDetailForApp(slug, expectedMovie = movie)
                         } ?: MovieDetailResult()
-                        onProviderPart(res)
+                        onProviderPart(res, Phim500SourceProvider.SOURCE_ID)
                     }
                 },
                 async {
                     if ((slug.isNotBlank() || !movie?.title.isNullOrBlank()) && (isNguonCMovie || isNguonCEnabled)) {
                         val res = withTimeoutOrNull(6000L) {
-                            NguonCSourceProvider.fetchDetailForApp(slug, movie?.title)
+                            NguonCSourceProvider.fetchDetailForApp(slug, movie?.title, expectedMovie = movie)
                         } ?: MovieDetailResult()
-                        onProviderPart(res)
+                        onProviderPart(res, NguonCSourceProvider.SOURCE_ID)
                     }
                 },
                 async {
                     if ((slug.isNotBlank() || !movie?.title.isNullOrBlank()) && (isKkPhimMovie || isKkPhimEnabled)) {
                         val res = withTimeoutOrNull(6000L) {
-                            KKPhimSourceProvider.fetchDetailForApp(slug, movie?.title)
+                            KKPhimSourceProvider.fetchDetailForApp(slug, movie?.title, expectedMovie = movie)
                         } ?: MovieDetailResult()
-                        onProviderPart(res)
+                        onProviderPart(res, KKPhimSourceProvider.SOURCE_ID)
                     }
                 },
                 async {
-                    if (isYanNowMovie || isYanNowEnabled) {
+                    if ((isYanNowMovie || isYanNowEnabled) && (isYanNowMovie || isExpectedAnim)) {
                         val res = withTimeoutOrNull(9000L) {
                             val nowUrl = (movie?.wpSources?.firstOrNull { YanHh3dNowScraper.isYanNowUrl(it.baseUrl) }?.url
                                 ?: movie?.yanUrl?.takeIf { YanHh3dNowScraper.isYanNowUrl(it) })
@@ -1394,11 +1566,11 @@ object MovieRepository {
                                 fallbackDesc = movie?.description.orEmpty()
                             )
                         } ?: MovieDetailResult()
-                        onProviderPart(res)
+                        onProviderPart(res, "YanHH3DNow")
                     }
                 },
                 async {
-                    if (isYanMovie || isYanEnabled) {
+                    if ((isYanMovie || isYanEnabled) && (isYanMovie || isExpectedAnim)) {
                         val yanRes = withTimeoutOrNull(6500L) {
                             val known = movie?.wpSources?.firstOrNull {
                                 com.hoathinh3d.donghua.core.RemoteSourceConfig.isYanEeUrl(it.baseUrl)
@@ -1414,7 +1586,7 @@ object MovieRepository {
                                     sourceName = "YanHH3D",
                                     slug = slug
                                 )
-                                if (exact != null) {
+                                if (exact != null && isExactCrossSourceTitleMatch(movie?.title, exact.title, exact.originalTitle, movie?.originalTitle)) {
                                     targetUrl = exact.wpSources?.firstOrNull()?.url ?: exact.yanUrl
                                     postId = exact.wpSources?.firstOrNull()?.postId ?: exact.yanPostId ?: 0
                                 }
@@ -1430,14 +1602,7 @@ object MovieRepository {
                                         search = searchKw
                                     )
                                     val matched = res.movies.firstOrNull { m ->
-                                        m.slug == slug ||
-                                            (targetNormTitle.isNotEmpty() && VietnameseSearch.removeVietnameseTones(m.title) == targetNormTitle)
-                                    } ?: res.movies.firstOrNull { m ->
-                                        val candNorm = VietnameseSearch.removeVietnameseTones(m.title)
-                                        targetNormTitle.isNotEmpty() &&
-                                            candNorm.startsWith(targetNormTitle) &&
-                                            !candNorm.contains("ova") &&
-                                            !candNorm.contains("movie")
+                                        isExactCrossSourceTitleMatch(movie?.title ?: searchKw, m.title, m.originalTitle, movie?.originalTitle)
                                     }
                                     if (matched != null) {
                                         targetUrl = matched.wpSources?.firstOrNull()?.url ?: matched.yanUrl
@@ -1457,7 +1622,7 @@ object MovieRepository {
                                 )
                             }
                         } ?: MovieDetailResult()
-                        onProviderPart(yanRes, filterDirectOnly = true)
+                        onProviderPart(yanRes, "YanHH3D", filterDirectOnly = true)
                     }
                 },
                 async {

@@ -1472,6 +1472,9 @@ class PlayerActivity : AppCompatActivity() {
                             switchToServer(newCandidate)
                         }
                     }
+                    if (activeDrawer != PlayerDrawerType.NONE) {
+                        renderDrawer()
+                    }
                 }
             } else if (!fastStarted) {
                 loadCurrentEpisodeStream()

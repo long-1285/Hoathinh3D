@@ -1062,8 +1062,22 @@ object Phim500SourceProvider : MovieSourceProvider {
         return search(keyword, limit).mapIndexed { idx, item -> item.toDonghuaMovie(BASE_URL, SOURCE_NAME, idx) }
     }
 
-    suspend fun fetchDetailForApp(slug: String): MovieDetailResult {
+    suspend fun fetchDetailForApp(
+        slug: String,
+        expectedMovie: DonghuaMovie? = null
+    ): MovieDetailResult {
         val detail = getDetail(slug) ?: return MovieDetailResult()
+        if (!MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = expectedMovie,
+                candidateTitle = detail.title,
+                candidateOriginTitle = detail.originTitle,
+                candidateGenres = detail.genres,
+                candidateCountries = detail.countries,
+                candidateSourceId = SOURCE_ID
+            )
+        ) {
+            return MovieDetailResult()
+        }
         return detail.toMovieDetailResult(
             sourceBaseUrl = BASE_URL,
             sourceLabel = SOURCE_NAME,

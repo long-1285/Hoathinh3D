@@ -823,26 +823,51 @@ object KKPhimSourceProvider : MovieSourceProvider {
         return bySeason.entries.sortedBy { it.key }.map { it.value }
     }
 
-    suspend fun fetchDetailForApp(slug: String, fallbackTitle: String? = null): MovieDetailResult {
+    suspend fun fetchDetailForApp(
+        slug: String,
+        fallbackTitle: String? = null,
+        expectedMovie: DonghuaMovie? = null
+    ): MovieDetailResult {
         var detail = getDetail(slug)
-        if (detail == null && !fallbackTitle.isNullOrBlank()) {
-            val candidates = search(fallbackTitle, 8)
-            val normTarget = VietnameseSearch.removeVietnameseTones(fallbackTitle)
+        val lookupTitle = fallbackTitle?.takeIf { it.isNotBlank() } ?: expectedMovie?.title
+        if (detail == null && !lookupTitle.isNullOrBlank()) {
+            val candidates = search(lookupTitle, 8)
             val matched = candidates.firstOrNull { c ->
-                c.slug == slug || VietnameseSearch.removeVietnameseTones(c.title) == normTarget
+                c.slug == slug && MovieRepository.isExactCrossSourceTitleMatch(
+                    expectedTitle = lookupTitle,
+                    candidateTitle = c.title,
+                    candidateOriginTitle = c.originTitle,
+                    expectedOriginTitle = expectedMovie?.originalTitle
+                )
             } ?: candidates.firstOrNull { c ->
-                val cn = VietnameseSearch.removeVietnameseTones(c.title)
-                normTarget.isNotEmpty() && cn.startsWith(normTarget) && !c.slug.contains("ova", true)
+                MovieRepository.isExactCrossSourceTitleMatch(
+                    expectedTitle = lookupTitle,
+                    candidateTitle = c.title,
+                    candidateOriginTitle = c.originTitle,
+                    expectedOriginTitle = expectedMovie?.originalTitle
+                )
             }
             if (matched != null) {
                 detail = getDetail(matched.slug)
             }
         }
-        return detail?.toMovieDetailResult(
+        val safeDetail = detail ?: return MovieDetailResult()
+        if (!MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = expectedMovie,
+                candidateTitle = safeDetail.title,
+                candidateOriginTitle = safeDetail.originTitle,
+                candidateGenres = safeDetail.genres,
+                candidateCountries = safeDetail.countries,
+                candidateSourceId = SOURCE_ID
+            )
+        ) {
+            return MovieDetailResult()
+        }
+        return safeDetail.toMovieDetailResult(
             sourceBaseUrl = WEB_BASE,
             sourceLabel = SOURCE_NAME,
             wpServerType = SERVER_TYPE_KKPHIM
-        ) ?: MovieDetailResult()
+        )
     }
 
     suspend fun resolveStreamResult(playUrl: String, context: Context? = null): StreamResult {

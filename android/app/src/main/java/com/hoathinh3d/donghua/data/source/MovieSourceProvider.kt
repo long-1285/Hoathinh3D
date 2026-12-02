@@ -152,7 +152,11 @@ data class MovieDetail(
             description = description.ifBlank { null },
             poster = posterUrl.ifBlank { thumbUrl }.ifBlank { null },
             totalEp = totalEpisodes.takeIf { it > 0 },
-            latestEp = latestEpisode.takeIf { it > 0 }
+            latestEp = latestEpisode.takeIf { it > 0 },
+            title = title.ifBlank { null },
+            originTitle = originTitle.ifBlank { null },
+            genres = genres,
+            countries = countries
         )
     }
 }

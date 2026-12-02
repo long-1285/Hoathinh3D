@@ -1112,4 +1112,101 @@ class NguonCApiAndRepoTest {
         )
         assertEquals(-1, exhausted)
     }
+
+    @Test
+    fun isCompatibleCrossSourceDetail_blocksHoaVuongLiveActionAndDifferentTitles() {
+        val yanDonghua = com.hoathinh3d.donghua.data.model.DonghuaMovie(
+            id = "yan_15568",
+            slug = "hoa-vuong",
+            title = "Hoả Vượng",
+            originalTitle = "YanHH3D • Hoả Vượng",
+            studio = "YanHH3D 4K",
+            latestEp = 1,
+            totalEp = 180,
+            rating = 9.8,
+            views = "11.0M",
+            viewsNum = 11.0,
+            quality = "4K / 1080p",
+            audioModes = listOf("Thuyết Minh", "Vietsub"),
+            sources = listOf("YanHH3D"),
+            genres = listOf("Kiếm Hiệp", "Tiên Hiệp", "Tu Tiên"),
+            scheduleDay = "Thứ 7",
+            scheduleTime = "09:30",
+            poster = "https://yanhh3d.ee/wp-content/uploads/2026/11/Hoa-Vuong.jpg"
+        )
+
+        // 1. Chặn phim truyền hình Việt Nam "Hoa Vương" (102 tập, Tình Cảm/Tâm Lý) từ KKPhim / 500Phim
+        assertFalse(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = yanDonghua,
+                candidateTitle = "Hoa Vương",
+                candidateOriginTitle = "The Flower Of Queen",
+                candidateGenres = listOf("Tình Cảm", "Tâm Lý"),
+                candidateCountries = listOf("Việt Nam"),
+                candidateSourceId = "KKPhim"
+            )
+        )
+        assertFalse(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = yanDonghua,
+                candidateTitle = "Hoa Vương",
+                candidateOriginTitle = "The Flower Of Queen",
+                candidateGenres = listOf("Tình Cảm", "Tâm Lý"),
+                candidateCountries = listOf("Việt Nam"),
+                candidateSourceId = "500Phim"
+            )
+        )
+
+        // 2. Chặn phim khác chỉ trùng tiền tố "Hoa Vương Hải Tặc" từ NguonC
+        assertFalse(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = yanDonghua,
+                candidateTitle = "Hoa Vương Hải Tặc",
+                candidateOriginTitle = "The Pirates! Band Of Misfits",
+                candidateGenres = listOf("Hoạt Hình", "Phiêu Lưu"),
+                candidateCountries = listOf("Âu Mỹ"),
+                candidateSourceId = "NguonC"
+            )
+        )
+
+        // 3. Chấp nhận chính xác "Hỏa Vượng" (chuẩn hóa dấu thanh oả <-> ỏa) là Hoạt Hình
+        assertTrue(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = yanDonghua,
+                candidateTitle = "Hỏa Vượng",
+                candidateOriginTitle = "Dao Quy Di Tien",
+                candidateGenres = listOf("Hoạt Hình", "Tu Tiên"),
+                candidateCountries = listOf("Trung Quốc"),
+                candidateSourceId = "KKPhim"
+            )
+        )
+
+        // 4. Chiều ngược lại: mở phim người đóng "Hoa Vương" trên KKPhim không được ghép nhầm Hoạt Hình "Hoả Vượng" từ YanHH3D
+        val liveActionMovie = yanDonghua.copy(
+            id = "hoa-vuong",
+            title = "Hoa Vương",
+            originalTitle = "The Flower Of Queen",
+            studio = "2023 • KKPhim",
+            sources = listOf("KKPhim"),
+            genres = listOf("Tình Cảm", "Tâm Lý")
+        )
+        assertFalse(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = liveActionMovie,
+                candidateTitle = "Hoả Vượng",
+                candidateGenres = listOf("Tu Tiên"),
+                candidateSourceId = "YanHH3D"
+            )
+        )
+        // Nhưng chính KKPhim thì luôn được phép
+        assertTrue(
+            MovieRepository.isCompatibleCrossSourceDetail(
+                expectedMovie = liveActionMovie,
+                candidateTitle = "Hoa Vương",
+                candidateGenres = listOf("Tình Cảm", "Tâm Lý"),
+                candidateCountries = listOf("Việt Nam"),
+                candidateSourceId = "KKPhim"
+            )
+        )
+    }
 }
