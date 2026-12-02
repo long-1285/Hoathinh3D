@@ -323,8 +323,10 @@
                 android:background="@drawable/bg_cs_focus_circle"
                 android:contentDescription="Quay lại"
                 android:focusable="true"
-                android:nextFocusDown="@+id/seekBar"
+                android:nextFocusDown="@+id/btnLockScreen"
+                android:nextFocusLeft="@+id/btnActionSources"
                 android:nextFocusRight="@+id/btnActionSources"
+                android:nextFocusUp="@+id/btnBack"
                 android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_cs_back" />
@@ -390,8 +392,10 @@
                     android:contentDescription="Nguồn phát"
                     android:focusable="true"
                     android:gravity="center_vertical"
-                    android:nextFocusDown="@+id/seekBar"
+                    android:nextFocusDown="@+id/btnActionEpisodes"
                     android:nextFocusLeft="@+id/btnBack"
+                    android:nextFocusRight="@+id/btnBack"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:orientation="horizontal"
                     android:paddingHorizontal="10dp">
 
@@ -589,8 +593,10 @@
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
+                    android:nextFocusDown="@+id/btnLockScreen"
+                    android:nextFocusLeft="@+id/btnActionEpisodes"
                     android:nextFocusRight="@+id/btnActionAspect"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnBack"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 
@@ -620,9 +626,10 @@
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
+                    android:nextFocusDown="@+id/btnActionAspect"
                     android:nextFocusLeft="@+id/btnLockScreen"
                     android:nextFocusRight="@+id/btnRewind"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnBack"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 
@@ -653,9 +660,10 @@
                     android:clickable="true"
                     android:contentDescription="Quay lại"
                     android:focusable="true"
+                    android:nextFocusDown="@+id/btnRewind"
                     android:nextFocusLeft="@+id/btnActionAspect"
                     android:nextFocusRight="@+id/btnPlayPause"
-                    android:nextFocusUp="@+id/seekBar">
+                    android:nextFocusUp="@+id/btnBack">
 
                     <ImageView
                         android:layout_width="32dp"
@@ -685,9 +693,10 @@
                     android:background="@drawable/bg_cs_focus_pill"
                     android:contentDescription="Phát / Tạm dừng"
                     android:focusable="true"
+                    android:nextFocusDown="@+id/btnPlayPause"
                     android:nextFocusLeft="@+id/btnRewind"
                     android:nextFocusRight="@+id/btnForward"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:padding="8dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_cs_pause">
@@ -705,9 +714,10 @@
                     android:clickable="true"
                     android:contentDescription="Tua tới"
                     android:focusable="true"
+                    android:nextFocusDown="@+id/btnForward"
                     android:nextFocusLeft="@+id/btnPlayPause"
                     android:nextFocusRight="@+id/btnActionNextEp"
-                    android:nextFocusUp="@+id/seekBar">
+                    android:nextFocusUp="@+id/btnActionSources">
 
                     <ImageView
                         android:layout_width="32dp"
@@ -736,9 +746,10 @@
                     android:background="@drawable/bg_cs_focus_pill"
                     android:contentDescription="Tập sau"
                     android:focusable="true"
+                    android:nextFocusDown="@+id/btnActionNextEp"
                     android:nextFocusLeft="@+id/btnForward"
                     android:nextFocusRight="@+id/btnQuickSpeed"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:padding="9dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_cs_skip_next" />
@@ -755,9 +766,10 @@
                     android:focusable="true"
                     android:gravity="center"
                     android:maxLines="1"
+                    android:nextFocusDown="@+id/btnQuickSpeed"
                     android:nextFocusLeft="@+id/btnActionNextEp"
                     android:nextFocusRight="@+id/btnActionEpisodes"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:paddingHorizontal="4dp"
                     android:text="1x"
                     android:textColor="#2CE59B"
@@ -775,8 +787,10 @@
                     android:contentDescription="Danh sách tập"
                     android:focusable="true"
                     android:gravity="center"
+                    android:nextFocusDown="@+id/btnActionEpisodes"
                     android:nextFocusLeft="@+id/btnQuickSpeed"
-                    android:nextFocusUp="@+id/seekBar"
+                    android:nextFocusRight="@+id/btnLockScreen"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 

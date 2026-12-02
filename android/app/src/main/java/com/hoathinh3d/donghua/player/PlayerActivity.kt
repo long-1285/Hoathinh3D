@@ -2281,16 +2281,65 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateHudFocusRouting() {
-        binding.btnBack.nextFocusDownId = R.id.seekBar
-        binding.btnBack.nextFocusRightId = R.id.btnActionSources
-        binding.btnActionSources.nextFocusLeftId = R.id.btnBack
-        binding.btnActionSources.nextFocusDownId = R.id.seekBar
-        binding.seekBar.nextFocusUpId = R.id.btnBack
-        binding.seekBar.nextFocusDownId = R.id.btnPlayPause
+        val bottomButtons = listOf(
+            binding.btnLockScreen,
+            binding.btnActionAspect,
+            binding.btnRewind,
+            binding.btnPlayPause,
+            binding.btnForward,
+            binding.btnActionNextEp,
+            binding.btnQuickSpeed,
+            binding.btnActionEpisodes
+        )
 
-        val row = binding.bottomActionsRow
-        for (i in 0 until row.childCount) {
-            row.getChildAt(i)?.nextFocusUpId = R.id.seekBar
+        if (isTvProfile) {
+            // Trên MiTV4: tách rõ 2 hàng điều khiển Hàng trên (← ↔ Nguồn) và Hàng dưới (8 nút bấm qua lại)
+            binding.seekBar.isFocusable = false
+            binding.seekBar.isFocusableInTouchMode = false
+
+            binding.btnBack.nextFocusLeftId = R.id.btnActionSources
+            binding.btnBack.nextFocusRightId = R.id.btnActionSources
+            binding.btnBack.nextFocusUpId = R.id.btnBack
+            binding.btnBack.nextFocusDownId = R.id.btnLockScreen
+
+            binding.btnActionSources.nextFocusLeftId = R.id.btnBack
+            binding.btnActionSources.nextFocusRightId = R.id.btnBack
+            binding.btnActionSources.nextFocusUpId = R.id.btnActionSources
+            binding.btnActionSources.nextFocusDownId = R.id.btnActionEpisodes
+
+            for (i in bottomButtons.indices) {
+                val btn = bottomButtons[i]
+                val prevBtn = bottomButtons[(i - 1 + bottomButtons.size) % bottomButtons.size]
+                val nextBtn = bottomButtons[(i + 1) % bottomButtons.size]
+                btn.nextFocusLeftId = prevBtn.id
+                btn.nextFocusRightId = nextBtn.id
+                btn.nextFocusUpId = if (i <= 2) R.id.btnBack else R.id.btnActionSources
+                btn.nextFocusDownId = btn.id
+            }
+        } else {
+            binding.seekBar.isFocusable = true
+            binding.btnBack.nextFocusLeftId = R.id.btnActionSources
+            binding.btnBack.nextFocusRightId = R.id.btnActionSources
+            binding.btnBack.nextFocusUpId = R.id.btnBack
+            binding.btnBack.nextFocusDownId = R.id.seekBar
+
+            binding.btnActionSources.nextFocusLeftId = R.id.btnBack
+            binding.btnActionSources.nextFocusRightId = R.id.btnBack
+            binding.btnActionSources.nextFocusUpId = R.id.btnActionSources
+            binding.btnActionSources.nextFocusDownId = R.id.seekBar
+
+            binding.seekBar.nextFocusUpId = R.id.btnBack
+            binding.seekBar.nextFocusDownId = R.id.btnPlayPause
+
+            for (i in bottomButtons.indices) {
+                val btn = bottomButtons[i]
+                val prevBtn = bottomButtons[(i - 1 + bottomButtons.size) % bottomButtons.size]
+                val nextBtn = bottomButtons[(i + 1) % bottomButtons.size]
+                btn.nextFocusLeftId = prevBtn.id
+                btn.nextFocusRightId = nextBtn.id
+                btn.nextFocusUpId = R.id.seekBar
+                btn.nextFocusDownId = btn.id
+            }
         }
         focusDefaultPlayPause(onlyWhenUninitialized = true)
     }
@@ -2435,17 +2484,21 @@ class PlayerActivity : AppCompatActivity() {
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 val focused = currentFocus
-                if (!wasHudVisible || focused == null || focused === binding.seekBar) {
+                if (!wasHudVisible || focused == null || focused === binding.seekBar || !isViewInside(focused, binding.hudContainer)) {
                     seekByStep(-seekStep)
-                    if (!wasHudVisible) focusDefaultPlayPause()
+                    if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
+                        focusDefaultPlayPause()
+                    }
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val focused = currentFocus
-                if (!wasHudVisible || focused == null || focused === binding.seekBar) {
+                if (!wasHudVisible || focused == null || focused === binding.seekBar || !isViewInside(focused, binding.hudContainer)) {
                     seekByStep(seekStep)
-                    if (!wasHudVisible) focusDefaultPlayPause()
+                    if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
+                        focusDefaultPlayPause()
+                    }
                     return true
                 }
             }

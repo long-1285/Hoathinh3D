@@ -259,7 +259,8 @@
             android:layout_height="42dp"
             android:focusable="true"
             android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailSchedule"
+            android:nextFocusDown="@+id/tvRailHistory"
+            android:nextFocusLeft="@+id/tvRailHome"
             android:nextFocusUp="@+id/btnBrandHome"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
@@ -282,34 +283,6 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/tvRailSchedule"
-            android:layout_width="match_parent"
-            android:layout_height="42dp"
-            android:layout_marginTop="4dp"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailHistory"
-            android:nextFocusUp="@+id/tvRailHome"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
-
-            <ImageView
-                android:id="@+id/tvRailScheduleIcon"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:padding="4dp"
-                android:src="@drawable/ic_nav_schedule" />
-
-            <TextView
-                android:id="@+id/tvRailScheduleLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:text="@string/nav_schedule"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/tvRailHistory"
             android:layout_width="match_parent"
             android:layout_height="42dp"
@@ -317,7 +290,8 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:nextFocusDown="@+id/tvRailFavorites"
-            android:nextFocusUp="@+id/tvRailSchedule"
+            android:nextFocusLeft="@+id/tvRailHistory"
+            android:nextFocusUp="@+id/tvRailHome"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
 
@@ -344,7 +318,8 @@
             android:layout_marginTop="4dp"
             android:focusable="true"
             android:gravity="center_vertical"
-            android:nextFocusDown="@+id/tvRailSettings"
+            android:nextFocusDown="@+id/tvRailSchedule"
+            android:nextFocusLeft="@+id/tvRailFavorites"
             android:nextFocusUp="@+id/tvRailHistory"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
@@ -366,6 +341,35 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/tvRailSchedule"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="4dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@+id/tvRailSettings"
+            android:nextFocusLeft="@+id/tvRailSchedule"
+            android:nextFocusUp="@+id/tvRailFavorites"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <ImageView
+                android:id="@+id/tvRailScheduleIcon"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:padding="4dp"
+                android:src="@drawable/ic_nav_schedule" />
+
+            <TextView
+                android:id="@+id/tvRailScheduleLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:text="@string/nav_schedule"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/tvRailSettings"
             android:layout_width="match_parent"
             android:layout_height="42dp"
@@ -373,7 +377,8 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:nextFocusDown="@+id/tvRailExit"
-            android:nextFocusUp="@+id/tvRailFavorites"
+            android:nextFocusLeft="@+id/tvRailSettings"
+            android:nextFocusUp="@+id/tvRailSchedule"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
 
@@ -401,6 +406,7 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:nextFocusDown="@+id/tvRailExit"
+            android:nextFocusLeft="@+id/tvRailExit"
             android:nextFocusUp="@+id/tvRailSettings"
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
@@ -444,7 +450,7 @@
             android:layout_weight="1"
             android:focusable="true"
             android:gravity="center"
-            android:nextFocusRight="@+id/navSchedule"
+            android:nextFocusRight="@+id/navHistory"
             android:orientation="vertical"
             android:paddingVertical="6dp">
 
@@ -468,43 +474,13 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/navSchedule"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:focusable="true"
-            android:gravity="center"
-            android:nextFocusLeft="@+id/navHome"
-            android:nextFocusRight="@+id/navHistory"
-            android:orientation="vertical"
-            android:paddingVertical="6dp">
-
-            <ImageView
-                android:id="@+id/navScheduleIcon"
-                android:layout_width="36dp"
-                android:layout_height="28dp"
-                android:contentDescription="Lịch chiếu"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
-                android:src="@drawable/ic_nav_schedule" />
-
-            <TextView
-                android:id="@+id/navScheduleLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/nav_schedule"
-                android:textSize="10sp" />
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/navHistory"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
             android:gravity="center"
-            android:nextFocusLeft="@+id/navSchedule"
+            android:nextFocusLeft="@+id/navHome"
             android:nextFocusRight="@+id/navFavorites"
             android:orientation="vertical"
             android:paddingVertical="6dp">
@@ -535,7 +511,7 @@
             android:focusable="true"
             android:gravity="center"
             android:nextFocusLeft="@+id/navHistory"
-            android:nextFocusRight="@+id/navSettings"
+            android:nextFocusRight="@+id/navSchedule"
             android:orientation="vertical"
             android:paddingVertical="6dp">
 
@@ -558,13 +534,43 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/navSettings"
+            android:id="@+id/navSchedule"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
             android:gravity="center"
             android:nextFocusLeft="@+id/navFavorites"
+            android:nextFocusRight="@+id/navSettings"
+            android:orientation="vertical"
+            android:paddingVertical="6dp">
+
+            <ImageView
+                android:id="@+id/navScheduleIcon"
+                android:layout_width="36dp"
+                android:layout_height="28dp"
+                android:contentDescription="Lịch chiếu"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="4dp"
+                android:src="@drawable/ic_nav_schedule" />
+
+            <TextView
+                android:id="@+id/navScheduleLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/nav_schedule"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navSettings"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:focusable="true"
+            android:gravity="center"
+            android:nextFocusLeft="@+id/navSchedule"
             android:nextFocusRight="@+id/btnBottomSearch"
             android:orientation="vertical"
             android:paddingVertical="6dp">

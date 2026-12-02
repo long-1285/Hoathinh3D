@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.text.InputType
@@ -18,9 +19,7 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
@@ -38,11 +37,8 @@ import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.core.ThemePalette
 import com.hoathinh3d.donghua.data.model.DarkModePreference
-import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.DonghuaSource
-import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
-import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
@@ -791,7 +787,7 @@ class BackupSettingsTabController {
                 AlertDialog.Builder(ctx)
                     .setTitle("Đang phát đồng bộ qua Wi-Fi LAN")
                     .setMessage(
-                        "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → Cập nhật & Sao lưu → 'Nhận đồng bộ LAN' và nhập:\n\n" +
+                        "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → 5. Cập nhật & Sao lưu → 'Nhận đồng bộ LAN' và nhập:\n\n" +
                             "• Địa chỉ: ${session.url.substringBefore("/sync").removePrefix("http://")}\n" +
                             "• Mã PIN: ${session.pin}\n\n" +
                             "(Giữ hộp thoại này mở cho đến khi TV báo nhận thành công)"
@@ -882,39 +878,44 @@ class BackupSettingsTabController {
                 } else {
                     h.showToast("Đã tạo Mã Đồng Bộ (${code.length} ký tự)!")
                 }
+                val isTv = st.resolvedDevice == ResolvedDeviceProfile.TV
                 val box = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     val pad = ThemeManager.dp(ctx, 16f)
                     setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
                 }
                 box.addView(
-                    SettingsUiKit.mutedText(
-                        ctx,
-                        "${if (copied) "Đã tự động sao chép vào bộ nhớ tạm." else "Hãy sao chép hoặc chia sẻ mã dưới đây:"}\n" +
-                            "Gồm ${st.watchHistory.size} lịch sử • ${st.favorites.size} yêu thích • ${code.length} ký tự",
-                        p,
-                        12f
-                    )
+                    TextView(ctx).apply {
+                        text = "${if (copied) "Đã tự động sao chép vào bộ nhớ tạm." else "Hãy sao chép hoặc chia sẻ mã dưới đây:"}\n" +
+                            "Gồm ${st.watchHistory.size} lịch sử • ${st.favorites.size} yêu thích • ${code.length} ký tự"
+                        textSize = 12f
+                        setTextColor(Color.parseColor("#475569"))
+                    }
                 )
+                val dialogBoxBg = GradientDrawable().apply {
+                    cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
+                    setColor(Color.parseColor("#0F172A"))
+                    setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.accentFrom)
+                }
                 val codePreview = EditText(ctx).apply {
                     setText(code)
                     minLines = 3
                     maxLines = 6
                     textSize = 11.5f
-                    setTextIsSelectable(true)
+                    setTextIsSelectable(!isTv)
                     keyListener = null
-                    isFocusable = true
-                    background = ThemeManager.glassPanelDrawable(ctx, p, 10f, isCard = true)
+                    isFocusable = !isTv
+                    background = dialogBoxBg
                     val ep = ThemeManager.dp(ctx, 10f)
                     setPadding(ep, ep, ep, ep)
-                    setTextColor(p.textMain)
+                    setTextColor(Color.parseColor("#F8FAFC"))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
                 }
                 box.addView(codePreview)
-                AlertDialog.Builder(ctx)
+                val dialog = AlertDialog.Builder(ctx)
                     .setTitle("Mã Đồng Bộ Dữ Liệu")
                     .setView(box)
                     .setNegativeButton("Đóng", null)
@@ -939,6 +940,9 @@ class BackupSettingsTabController {
                         h.showToast(if (okCopy) "Đã copy Mã Đồng Bộ (${code.length} ký tự)!" else "Không truy cập được Clipboard!")
                     }
                     .show()
+                if (isTv) {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+                }
             },
             SettingsUiKit.styledButton(ctx, "Nhập Mã Đồng Bộ", p, false) {
                 fun readClipboardText(): String = runCatching {
@@ -949,19 +953,24 @@ class BackupSettingsTabController {
                     } else ""
                 }.getOrDefault("")
 
+                val isTv = st.resolvedDevice == ResolvedDeviceProfile.TV
                 val box = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     val pad = ThemeManager.dp(ctx, 16f)
                     setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
                 }
                 box.addView(
-                    SettingsUiKit.mutedText(
-                        ctx,
-                        "Dán mã HH3D1:... (có thể dán nguyên đoạn tin nhắn/email chứa mã) để khôi phục dữ liệu:",
-                        p,
-                        12f
-                    )
+                    TextView(ctx).apply {
+                        text = "Dán mã HH3D1:... (có thể dán nguyên đoạn tin nhắn/email chứa mã) để khôi phục dữ liệu:"
+                        textSize = 12f
+                        setTextColor(Color.parseColor("#475569"))
+                    }
                 )
+                val inputBoxBg = GradientDrawable().apply {
+                    cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
+                    setColor(Color.parseColor("#0F172A"))
+                    setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.accentFrom)
+                }
                 val input = EditText(ctx).apply {
                     hint = "Dán mã HH3D1:... vào đây"
                     minLines = 3
@@ -970,22 +979,23 @@ class BackupSettingsTabController {
                     gravity = Gravity.TOP or Gravity.START
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                     isFocusable = true
-                    background = ThemeManager.glassPanelDrawable(ctx, p, 10f, isCard = true)
+                    background = inputBoxBg
                     val ep = ThemeManager.dp(ctx, 10f)
                     setPadding(ep, ep, ep, ep)
-                    setTextColor(p.textMain)
-                    setHintTextColor(p.textMuted)
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    setHintTextColor(Color.parseColor("#94A3B8"))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
                 }
                 val initialClip = readClipboardText().trim()
-                if (initialClip.contains("HH3D1:", ignoreCase = true) || initialClip.startsWith("{")) {
+                val hasPrefill = initialClip.contains("HH3D1:", ignoreCase = true) || initialClip.startsWith("{")
+                if (hasPrefill) {
                     input.setText(initialClip)
                     input.setSelection(initialClip.length)
                 }
-                val pasteBtn = SettingsUiKit.styledButton(ctx, "Dán từ Clipboard", p, false) {
+                val pasteBtn = SettingsUiKit.styledButton(ctx, "Dán từ Clipboard", p, true) {
                     val clipText = readClipboardText().trim()
                     if (clipText.isBlank()) {
                         h.showToast("Clipboard đang trống!")
@@ -1010,6 +1020,13 @@ class BackupSettingsTabController {
                     .setPositiveButton("Khôi phục", null)
                     .create()
                 dialog.show()
+                if (isTv) {
+                    if (hasPrefill) {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+                    } else {
+                        pasteBtn.requestFocus()
+                    }
+                }
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                     val raw = input.text.toString()
                     if (raw.isBlank()) {

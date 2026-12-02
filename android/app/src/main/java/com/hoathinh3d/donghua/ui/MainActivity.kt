@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class MainTab { HOME, SCHEDULE, HISTORY, FAVORITES, SETTINGS }
+enum class MainTab { HOME, HISTORY, FAVORITES, SCHEDULE, SETTINGS }
 
 interface AppHost {
     fun getState(): MainState
@@ -466,9 +466,9 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     private fun tvRailViewForTab(tab: MainTab): View = when (tab) {
         MainTab.HOME -> binding.tvRailHome
-        MainTab.SCHEDULE -> binding.tvRailSchedule
         MainTab.HISTORY -> binding.tvRailHistory
         MainTab.FAVORITES -> binding.tvRailFavorites
+        MainTab.SCHEDULE -> binding.tvRailSchedule
         MainTab.SETTINGS -> binding.tvRailSettings
     }
 
@@ -531,16 +531,16 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.btnCollapsedSource.setOnClickListener { openSourcePickerOverlay(binding.btnCollapsedSource) }
 
         binding.navHome.setOnClickListener { navigateTab(MainTab.HOME) }
-        binding.navSchedule.setOnClickListener { navigateTab(MainTab.SCHEDULE) }
         binding.navHistory.setOnClickListener { navigateTab(MainTab.HISTORY) }
         binding.navFavorites.setOnClickListener { navigateTab(MainTab.FAVORITES) }
+        binding.navSchedule.setOnClickListener { navigateTab(MainTab.SCHEDULE) }
         binding.navSettings.setOnClickListener { navigateTab(MainTab.SETTINGS) }
 
         val railTabs = listOf(
             MainTab.HOME to binding.tvRailHome,
-            MainTab.SCHEDULE to binding.tvRailSchedule,
             MainTab.HISTORY to binding.tvRailHistory,
             MainTab.FAVORITES to binding.tvRailFavorites,
+            MainTab.SCHEDULE to binding.tvRailSchedule,
             MainTab.SETTINGS to binding.tvRailSettings
         )
         for ((tab, railView) in railTabs) {
@@ -785,9 +785,9 @@ class MainActivity : AppCompatActivity(), AppHost {
         )
         val tabs = listOf(
             Triple(MainTab.HOME, binding.navHome, binding.navHomeIcon to binding.navHomeLabel),
-            Triple(MainTab.SCHEDULE, binding.navSchedule, binding.navScheduleIcon to binding.navScheduleLabel),
             Triple(MainTab.HISTORY, binding.navHistory, binding.navHistoryIcon to binding.navHistoryLabel),
             Triple(MainTab.FAVORITES, binding.navFavorites, binding.navFavoritesIcon to binding.navFavoritesLabel),
+            Triple(MainTab.SCHEDULE, binding.navSchedule, binding.navScheduleIcon to binding.navScheduleLabel),
             Triple(MainTab.SETTINGS, binding.navSettings, binding.navSettingsIcon to binding.navSettingsLabel)
         )
         for ((tab, tabView, iconAndLabel) in tabs) {
@@ -809,9 +809,9 @@ class MainActivity : AppCompatActivity(), AppHost {
 
         val railTabs = listOf(
             Triple(MainTab.HOME, binding.tvRailHome, binding.tvRailHomeIcon to binding.tvRailHomeLabel),
-            Triple(MainTab.SCHEDULE, binding.tvRailSchedule, binding.tvRailScheduleIcon to binding.tvRailScheduleLabel),
             Triple(MainTab.HISTORY, binding.tvRailHistory, binding.tvRailHistoryIcon to binding.tvRailHistoryLabel),
             Triple(MainTab.FAVORITES, binding.tvRailFavorites, binding.tvRailFavoritesIcon to binding.tvRailFavoritesLabel),
+            Triple(MainTab.SCHEDULE, binding.tvRailSchedule, binding.tvRailScheduleIcon to binding.tvRailScheduleLabel),
             Triple(MainTab.SETTINGS, binding.tvRailSettings, binding.tvRailSettingsIcon to binding.tvRailSettingsLabel)
         )
         for ((tab, railView, iconAndLabel) in railTabs) {
