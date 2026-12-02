@@ -47,7 +47,20 @@ class AiDubHelperAndPrefsTest {
         assertEquals(80L, SubtitleDubHelper.computeChunkStartSec(119_900L, 40))
 
         val fastRate = SubtitleDubHelper.computeSpeechRate("Câu dịch tiếng Việt khá dài để đọc trong thời gian ngắn", 1400L, 1.0f)
-        assertTrue(fastRate in 1.15f..1.5f)
+        assertTrue(fastRate in 1.0f..1.45f)
+
+        val clipRate = SubtitleDubHelper.computeActualClipSpeechRate(2800L, 2000L, 1.0f)
+        assertEquals(1.40f, clipRate, 0.01f)
+        val cappedClipRate = SubtitleDubHelper.computeActualClipSpeechRate(5000L, 2000L, 1.0f)
+        assertEquals(1.45f, cappedClipRate, 0.01f)
+
+        val cue0 = DubCue(0, 1000L, 3000L, "Câu 1")
+        val cue1 = DubCue(1, 3050L, 5000L, "Câu 2")
+        val cutoff = SubtitleDubHelper.computeMaxCueCutoffMs(cue0, cue1, 1000L)
+        assertEquals(1990L, cutoff)
+        val pair = SubtitleDubHelper.findCueWithNextAt(listOf(cue0, cue1), 1500L)
+        assertEquals(0, pair?.first?.id)
+        assertEquals(1, pair?.second?.id)
 
         assertEquals("http://192.168.1.15:8088", SubtitleDubHelper.normalizeWorkerBaseUrl("192.168.1.15:8088/"))
         assertEquals("https://dub.example.com", SubtitleDubHelper.normalizeWorkerBaseUrl("https://dub.example.com/"))

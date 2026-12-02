@@ -1319,6 +1319,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(sb: SeekBar?) {
                 isUserDraggingSeekBar = true
                 seekBarDragOriginMs = exoPlayer?.currentPosition ?: 0L
+                aiDubManager?.onPauseOrStop()
                 wakeHud()
                 val dur = exoPlayer?.duration ?: 0L
                 if (dur > 0L && sb != null) {
@@ -1561,6 +1562,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun loadCurrentEpisodeStream() {
         loadEpisodeJob?.cancel()
         cancelAutoNextCountdown()
+        aiDubManager?.onPauseOrStop()
 
         val epItem = currentEpisodeItem()
         val epNum = currentEpisodeNum()
@@ -1795,7 +1797,8 @@ class PlayerActivity : AppCompatActivity() {
             episodeNum = currentEpisodeNum(),
             streamUrl = streamUrl,
             streamHeaders = HlsCacheProvider.resolveHeadersForUrl(streamUrl),
-            rawSubtitleText = externalSubtitleRawText
+            rawSubtitleText = externalSubtitleRawText,
+            isNativeDubbed = MovieRepository.isDubbedServerName(currentServer()?.serverName)
         )
     }
 
@@ -1974,6 +1977,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchToServer(nextIdx: Int) {
+        aiDubManager?.onPauseOrStop()
         persistWatchProgressNow()
         val curPosMs = exoPlayer?.currentPosition ?: 0L
         if (curPosMs > 5_000L) {
@@ -1989,6 +1993,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchToEpisode(nextIdx: Int) {
+        aiDubManager?.onPauseOrStop()
         persistWatchProgressNow()
         initialResumeSec = -1.0
         pendingResumeSeekMs = -1L
@@ -2007,7 +2012,9 @@ class PlayerActivity : AppCompatActivity() {
         val epKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
         if (settings.autoSkipIntro && !suppressAutoSkipForResume && autoSkippedEpKey != epKey) {
             autoSkippedEpKey = epKey
-            exoPlayer?.seekTo(skipIntroSec * 1000L)
+            val targetMs = skipIntroSec * 1000L
+            exoPlayer?.seekTo(targetMs)
+            aiDubManager?.onSeek(targetMs)
             hasSkippedIntro = true
             hideSkipIntroPillImmediate()
             showToast("Auto Skip Intro: Đã nhảy qua +${skipIntroSec}s mở đầu")
@@ -2020,6 +2027,7 @@ class PlayerActivity : AppCompatActivity() {
         val target = maxOf(player.currentPosition + skipMs, skipMs)
             .coerceAtMost(if (player.duration > 0) player.duration else Long.MAX_VALUE)
         player.seekTo(target)
+        aiDubManager?.onSeek(target)
         hasSkippedIntro = true
         hideSkipIntroPillImmediate()
         showToast("Đã bỏ qua mở đầu (+${skipIntroSec}s)")
@@ -2081,7 +2089,13 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun togglePlayPause() {
         val player = exoPlayer ?: return
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            player.pause()
+            aiDubManager?.onPauseOrStop()
+        } else {
+            player.play()
+            aiDubManager?.onSeek(player.currentPosition.coerceAtLeast(0L))
+        }
         updatePlayPauseButton()
     }
 
@@ -2209,6 +2223,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun seekByStep(deltaSec: Int) {
         val player = exoPlayer ?: return
+        aiDubManager?.onPauseOrStop()
         seekCoalescer?.seekBy(
             deltaMs = deltaSec * 1000L,
             currentPosMs = player.currentPosition,
@@ -2265,7 +2280,11 @@ class PlayerActivity : AppCompatActivity() {
         val posSec = posMs / 1000L
         maybeShowSkipIntroForFiveSeconds(posSec)
         maybeTriggerOutroAutoNext(posMs, durMs)
-        aiDubManager?.onPlaybackTick(posMs, player.isPlaying, playbackSpeed)
+        aiDubManager?.onPlaybackTick(
+            posMs,
+            player.isPlaying && activeDrawer == PlayerDrawerType.NONE,
+            playbackSpeed
+        )
 
         // Update live resolution badge when HUD is visible (tốc độ nguồn phát đã được bỏ theo yêu cầu)
         if (showHud) {
@@ -2486,6 +2505,7 @@ class PlayerActivity : AppCompatActivity() {
         if (activeDrawer == type) {
             closeDrawer()
         } else {
+            aiDubManager?.onPauseOrStop()
             if (activeDrawer == PlayerDrawerType.NONE) {
                 val cur = currentFocus
                 val drawerRoot = drawerBinding?.playerDrawer
@@ -2502,6 +2522,10 @@ class PlayerActivity : AppCompatActivity() {
         activeDrawer = PlayerDrawerType.NONE
         drawerBinding?.playerDrawer?.visibility = View.GONE
         binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val player = exoPlayer
+        if (player != null && player.isPlaying) {
+            aiDubManager?.onSeek(player.currentPosition.coerceAtLeast(0L))
+        }
         val prev = lastFocusedBeforeDrawer
         lastFocusedBeforeDrawer = null
         binding.hudContainer.post {
@@ -2632,7 +2656,9 @@ class PlayerActivity : AppCompatActivity() {
             val digit = keyCode - KeyEvent.KEYCODE_0
             val dur = exoPlayer?.duration ?: 0L
             if (dur > 0L) {
-                exoPlayer?.seekTo((dur * (digit * 0.1)).toLong())
+                val targetMs = (dur * (digit * 0.1)).toLong()
+                exoPlayer?.seekTo(targetMs)
+                aiDubManager?.onSeek(targetMs)
                 return true
             }
         }

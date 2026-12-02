@@ -1250,14 +1250,14 @@ class ExtensionsSettingsTabController {
         dubBox.addView(
             SettingsUiKit.switchRow(
                 ctx,
-                "Bật mặc định Thuyết minh AI khi xem phim",
-                "Tự động thuyết minh tiếng Việt & hạ âm lượng nền phim",
+                "Bật Thuyết minh AI cho tập Vietsub / Raw",
+                "Chỉ tự động kích hoạt ở tập chỉ có Vietsub / bản Raw (tự nhường server Thuyết Minh thật)",
                 ext.aiDubEnabled,
                 p,
                 tc.onSetPendingFocusTag
             ) { checked ->
                 h.updateSettings { it.copy(extensions = it.extensions.copy(aiDubEnabled = checked)) }
-                h.showToast(if (checked) "Đã bật mặc định Thuyết minh AI" else "Đã tắt Thuyết minh AI mặc định")
+                h.showToast(if (checked) "Đã bật Thuyết minh AI cho tập Vietsub / Raw" else "Đã tắt Thuyết minh AI mặc định")
             }
         )
 

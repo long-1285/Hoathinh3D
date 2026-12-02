@@ -3,6 +3,7 @@ package com.hoathinh3d.donghua.player
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -59,9 +60,14 @@ class AiDubManager(
 
     private var mediaPlayer: MediaPlayer? = null
     private var isSpeaking = false
+    private var isNativeDubbedStream = false
     private var activeWorkJob: Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var restoreDuckRunnable: Runnable? = null
+    private var cueDeadlineRunnable: Runnable? = null
+
+    private val shouldActivelyDub: Boolean
+        get() = config.aiDubEnabled && !isNativeDubbedStream
 
     fun currentStatusText(): String = statusText
 
@@ -78,6 +84,13 @@ class AiDubManager(
             return
         }
 
+        if (isNativeDubbedStream) {
+            stopCurrentSpeech()
+            setLiveSubtitle(null)
+            refreshIdleStatus()
+            return
+        }
+
         if (voiceChanged || workerChanged) {
             workerChunkCues.clear()
             inFlightChunks.clear()
@@ -91,12 +104,27 @@ class AiDubManager(
         refreshIdleStatus()
     }
 
+    fun setNativeDubbedStream(isNativeDubbed: Boolean) {
+        if (isNativeDubbedStream == isNativeDubbed) return
+        isNativeDubbedStream = isNativeDubbed
+        currentActiveCueKey = ""
+        if (isNativeDubbed) {
+            stopCurrentSpeech()
+            setLiveSubtitle(null)
+        } else if (config.aiDubEnabled) {
+            ensureTtsInitialized()
+            maybeTranslateSubtitleCues()
+        }
+        refreshIdleStatus()
+    }
+
     fun attachEpisodeContext(
         movieSlug: String,
         episodeNum: Int,
         streamUrl: String,
         streamHeaders: Map<String, String>,
-        rawSubtitleText: String?
+        rawSubtitleText: String?,
+        isNativeDubbed: Boolean = false
     ) {
         stopCurrentSpeech()
         activeWorkJob?.cancel()
@@ -104,6 +132,7 @@ class AiDubManager(
         this.episodeNum = episodeNum.coerceAtLeast(1)
         this.streamUrl = streamUrl
         this.streamHeaders = streamHeaders
+        this.isNativeDubbedStream = isNativeDubbed
         this.workerChunkCues.clear()
         this.inFlightChunks.clear()
         this.failedChunkCooldown.clear()
@@ -116,12 +145,12 @@ class AiDubManager(
             emptyList()
         }
 
-        if (config.aiDubEnabled) {
+        if (shouldActivelyDub) {
             ensureTtsInitialized()
             maybeTranslateSubtitleCues()
             refreshIdleStatus()
         } else {
-            updateStatus("Đang tắt")
+            refreshIdleStatus()
         }
     }
 
@@ -133,14 +162,14 @@ class AiDubManager(
         }
         subtitleCues = parsed
         currentActiveCueKey = ""
-        if (config.aiDubEnabled) {
+        if (shouldActivelyDub) {
             maybeTranslateSubtitleCues()
             refreshIdleStatus()
         }
     }
 
     fun onLiveTrackCueText(rawLine: String, positionMs: Long, playbackSpeed: Float) {
-        if (!config.aiDubEnabled || rawLine.isBlank()) return
+        if (!shouldActivelyDub || rawLine.isBlank()) return
         // Chỉ dùng nhánh live track khi chưa có danh sách sub rời & chưa có chunk Tầng 2
         if (subtitleCues.isNotEmpty() || workerChunkCues.isNotEmpty()) return
         val clean = SubtitleDubHelper.cleanSubtitleLine(rawLine)
@@ -172,7 +201,7 @@ class AiDubManager(
 
     fun onPlaybackTick(positionMs: Long, isPlaying: Boolean, playbackSpeed: Float) {
         lastPositionMs = positionMs
-        if (!config.aiDubEnabled) return
+        if (!shouldActivelyDub) return
         if (!isPlaying) {
             if (isSpeaking) stopCurrentSpeech()
             return
@@ -180,11 +209,12 @@ class AiDubManager(
 
         // Tầng 1: Ưu tiên đọc từ phụ đề `.srt`/`.vtt` nếu đã có
         if (subtitleCues.isNotEmpty()) {
-            val cue = SubtitleDubHelper.findActiveCueAt(subtitleCues, positionMs)
-            if (cue == null) {
+            val pair = SubtitleDubHelper.findCueWithNextAt(subtitleCues, positionMs)
+            if (pair == null) {
                 setLiveSubtitle(null)
                 return
             }
+            val (cue, nextCue) = pair
             val textToSpeak = cue.translatedText?.takeIf { it.isNotBlank() } ?: cue.sourceText
             setLiveSubtitle(textToSpeak)
             val cueKey = "sub_${cue.id}_${cue.startMs}"
@@ -192,7 +222,8 @@ class AiDubManager(
                 currentActiveCueKey = cueKey
                 val isVi = SubtitleDubHelper.looksVietnamese(textToSpeak)
                 if (isVi) {
-                    speakViaTts(textToSpeak, (cue.endMs - cue.startMs).coerceAtLeast(1000L), playbackSpeed)
+                    val maxPlayMs = SubtitleDubHelper.computeMaxCueCutoffMs(cue, nextCue, positionMs)
+                    speakViaTts(textToSpeak, (cue.endMs - cue.startMs).coerceAtLeast(900L), playbackSpeed, maxPlayMs)
                 }
             }
             return
@@ -208,28 +239,30 @@ class AiDubManager(
         val chunkStartSec = SubtitleDubHelper.computeChunkStartSec(positionMs, CHUNK_DURATION_SEC)
         ensureWorkerChunkRequested(chunkStartSec)
 
-        // Prefetch đoạn kế tiếp khi đã phát qua ~65% đoạn hiện tại (25s)
+        // Prefetch đoạn kế tiếp khi đã phát qua ~65% đoạn hiện tại (24s)
         val chunkElapsedSec = (positionMs / 1000L) - chunkStartSec
         if (chunkElapsedSec >= 24L) {
             ensureWorkerChunkRequested(chunkStartSec + CHUNK_DURATION_SEC)
         }
 
         val cues = workerChunkCues[chunkStartSec] ?: return
-        val cue = SubtitleDubHelper.findActiveCueAt(cues, positionMs, toleranceMs = 220L)
-        if (cue == null) {
+        val pair = SubtitleDubHelper.findCueWithNextAt(cues, positionMs, toleranceMs = 220L)
+        if (pair == null) {
             setLiveSubtitle(null)
             return
         }
+        val (cue, nextCue) = pair
         val viText = cue.translatedText?.takeIf { it.isNotBlank() } ?: cue.sourceText
         setLiveSubtitle(viText)
         val cueKey = "wrk_${chunkStartSec}_${cue.id}_${cue.startMs}"
         if (cueKey != currentActiveCueKey) {
             currentActiveCueKey = cueKey
+            val maxPlayMs = SubtitleDubHelper.computeMaxCueCutoffMs(cue, nextCue, positionMs)
             val audioUrl = cue.audioUrl
             if (!audioUrl.isNullOrBlank()) {
-                playWorkerAudioCue(audioUrl, viText, (cue.endMs - cue.startMs).coerceAtLeast(1000L), playbackSpeed, cueKey)
+                playWorkerAudioCue(audioUrl, viText, (cue.endMs - cue.startMs).coerceAtLeast(900L), playbackSpeed, maxPlayMs, cueKey)
             } else if (viText.isNotBlank()) {
-                speakViaTts(viText, (cue.endMs - cue.startMs).coerceAtLeast(1000L), playbackSpeed)
+                speakViaTts(viText, (cue.endMs - cue.startMs).coerceAtLeast(900L), playbackSpeed, maxPlayMs)
             }
         }
     }
@@ -239,7 +272,7 @@ class AiDubManager(
         currentActiveCueKey = ""
         stopCurrentSpeech()
         setLiveSubtitle(null)
-        if (config.aiDubEnabled && subtitleCues.isEmpty()) {
+        if (shouldActivelyDub && subtitleCues.isEmpty()) {
             val workerBase = SubtitleDubHelper.normalizeWorkerBaseUrl(config.aiDubWorkerUrl)
             if (workerBase.isNotEmpty() && streamUrl.isNotBlank()) {
                 val targetChunk = SubtitleDubHelper.computeChunkStartSec(targetMs, CHUNK_DURATION_SEC)
@@ -382,17 +415,18 @@ class AiDubManager(
         fallbackText: String,
         windowMs: Long,
         playbackSpeed: Float,
+        maxPlayMs: Long,
         cueKey: String
     ) {
         scope.launch {
             val file = AiDubWorkerClient.downloadAudioClipCached(audioUrl, cacheDir)
-            if (!config.aiDubEnabled || currentActiveCueKey != cueKey) return@launch
+            if (!shouldActivelyDub || currentActiveCueKey != cueKey) return@launch
             if (file == null || !file.exists()) {
-                speakViaTts(fallbackText, windowMs, playbackSpeed)
+                speakViaTts(fallbackText, windowMs, playbackSpeed, maxPlayMs)
                 return@launch
             }
             withContext(Dispatchers.Main) {
-                if (!config.aiDubEnabled || currentActiveCueKey != cueKey) return@withContext
+                if (!shouldActivelyDub || currentActiveCueKey != cueKey) return@withContext
                 runCatching {
                     tts?.stop()
                     val mp = mediaPlayer ?: MediaPlayer().also { mediaPlayer = it }
@@ -405,31 +439,51 @@ class AiDubManager(
                     )
                     mp.setDataSource(file.absolutePath)
                     mp.setOnPreparedListener { player ->
-                        if (!config.aiDubEnabled || currentActiveCueKey != cueKey) {
+                        if (!shouldActivelyDub || currentActiveCueKey != cueKey) {
                             player.stop()
                             scheduleExitSpeechDuck()
                             return@setOnPreparedListener
                         }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            runCatching {
+                                val actualSpeed = SubtitleDubHelper.computeActualClipSpeechRate(
+                                    actualDurationMs = player.duration.toLong(),
+                                    windowMs = windowMs,
+                                    playbackSpeed = playbackSpeed
+                                )
+                                player.playbackParams = player.playbackParams.setSpeed(actualSpeed)
+                            }
+                        }
                         enterSpeechDuck()
+                        scheduleCueDeadline(maxPlayMs, cueKey)
                         player.start()
                     }
                     mp.setOnCompletionListener {
+                        cancelCueDeadline()
                         scheduleExitSpeechDuck()
                     }
                     mp.setOnErrorListener { _, _, _ ->
+                        cancelCueDeadline()
                         scheduleExitSpeechDuck()
                         true
                     }
                     mp.prepareAsync()
                 }.onFailure {
+                    cancelCueDeadline()
                     scheduleExitSpeechDuck()
-                    speakViaTts(fallbackText, windowMs, playbackSpeed)
+                    speakViaTts(fallbackText, windowMs, playbackSpeed, maxPlayMs)
                 }
             }
         }
     }
 
-    private fun speakViaTts(text: String, windowMs: Long, playbackSpeed: Float) {
+    private fun speakViaTts(
+        text: String,
+        windowMs: Long,
+        playbackSpeed: Float,
+        maxPlayMs: Long = (windowMs + 250L).coerceAtLeast(1000L)
+    ) {
+        if (!shouldActivelyDub) return
         val clean = text.trim()
         if (clean.isEmpty()) return
         val engine = tts
@@ -448,11 +502,29 @@ class AiDubManager(
             val rate = SubtitleDubHelper.computeSpeechRate(clean, windowMs, playbackSpeed)
             engine.setSpeechRate(rate)
             engine.setPitch(if (config.aiDubVoice == "male") 0.88f else 1.04f)
+            scheduleCueDeadline(maxPlayMs, currentActiveCueKey)
             engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "hh3d_${System.currentTimeMillis()}")
         }
     }
 
+    private fun scheduleCueDeadline(maxPlayMs: Long, cueKey: String) {
+        cancelCueDeadline()
+        val r = Runnable {
+            if (isSpeaking && currentActiveCueKey == cueKey) {
+                stopCurrentSpeech()
+            }
+        }
+        cueDeadlineRunnable = r
+        mainHandler.postDelayed(r, maxPlayMs.coerceAtLeast(400L))
+    }
+
+    private fun cancelCueDeadline() {
+        cueDeadlineRunnable?.let { mainHandler.removeCallbacks(it) }
+        cueDeadlineRunnable = null
+    }
+
     private fun stopCurrentSpeech() {
+        cancelCueDeadline()
         restoreDuckRunnable?.let { mainHandler.removeCallbacks(it) }
         restoreDuckRunnable = null
         runCatching { tts?.stop() }
@@ -498,10 +570,14 @@ class AiDubManager(
             updateStatus("Đang tắt")
             return
         }
+        if (isNativeDubbedStream) {
+            updateStatus("Tự động tạm nghỉ: Tập này đang phát Thuyết Minh / Lồng Tiếng thật")
+            return
+        }
         val hasWorker = SubtitleDubHelper.normalizeWorkerBaseUrl(config.aiDubWorkerUrl).isNotEmpty()
         val msg = when {
-            subtitleCues.isNotEmpty() -> "Tầng 1: Thuyết minh từ phụ đề (${subtitleCues.size} câu)"
-            hasWorker -> "Tầng 2: Sẵn sàng thuyết minh AI từ luồng phát"
+            subtitleCues.isNotEmpty() -> "Tầng 1 (Vietsub/Raw): Thuyết minh từ phụ đề (${subtitleCues.size} câu)"
+            hasWorker -> "Tầng 2 (Vietsub/Raw): Sẵn sàng thuyết minh AI từ luồng phát"
             else -> "Chưa có sub mềm — nhập URL AI Worker để dịch phim Hardsub/Raw"
         }
         updateStatus(msg)

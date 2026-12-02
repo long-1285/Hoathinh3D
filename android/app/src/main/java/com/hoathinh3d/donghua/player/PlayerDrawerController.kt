@@ -252,7 +252,11 @@ class PlayerDrawerController(
 
         val aiEnabled = callbacks.settings().extensions.aiDubEnabled
         val aiDubQuickBtn = Button(context).apply {
-            text = if (aiEnabled) "AI Thuyết minh Tiếng Việt: Đang bật (Chạm để tắt)" else "AI Thuyết minh Tiếng Việt: Đang tắt (Chạm để bật)"
+            text = if (aiEnabled) {
+                "AI Thuyết minh (Vietsub/Raw): Đang bật"
+            } else {
+                "AI Thuyết minh (Vietsub/Raw): Đang tắt"
+            }
             isAllCaps = false
             textSize = 12f
             setTextColor(if (aiEnabled) textOnFill else Color.WHITE)

@@ -84,7 +84,14 @@ object SubtitleDubHelper {
         return out
     }
 
-    fun findActiveCueAt(cues: List<DubCue>, positionMs: Long, toleranceMs: Long = 160L): DubCue? {
+    fun findActiveCueAt(cues: List<DubCue>, positionMs: Long, toleranceMs: Long = 160L): DubCue? =
+        findCueWithNextAt(cues, positionMs, toleranceMs)?.first
+
+    fun findCueWithNextAt(
+        cues: List<DubCue>,
+        positionMs: Long,
+        toleranceMs: Long = 160L
+    ): Pair<DubCue, DubCue?>? {
         if (cues.isEmpty() || positionMs < 0L) return null
         var lo = 0
         var hi = cues.lastIndex
@@ -94,7 +101,7 @@ object SubtitleDubHelper {
             when {
                 positionMs < cue.startMs - toleranceMs -> hi = mid - 1
                 positionMs > cue.endMs -> lo = mid + 1
-                else -> return cue
+                else -> return cue to cues.getOrNull(mid + 1)
             }
         }
         return null
@@ -121,10 +128,26 @@ object SubtitleDubHelper {
 
     fun computeSpeechRate(text: String, windowMs: Long, playbackSpeed: Float): Float {
         val cleanLen = text.trim().length.coerceAtLeast(1)
-        val windowSec = (windowMs / 1000f).coerceAtLeast(0.9f)
+        val windowSec = (windowMs / 1000f).coerceAtLeast(0.8f)
         val estimatedSec = (cleanLen / 13.5f).coerceAtLeast(0.75f)
         val adaptive = (estimatedSec / windowSec).coerceIn(1.0f, 1.45f)
-        return (adaptive * playbackSpeed.coerceIn(0.75f, 1.5f)).coerceIn(0.9f, 1.85f)
+        return (adaptive * playbackSpeed.coerceIn(0.75f, 1.5f)).coerceIn(1.0f, 1.75f)
+    }
+
+    fun computeActualClipSpeechRate(actualDurationMs: Long, windowMs: Long, playbackSpeed: Float): Float {
+        if (actualDurationMs <= 0L || windowMs <= 0L) return playbackSpeed.coerceIn(1.0f, 1.45f)
+        val adaptive = (actualDurationMs.toFloat() / windowMs.toFloat()).coerceIn(1.0f, 1.45f)
+        return (adaptive * playbackSpeed.coerceIn(0.75f, 1.5f)).coerceIn(1.0f, 1.75f)
+    }
+
+    fun computeMaxCueCutoffMs(cue: DubCue, nextCue: DubCue?, currentPosMs: Long): Long {
+        val softEnd = cue.endMs + 220L
+        val hardCap = if (nextCue != null && nextCue.startMs > cue.startMs) {
+            minOf(softEnd, (nextCue.startMs - 60L).coerceAtLeast(cue.startMs + 500L))
+        } else {
+            softEnd
+        }
+        return (hardCap - currentPosMs).coerceAtLeast(350L)
     }
 
     fun normalizeWorkerBaseUrl(rawUrl: String): String {
