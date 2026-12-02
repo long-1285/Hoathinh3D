@@ -79,8 +79,8 @@
     <string name="settings_section_experience">EXPERIENCE &amp; PLAYBACK</string>
     <string name="settings_section_system">SYSTEM &amp; DATA</string>
     <string name="settings_tab_player">1. Built-in Player</string>
-    <string name="settings_tab_sources">2. Video Sources (+Web)</string>
+    <string name="settings_tab_sources">2. Video Sources</string>
     <string name="settings_tab_appearance">3. Appearance</string>
-    <string name="settings_tab_backup">4. Updates &amp; Backup</string>
-    <string name="settings_tab_extensions">5. Extensions</string>
+    <string name="settings_tab_extensions">4. Extensions</string>
+    <string name="settings_tab_backup">5. Updates &amp; Backup</string>
 </resources>

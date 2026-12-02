@@ -177,21 +177,8 @@ class MainViewModel : ViewModel() {
                 if (_state.value.activeSourceId != sourceId) return@launch
                 val genres = catsTask.ifEmpty { InitialData.GENRES_DATA }
                 val moviesTask = pageRes.movies
-                val srcObj = _state.value.sources.firstOrNull { it.id == sourceId }
-                val srcLabel = srcObj?.name ?: sourceId
-
-                val customOnly = PrefsStore.getCustomMovies().filter { m ->
-                    val belongsToSource = m.sources.any {
-                        it.equals(sourceId, ignoreCase = true) ||
-                            (srcLabel.isNotBlank() && it.equals(srcLabel, ignoreCase = true))
-                    }
-                    belongsToSource && (!MovieRepository.isDeadOrBlankPoster(m.poster) || !m.customWebUrl.isNullOrBlank())
-                }
-                val mergedCatalog = when {
-                    moviesTask.isNotEmpty() -> MovieRepository.mergeCatalogPages(moviesTask, customOnly)
-                    customOnly.isNotEmpty() -> customOnly
-                    else -> _state.value.allMovies
-                }
+                val srcLabel = _state.value.sources.firstOrNull { it.id == sourceId }?.name ?: sourceId
+                val mergedCatalog = if (moviesTask.isNotEmpty()) moviesTask else _state.value.allMovies
 
                 val nowMs = System.currentTimeMillis()
                 lastRealtimeSyncMs = nowMs
@@ -834,22 +821,6 @@ class MainViewModel : ViewModel() {
         return null
     }
 
-    fun refreshCustomMovies() {
-        val cur = _state.value
-        val activeSrc = cur.sources.firstOrNull { it.id == cur.activeSourceId }
-        val activeName = activeSrc?.name ?: cur.activeSourceId
-        val customForActive = PrefsStore.getCustomMovies().filter { m ->
-            m.sources.any {
-                it.equals(cur.activeSourceId, ignoreCase = true) ||
-                    it.equals(activeName, ignoreCase = true)
-            }
-        }
-        if (customForActive.isNotEmpty()) {
-            _state.update { it.copy(allMovies = MovieRepository.mergeCatalogPages(customForActive, it.allMovies)) }
-        }
-        maybeAutoCloudSync()
-    }
-
     fun reloadAllPersistedState(deviceResolver: (String?) -> ResolvedDeviceProfile): Boolean {
         val loadedSources = PrefsStore.getSources()
         val savedSettings = PrefsStore.getSettings()
@@ -870,7 +841,7 @@ class MainViewModel : ViewModel() {
                 favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
                 offlineEpisodes = PrefsStore.getOfflineEpisodes(),
                 watchHistory = PrefsStore.getHistory(),
-                allMovies = MovieRepository.mergeCatalogPages(PrefsStore.getCustomMovies(), st.allMovies),
+                allMovies = st.allMovies,
                 user = PrefsStore.getUser(),
                 resolvedDevice = deviceResolver(savedSettings.deviceMode)
             )

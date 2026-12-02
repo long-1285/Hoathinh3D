@@ -141,10 +141,10 @@ enum class DarkModePreference(val wireValue: String, val label: String) {
 
 enum class SettingsSubtab(val wireValue: String, val label: String) {
     PLAYER("player", "1. Trình phát tích hợp"),
-    SOURCES("sources", "2. Nguồn phim (+Web)"),
+    SOURCES("sources", "2. Nguồn phim"),
     APPEARANCE("appearance", "3. Giao diện"),
-    BACKUP("backup", "4. Cập nhật & Sao lưu"),
-    EXTENSIONS("extensions", "5. Tiện ích mở rộng")
+    EXTENSIONS("extensions", "4. Tiện ích mở rộng"),
+    BACKUP("backup", "5. Cập nhật & Sao lưu")
 }
 
 data class ExtensionSettings(

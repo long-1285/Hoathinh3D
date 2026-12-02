@@ -38,7 +38,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.SettingsSubtab
 import com.hoathinh3d.donghua.data.model.ThemePreset
-import com.hoathinh3d.donghua.data.source.CustomSourceParser
 import com.hoathinh3d.donghua.databinding.FragmentSettingsBinding
 import com.hoathinh3d.donghua.player.HlsCacheProvider
 import com.hoathinh3d.donghua.ui.AppHost
@@ -133,8 +132,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         }
         val ts = PrefsStore.saveCloudSnapshot()
         h.updateUser(user.copy(lastSync = ts))
-        val customCount = h.getState().sources.count { it.isCustom }
-        h.showToast("Đã lưu bản đồng bộ Email (${user.email}): Lịch sử, Yêu thích & $customCount Nguồn Web!")
+        h.showToast("Đã lưu bản đồng bộ Email (${user.email}): Lịch sử, Yêu thích & Cài đặt!")
     }
 
     override fun onChromeInsetsChanged(topPx: Int, bottomPx: Int) {
@@ -276,17 +274,17 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             SettingsSubtab.PLAYER -> playerTabController.render(tc, p)
             SettingsSubtab.SOURCES -> sourcesTabController.render(tc, p)
             SettingsSubtab.APPEARANCE -> appearanceTabController.render(tc, p)
-            SettingsSubtab.BACKUP -> backupTabController.render(tc, p)
             SettingsSubtab.EXTENSIONS -> extensionsTabController.render(tc, p)
+            SettingsSubtab.BACKUP -> backupTabController.render(tc, p)
         }
     }
 
     private fun mobileSubtabDisplayTitle(subtab: SettingsSubtab): String = when (subtab) {
         SettingsSubtab.PLAYER -> "Trình phát tích hợp"
-        SettingsSubtab.SOURCES -> "Nguồn phim (+Web)"
+        SettingsSubtab.SOURCES -> "Nguồn phim"
         SettingsSubtab.APPEARANCE -> "Giao diện"
-        SettingsSubtab.BACKUP -> "Cập nhật và Sao lưu"
         SettingsSubtab.EXTENSIONS -> "Tiện ích mở rộng"
+        SettingsSubtab.BACKUP -> "Cập nhật và Sao lưu"
     }
 
     private fun renderMobileSettingsHub(h: AppHost, p: ThemePalette, enableAnimation: Boolean) {
@@ -322,7 +320,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         val systemItems = listOf(
             MobileSettingsMenuItem(
                 subtab = SettingsSubtab.SOURCES,
-                title = "Nguồn phim (+Web)",
+                title = "Nguồn phim",
                 iconRes = R.drawable.ic_lg_sources,
                 accentColor = Color.parseColor("#0EA5E9")
             ),
@@ -346,7 +344,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
         val infoNote = SettingsUiKit.mutedText(
             ctx,
-            "Chạm vào từng mục để tùy chỉnh Trình phát, Nguồn phim Web, Giao diện Liquid Glass và Cập nhật OTA.",
+            "Chạm vào từng mục để tùy chỉnh Trình phát, Nguồn phim, Giao diện Liquid Glass, Tiện ích và Cập nhật OTA.",
             p,
             11f
         ).apply {

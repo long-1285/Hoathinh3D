@@ -178,7 +178,30 @@ class PrefsStoreTest {
         PrefsStore.markEpisodeWatched("tiennghich", 2)
         PrefsStore.markEpisodeWatched("tiennghich", 1) // duplicate ignored
         PrefsStore.setMovieSkipIntroSec("tiennghich", 105)
-        PrefsStore.toggleFavorite("tiennghich")
+        PrefsStore.toggleFavorite(
+            "tiennghich",
+            com.hoathinh3d.donghua.data.model.DonghuaMovie(
+                id = "tiennghich",
+                title = "Tiên Nghịch",
+                originalTitle = "Renegade Immortal",
+                slug = "tien-nghich",
+                studio = "YanHH3D Now",
+                latestEp = 80,
+                totalEp = 120,
+                rating = 9.8,
+                views = "5M",
+                viewsNum = 5.0,
+                quality = "4K",
+                audioModes = listOf("Thuyết Minh"),
+                sources = listOf("YanHH3DNow"),
+                genres = listOf("Tu Tiên"),
+                scheduleDay = "Chủ Nhật",
+                scheduleTime = "10:00",
+                poster = "https://img.test/tn.jpg",
+                description = "A".repeat(2500),
+                customWebUrl = "https://legacy-web.test/tien-nghich"
+            )
+        )
 
         assertEquals(setOf(1, 2), PrefsStore.getWatchedEpisodes("tiennghich"))
         assertEquals(105, PrefsStore.getMovieSkipIntroSec("tiennghich"))
@@ -186,11 +209,24 @@ class PrefsStoreTest {
 
         val syncCode = PrefsStore.exportCompactSyncCode()
         assertTrue(syncCode.startsWith("HH3D1:"))
+        assertTrue(syncCode.length < 1500)
 
         PrefsStore.initForTest(InMemorySharedPrefs())
         assertTrue(PrefsStore.getWatchedEpisodes("tiennghich").isEmpty())
 
         assertTrue(PrefsStore.importCompactSyncCode(syncCode))
+        assertEquals(setOf(1, 2), PrefsStore.getWatchedEpisodes("tiennghich"))
+        assertEquals(105, PrefsStore.getMovieSkipIntroSec("tiennghich"))
+        assertTrue(PrefsStore.getFavorites().contains("tiennghich"))
+        assertEquals("Tiên Nghịch", PrefsStore.getFavoriteMoviesMap()["tiennghich"]?.title)
+
+        // Nhập mã được dán kèm nội dung Email/tin nhắn, xuống dòng và ký tự zero-width
+        val emailWrapped = "Tài khoản: test@gmail.com\n" +
+            "Dán mã sau vào HoatHinh3D -> Cài đặt -> 5. Cập nhật & Sao lưu -> Nhập Mã Đồng Bộ:\n\n" +
+            "\u200B" + syncCode.chunked(36).joinToString("\n") +
+            "\n\nGhi chú: Tự động tạo bởi HoatHinh3D."
+        PrefsStore.initForTest(InMemorySharedPrefs())
+        assertTrue(PrefsStore.importCompactSyncCode(emailWrapped))
         assertEquals(setOf(1, 2), PrefsStore.getWatchedEpisodes("tiennghich"))
         assertEquals(105, PrefsStore.getMovieSkipIntroSec("tiennghich"))
         assertTrue(PrefsStore.getFavorites().contains("tiennghich"))
@@ -306,8 +342,11 @@ class PrefsStoreTest {
 
         val tabs = com.hoathinh3d.donghua.data.model.SettingsSubtab.values()
         assertEquals(5, tabs.size)
-        assertEquals("1. Trình phát tích hợp", tabs.first().label)
-        assertEquals("5. Tiện ích mở rộng", tabs.last().label)
+        assertEquals("1. Trình phát tích hợp", tabs[0].label)
+        assertEquals("2. Nguồn phim", tabs[1].label)
+        assertEquals("3. Giao diện", tabs[2].label)
+        assertEquals("4. Tiện ích mở rộng", tabs[3].label)
+        assertEquals("5. Cập nhật & Sao lưu", tabs[4].label)
     }
 
     @Test
@@ -416,7 +455,7 @@ class PrefsStoreTest {
         assertEquals("Vietsub", userChanged.defaultAudio)
         assertEquals("Auto", PrefsStore.getSettings().defaultQuality)
 
-        // Verify v59 sources migration appends Phim500 to existing v57/v58 sources without losing custom sources
+        // Verify v86 migration strips legacy custom web sources and cleans missing built-ins without VSMov
         val v58Prefs = InMemorySharedPrefs()
         v58Prefs.edit()
             .putString(PrefsStore.Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
@@ -432,7 +471,7 @@ class PrefsStoreTest {
         assertTrue(upgradedSources.any { it.id == "Phim500" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "NguonC" && !it.isCustom })
         assertTrue(upgradedSources.any { it.id == "KKPhim" && !it.isCustom })
-        assertTrue(upgradedSources.any { it.id == "custom1" && it.isCustom })
+        assertFalse(upgradedSources.any { it.id == "custom1" || it.isCustom })
         assertFalse(upgradedSources.any { it.id == "VSMov" })
 
         // Verify v70 + v79 migration removes legacy VSMov built-in, resets preferredSource, and upgrades yanhh3d.now -> yanhh3d.you
@@ -456,22 +495,28 @@ class PrefsStoreTest {
         assertFalse(migratedYan.enabled)
         assertEquals("YanHH3DNow", PrefsStore.getSettings().preferredSource)
 
-        // Verify v79 migration updates already-upgraded v70 saved sources from yanhh3d.now -> yanhh3d.you
-        val v78Prefs = InMemorySharedPrefs()
-        v78Prefs.edit()
+        // Verify v86 migration updates yanhh3d.now -> yanhh3d.you, strips custom Web sources, and resets preferredSource
+        val v79Prefs = InMemorySharedPrefs()
+        v79Prefs.edit()
             .putString(PrefsStore.Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
             .putString(PrefsStore.Keys.SOURCES_V57_WITH_VSMOV, "1")
             .putString(PrefsStore.Keys.SOURCES_V59_WITH_500PHIM, "1")
             .putString(PrefsStore.Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
             .putString(PrefsStore.Keys.SOURCES_V70_NO_VSMOV, "1")
+            .putString(PrefsStore.Keys.SOURCES_V79_YAN_YOU, "1")
             .putString(
                 PrefsStore.Keys.SOURCES,
-                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"","enabled":true,"isCustom":false}]"""
+                """[{"id":"YanHH3DNow","name":"YanHH3D Now","url":"https://yanhh3d.now","type":"Laravel","ping":"11ms","quality":"4K","desc":"","enabled":true,"isCustom":false},{"id":"Web_custom_999","name":"OldWeb","url":"https://oldweb.test","type":"Smart Scraper","ping":"30ms","quality":"4K","desc":"","enabled":true,"isCustom":true}]"""
             )
+            .putString(PrefsStore.Keys.CUSTOM_MOVIES, """[{"id":"cm1","title":"Old Custom"}]""")
+            .putString(PrefsStore.Keys.SETTINGS, """{"preferredSource":"Web_custom_999"}""")
             .apply()
-        PrefsStore.initForTest(v78Prefs)
-        val v79Sources = PrefsStore.getSources()
-        assertEquals("https://yanhh3d.you", v79Sources.first { it.id == "YanHH3DNow" }.url)
+        PrefsStore.initForTest(v79Prefs)
+        val v86Sources = PrefsStore.getSources()
+        assertEquals("https://yanhh3d.you", v86Sources.first { it.id == "YanHH3DNow" }.url)
+        assertFalse(v86Sources.any { it.id == "Web_custom_999" || it.isCustom })
+        assertEquals("YanHH3DNow", PrefsStore.getSettings().preferredSource)
+        assertTrue(PrefsStore.getCustomMovies().isEmpty())
     }
 
     @Test

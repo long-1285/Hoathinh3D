@@ -1627,37 +1627,6 @@ class PlayerActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } else if (m3u8.isBlank() && (wpPageUrl?.isNotBlank() == true || embed.isNotBlank())) {
-                val targetCustomUrl = wpPageUrl.orEmpty().ifBlank { embed }
-                val customKey = "custom_$targetCustomUrl"
-                val cachedResolved = resolvedStreams[customKey]
-                val res = cachedResolved ?: runCatching {
-                    com.hoathinh3d.donghua.data.source.CustomSourceParser.resolvePlayableStreamResult(
-                        targetUrl = targetCustomUrl,
-                        refererBase = wpBaseUrl,
-                        context = this@PlayerActivity
-                    )
-                }.getOrNull()
-                if (res != null && (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank())) {
-                    resolvedStreams[customKey] = res
-                    m3u8 = res.linkM3u8
-                    embed = res.linkEmbed.ifBlank { embed }
-                    if (m3u8.isNotBlank() && res.headers.isNotEmpty()) {
-                        HlsCacheProvider.registerStreamHeaders(m3u8, res.headers)
-                    }
-                    if (externalSubtitleUri == null && !res.subtitleUrl.isNullOrBlank()) {
-                        val subUrl = res.subtitleUrl
-                        externalSubtitleUri = Uri.parse(subUrl)
-                        externalSubtitleMime = if (subUrl.contains(".srt", true)) {
-                            MimeTypes.APPLICATION_SUBRIP
-                        } else {
-                            MimeTypes.TEXT_VTT
-                        }
-                    }
-                    if (!res.storyboardUrl.isNullOrBlank() && storyboardCues.isEmpty()) {
-                        loadStoryboardVtt(res.storyboardUrl)
-                    }
-                }
             }
 
             currentActiveM3u8 = m3u8

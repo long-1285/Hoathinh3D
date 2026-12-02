@@ -57,6 +57,7 @@ object PrefsStore {
         const val SOURCES_V61_WITH_NGUONC_KKPHIM = "hh3d_sources_v61_with_nguonc_kkphim"
         const val SOURCES_V70_NO_VSMOV = "hh3d_sources_v70_no_vsmov"
         const val SOURCES_V79_YAN_YOU = "hh3d_sources_v79_yan_you"
+        const val SOURCES_V86_NO_CUSTOM_WEB = "hh3d_sources_v86_no_custom_web"
         const val APPEARANCE_DEFAULTS_V45 = "hh3d_appearance_defaults_v45"
         const val APPEARANCE_TWO_MODES_V51 = "hh3d_appearance_2modes_v51"
         const val QUALITY_AUTO_DEFAULT_V55 = "hh3d_quality_auto_default_v55"
@@ -807,8 +808,7 @@ object PrefsStore {
                     if (arr.length() > 0) {
                         val list = List(arr.length()) { i -> sourceFromJson(arr.getJSONObject(i)) }
                         if (!prefs.contains(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC)) {
-                            val customOnly = list.filter { it.isCustom }
-                            val migrated = InitialData.DEFAULT_BUILT_IN_SOURCES + customOnly
+                            val migrated = InitialData.DEFAULT_BUILT_IN_SOURCES
                             saveSources(migrated)
                             prefs.edit()
                                 .putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
@@ -817,7 +817,10 @@ object PrefsStore {
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                                 .putString(Keys.SOURCES_V79_YAN_YOU, "1")
+                                .putString(Keys.SOURCES_V86_NO_CUSTOM_WEB, "1")
+                                .remove(Keys.CUSTOM_MOVIES)
                                 .apply()
+                            cachedCustomMovies = emptyList()
                             cachedSources = migrated
                             return migrated
                         }
@@ -825,11 +828,13 @@ object PrefsStore {
                             !prefs.contains(Keys.SOURCES_V59_WITH_500PHIM) ||
                             !prefs.contains(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM) ||
                             !prefs.contains(Keys.SOURCES_V70_NO_VSMOV) ||
-                            !prefs.contains(Keys.SOURCES_V79_YAN_YOU)
+                            !prefs.contains(Keys.SOURCES_V79_YAN_YOU) ||
+                            !prefs.contains(Keys.SOURCES_V86_NO_CUSTOM_WEB)
                         ) {
                             val cleaned = list.filterNot {
-                                !it.isCustom && (it.id.equals("VSMov", ignoreCase = true) ||
-                                    it.url.contains("vsmov.com", ignoreCase = true))
+                                it.isCustom ||
+                                    it.id.equals("VSMov", ignoreCase = true) ||
+                                    it.url.contains("vsmov.com", ignoreCase = true)
                             }.map { src ->
                                 if (src.id == "YanHH3DNow" || src.url.contains("yanhh3d.now", ignoreCase = true)) {
                                     src.copy(
@@ -844,22 +849,41 @@ object PrefsStore {
                             val existingIds = cleaned.map { it.id }.toHashSet()
                             val missingBuiltIns = InitialData.DEFAULT_BUILT_IN_SOURCES.filter { !existingIds.contains(it.id) }
                             val merged = if (missingBuiltIns.isNotEmpty()) {
-                                cleaned.filter { !it.isCustom } + missingBuiltIns + cleaned.filter { it.isCustom }
+                                cleaned + missingBuiltIns
                             } else {
                                 cleaned
                             }
                             saveSources(merged)
-                            prefs.edit()
+                            val ed = prefs.edit()
                                 .putString(Keys.SOURCES_V57_WITH_VSMOV, "1")
                                 .putString(Keys.SOURCES_V59_WITH_500PHIM, "1")
                                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                                 .putString(Keys.SOURCES_V79_YAN_YOU, "1")
-                                .apply()
+                                .putString(Keys.SOURCES_V86_NO_CUSTOM_WEB, "1")
+                                .remove(Keys.CUSTOM_MOVIES)
+                            val validIds = merged.map { it.id }.toHashSet()
+                            val settingsRaw = prefs.getString(Keys.SETTINGS, null)
+                            if (!settingsRaw.isNullOrBlank()) {
+                                runCatching {
+                                    val sObj = JSONObject(settingsRaw)
+                                    val prefId = sObj.optString("preferredSource", "YanHH3DNow")
+                                    if (prefId.isNotBlank() && !validIds.contains(prefId)) {
+                                        sObj.put("preferredSource", "YanHH3DNow")
+                                        ed.putString(Keys.SETTINGS, sObj.toString())
+                                        cachedSettings = null
+                                    }
+                                }
+                            }
+                            ed.apply()
+                            cachedCustomMovies = emptyList()
                             cachedSources = merged
                             return merged
                         }
-                        val imm = java.util.Collections.unmodifiableList(list)
+                        val cleanBuiltIns = list.filterNot { it.isCustom }
+                        val imm = java.util.Collections.unmodifiableList(
+                            cleanBuiltIns.ifEmpty { InitialData.DEFAULT_BUILT_IN_SOURCES }
+                        )
                         cachedSources = imm
                         return imm
                     }
@@ -873,7 +897,10 @@ object PrefsStore {
                 .putString(Keys.SOURCES_V61_WITH_NGUONC_KKPHIM, "1")
                 .putString(Keys.SOURCES_V70_NO_VSMOV, "1")
                 .putString(Keys.SOURCES_V79_YAN_YOU, "1")
+                .putString(Keys.SOURCES_V86_NO_CUSTOM_WEB, "1")
+                .remove(Keys.CUSTOM_MOVIES)
                 .apply()
+            cachedCustomMovies = emptyList()
             saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
             return InitialData.DEFAULT_BUILT_IN_SOURCES
         }
@@ -885,14 +912,6 @@ object PrefsStore {
             sources.forEach { arr.put(sourceToJson(it)) }
             cachedSources = java.util.Collections.unmodifiableList(sources.toList())
             prefs.edit().putString(Keys.SOURCES, arr.toString()).apply()
-        }
-    }
-
-    fun addCustomSource(source: DonghuaSource) {
-        synchronized(writeLock) {
-            val list = getSources().toMutableList()
-            list.add(source)
-            saveSources(list)
         }
     }
 
@@ -1196,78 +1215,61 @@ object PrefsStore {
     // =====================================================
     // Custom Movies
     // =====================================================
-    fun getCustomMovies(): List<DonghuaMovie> {
-        cachedCustomMovies?.let { return it }
-        synchronized(writeLock) {
-            cachedCustomMovies?.let { return it }
-            val raw = prefs.getString(Keys.CUSTOM_MOVIES, null)
-            val parsed = if (raw == null) {
-                emptyList()
-            } else {
-                try {
-                    val arr = JSONArray(raw)
-                    java.util.Collections.unmodifiableList(
-                        List(arr.length()) { i -> movieFromJson(arr.getJSONObject(i)) }
-                    )
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-            cachedCustomMovies = parsed
-            return parsed
-        }
-    }
+    fun getCustomMovies(): List<DonghuaMovie> = emptyList()
 
-    fun addCustomMovie(movie: DonghuaMovie) {
-        addCustomMovies(listOf(movie))
-    }
-
-    fun addCustomMovies(movies: List<DonghuaMovie>) {
-        if (movies.isEmpty()) return
-        synchronized(writeLock) {
-            val existing = getCustomMovies()
-            val map = LinkedHashMap<String, DonghuaMovie>()
-            movies.forEach { map[it.slug ?: it.id] = it }
-            existing.forEach { m ->
-                val key = m.slug ?: m.id
-                if (!map.containsKey(key)) map[key] = m
-            }
-            val capped = map.values.take(120)
-            val arr = JSONArray()
-            capped.forEach { arr.put(movieToJson(it)) }
-            cachedCustomMovies = java.util.Collections.unmodifiableList(capped)
-            prefs.edit().putString(Keys.CUSTOM_MOVIES, arr.toString()).apply()
-        }
-    }
-
-    fun getAllMovies(): List<DonghuaMovie> = getCustomMovies() + InitialData.INITIAL_DONGHUA_CATALOG
+    fun getAllMovies(): List<DonghuaMovie> = InitialData.INITIAL_DONGHUA_CATALOG
 
     // =====================================================
     // Backup / Restore & Cloud Snapshot
     // =====================================================
-    fun exportFullBackup(): String {
+    private fun buildBackupPayload(compact: Boolean): JSONObject {
         flushPendingWrites()
         val historyObj = JSONObject()
         getHistory().forEach { (k, v) -> historyObj.put(k, watchProgressToJson(v)) }
 
         val favArr = JSONArray(getFavorites())
         val favMoviesObj = JSONObject().apply {
-            getFavoriteMoviesMap().forEach { (k, v) -> put(k, movieToJson(v)) }
+            getFavoriteMoviesMap().forEach { (k, v) ->
+                put(
+                    k,
+                    if (compact) {
+                        movieToJson(
+                            v.copy(
+                                description = null,
+                                customWebUrl = null,
+                                wpSources = null,
+                                thumb = null
+                            )
+                        )
+                    } else {
+                        movieToJson(v)
+                    }
+                )
+            }
         }
-        val srcArr = JSONArray().apply { getSources().forEach { put(sourceToJson(it)) } }
-        val customArr = JSONArray().apply { getCustomMovies().forEach { put(movieToJson(it)) } }
+        val srcArr = JSONArray().apply {
+            getSources().filterNot { it.isCustom }.forEach { s ->
+                if (compact) {
+                    put(JSONObject().apply {
+                        put("id", s.id)
+                        put("enabled", s.enabled)
+                    })
+                } else {
+                    put(sourceToJson(s))
+                }
+            }
+        }
         val watchedRaw = prefs.getString(Keys.WATCHED_EPISODES, null)
         val skipIntroRaw = prefs.getString(Keys.SKIP_INTRO_MAP, null)
         val skipOutroRaw = prefs.getString(Keys.SKIP_OUTRO_MAP, null)
 
-        val payload = JSONObject().apply {
+        return JSONObject().apply {
             put("version", "3.5.0-universal")
             put("timestamp", System.currentTimeMillis())
             put("history", historyObj)
             put("favorites", favArr)
             put("favoriteMovies", favMoviesObj)
-            put("sources", srcArr)
-            put("customMovies", customArr)
+            put(if (compact) "sourceStates" else "sources", srcArr)
             put("settings", settingsToJson(getSettings()))
             if (!watchedRaw.isNullOrBlank()) {
                 runCatching { JSONObject(watchedRaw) }.getOrNull()?.let { put("watchedEpisodes", it) }
@@ -1287,8 +1289,9 @@ object PrefsStore {
                 })
             }
         }
-        return payload.toString(2)
     }
+
+    fun exportFullBackup(): String = buildBackupPayload(compact = false).toString(2)
 
     fun importFullBackup(jsonString: String): Boolean {
         return try {
@@ -1299,11 +1302,35 @@ object PrefsStore {
                 payload.optJSONArray("favorites")?.let { ed.putString(Keys.FAVORITES, it.toString()) }
                 payload.optJSONObject("favoriteMovies")?.let { ed.putString(Keys.FAVORITE_MOVIES, it.toString()) }
                 val srcs = payload.optJSONArray("sources") ?: payload.optJSONArray("sourcesList")
-                srcs?.let {
-                    ed.putString(Keys.SOURCES, it.toString())
+                val srcStates = payload.optJSONArray("sourceStates")
+                if (srcs != null) {
+                    val filtered = JSONArray()
+                    for (i in 0 until srcs.length()) {
+                        val obj = srcs.optJSONObject(i) ?: continue
+                        if (!obj.optBoolean("isCustom", false)) {
+                            filtered.put(obj)
+                        }
+                    }
+                    ed.putString(Keys.SOURCES, filtered.toString())
                     ed.putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+                    ed.remove(Keys.SOURCES_V86_NO_CUSTOM_WEB)
+                } else if (srcStates != null) {
+                    val stateMap = HashMap<String, Boolean>()
+                    for (i in 0 until srcStates.length()) {
+                        val obj = srcStates.optJSONObject(i) ?: continue
+                        val id = obj.optString("id")
+                        if (id.isNotBlank()) stateMap[id] = obj.optBoolean("enabled", true)
+                    }
+                    val restoredArr = JSONArray()
+                    InitialData.DEFAULT_BUILT_IN_SOURCES.forEach { base ->
+                        val enabledVal = stateMap[base.id] ?: base.enabled
+                        restoredArr.put(sourceToJson(base.copy(enabled = enabledVal)))
+                    }
+                    ed.putString(Keys.SOURCES, restoredArr.toString())
+                    ed.putString(Keys.SOURCES_V5_YAN_NOW_NO_NGUONC, "1")
+                    ed.remove(Keys.SOURCES_V86_NO_CUSTOM_WEB)
                 }
-                payload.optJSONArray("customMovies")?.let { ed.putString(Keys.CUSTOM_MOVIES, it.toString()) }
+                ed.remove(Keys.CUSTOM_MOVIES)
                 payload.optJSONObject("settings")?.let {
                     ed.putString(Keys.SETTINGS, it.toString())
                     ed.putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
@@ -1326,26 +1353,52 @@ object PrefsStore {
     }
 
     fun exportCompactSyncCode(): String {
-        val rawBytes = exportFullBackup().toByteArray(Charsets.UTF_8)
+        val rawBytes = buildBackupPayload(compact = true).toString().toByteArray(Charsets.UTF_8)
         val baos = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(baos).use { it.write(rawBytes) }
         val compressed = baos.toByteArray()
         return "HH3D1:" + encodeUrlBase64(compressed)
     }
 
+    private fun tryDecodeCompactToken(b64Payload: String): Boolean {
+        val token = b64Payload.replace(Regex("""[\s\u200B-\u200D\uFEFF]"""), "")
+        if (token.isEmpty()) return false
+        val compressed = decodeUrlBase64(token) ?: return false
+        val json = java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(compressed))
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+        return importFullBackup(json)
+    }
+
     fun importCompactSyncCode(code: String): Boolean {
-        val clean = code.trim()
-        if (!clean.startsWith("HH3D1:")) return importFullBackup(clean)
-        return try {
-            val b64 = clean.removePrefix("HH3D1:").trim()
-            val compressed = decodeUrlBase64(b64) ?: return false
-            val json = java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(compressed))
-                .bufferedReader(Charsets.UTF_8)
-                .use { it.readText() }
-            importFullBackup(json)
-        } catch (_: Exception) {
-            false
+        val clean = code
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .replace("\uFEFF", "")
+            .trim()
+        if (clean.isEmpty()) return false
+        if (clean.startsWith("{")) return importFullBackup(clean)
+
+        val tokenRegex = Regex("""HH3D1:\s*([A-Za-z0-9\-_+/=]+(?:\r?\n[A-Za-z0-9\-_+/=]+)*)""", RegexOption.IGNORE_CASE)
+        val match = tokenRegex.find(clean)
+        if (match != null) {
+            val candidate = match.groupValues[1]
+            if (runCatching { tryDecodeCompactToken(candidate) }.getOrDefault(false)) {
+                return true
+            }
+            val firstLine = candidate.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+            if (firstLine.isNotEmpty() && runCatching { tryDecodeCompactToken(firstLine) }.getOrDefault(false)) {
+                return true
+            }
         }
+
+        val jsonStart = clean.indexOf('{')
+        val jsonEnd = clean.lastIndexOf('}')
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            return importFullBackup(clean.substring(jsonStart, jsonEnd + 1))
+        }
+        return false
     }
 
     private fun encodeUrlBase64(bytes: ByteArray): String {

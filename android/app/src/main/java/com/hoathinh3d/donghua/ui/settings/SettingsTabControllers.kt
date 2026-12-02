@@ -44,7 +44,6 @@ import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.ThemePreset
-import com.hoathinh3d.donghua.data.source.CustomSourceParser
 import com.hoathinh3d.donghua.data.source.YanHh3dNowScraper
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import com.hoathinh3d.donghua.player.PlayerUtils
@@ -467,338 +466,12 @@ class PlayerSettingsTabController {
 }
 
 class SourcesSettingsTabController {
-    private var draftUrl = ""
-    private var draftName = ""
-    private var draftType = "Smart Scraper"
-    private var draftQuality = "4K 60FPS"
-    private var draftImportMovies = true
-    private var draftSetPreferred = false
-    private var isProbingSource = false
-    private var isAddingSource = false
     private var isMeasuringPings = false
-    private var lastProbeResult: CustomSourceParser.ProbeResult? = null
 
     fun render(tc: SettingsTabContext, p: ThemePalette) {
         val ctx = tc.context
         val h = tc.host
         val st = h.getState()
-
-        val formBox = SettingsUiKit.cardContainer(ctx, p)
-        formBox.addView(SettingsUiKit.headingText(ctx, "Thêm Nguồn Phim Từ Trang Web Bất Kỳ", p, 15f))
-        formBox.addView(SettingsUiKit.mutedText(ctx, "Nhập URL trang web xem hoạt hình 3D hoặc link M3U8 / Embed / JSON API", p))
-
-        val presetScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
-        val presetRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, ThemeManager.dp(ctx, 8f), 0, ThemeManager.dp(ctx, 8f))
-        }
-        val presets = listOf(
-            listOf("🚀 yanhh3d.you (4K)", "https://yanhh3d.you", "YanHH3D Now", "Laravel Scraper + StreamRPT", "4K HDR", "yanhh3d.you"),
-            listOf("👑 yanhh3d.ee", "https://yanhh3d.ee", "YanHH3D VIP", "WP Scraper + AJAX", "4K 60FPS", "yanhh3d.ee"),
-            listOf("🎬 500phim.net", "https://www.500phim.net", "500Phim", "Next.js RSC + HLS/Sniffer", "4K 60FPS", "500phim.net"),
-            listOf("🎞 phim.nguonc.com", "https://phim.nguonc.com", "NguonC", "JSON API + StreamC/Sniffer", "4K 60FPS", "phim.nguonc.com"),
-            listOf("⚡ kkphim.com", "https://kkphim.com", "KKPhim", "KKPhim API + HLS", "4K 60FPS", "kkphim.com")
-        )
-        presets.forEachIndexed { idx, pr ->
-            val btn = SettingsUiKit.styledButton(ctx, pr[0], p, false) {
-                draftUrl = pr[1]
-                draftName = pr[2]
-                draftType = pr[3]
-                draftQuality = pr[4]
-                lastProbeResult = null
-                tc.onRefreshUi()
-                h.showToast("Đã điền mẫu nguồn: ${pr[5]}")
-            }
-            if (idx > 0) {
-                btn.layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = ThemeManager.dp(ctx, 8f) }
-            }
-            presetRow.addView(btn)
-        }
-        presetScroll.addView(presetRow)
-        formBox.addView(presetScroll)
-
-        val urlInput = EditText(ctx).apply {
-            hint = "https://ten-trang-web-bat-ky.com/..."
-            setText(draftUrl)
-            setTextColor(p.textMain)
-            setHintTextColor(p.textMuted)
-            background = ThemeManager.glassPanelDrawable(ctx, p, 12f, isCard = true)
-            val pad = ThemeManager.dp(ctx, 10f)
-            setPadding(pad, pad, pad, pad)
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    val v = s?.toString().orEmpty()
-                    if (v != draftUrl) {
-                        draftUrl = v
-                        lastProbeResult = null
-                    }
-                }
-            })
-        }
-        val nameInput = EditText(ctx).apply {
-            hint = "Tên hiển thị nguồn (VD: Web Phim 3D VIP)"
-            setText(draftName)
-            setTextColor(p.textMain)
-            setHintTextColor(p.textMuted)
-            background = ThemeManager.glassPanelDrawable(ctx, p, 12f, isCard = true)
-            val pad = ThemeManager.dp(ctx, 10f)
-            setPadding(pad, pad, pad, pad)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    draftName = s?.toString().orEmpty()
-                }
-            })
-        }
-        formBox.addView(urlInput)
-        formBox.addView(nameInput)
-
-        formBox.addView(
-            SettingsUiKit.spinnerRow(
-                ctx,
-                "Loại trình phân tích",
-                listOf(
-                    "Smart Scraper",
-                    "Next.js RSC + HLS/Sniffer",
-                    "JSON API + StreamC/Sniffer",
-                    "KKPhim API + HLS",
-                    "Laravel Scraper + StreamRPT",
-                    "WP Scraper + AJAX",
-                    "M3U8 Stream",
-                    "MP4 Direct",
-                    "Iframe Embed",
-                    "JSON / CMS API"
-                ),
-                draftType,
-                p,
-                tc.onSetPendingFocusTag
-            ) { picked -> draftType = picked }
-        )
-        formBox.addView(
-            SettingsUiKit.spinnerRow(
-                ctx,
-                "Chất lượng gắn nhãn",
-                listOf("4K 60FPS", "4K HDR", "1080p"),
-                draftQuality,
-                p,
-                tc.onSetPendingFocusTag
-            ) { picked -> draftQuality = picked }
-        )
-
-        formBox.addView(CheckBox(ctx).apply {
-            text = "Tự động quét & thêm phim từ trang web này vào Kho Phim"
-            isChecked = draftImportMovies
-            setTextColor(p.textMain)
-            setOnCheckedChangeListener { _, isChecked -> draftImportMovies = isChecked }
-        })
-        formBox.addView(CheckBox(ctx).apply {
-            text = "Đặt làm nguồn phát ưu tiên"
-            isChecked = draftSetPreferred
-            setTextColor(p.textMain)
-            setOnCheckedChangeListener { _, isChecked -> draftSetPreferred = isChecked }
-        })
-
-        val actionRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
-        }
-        actionRow.addView(
-            SettingsUiKit.styledButton(ctx, if (isProbingSource) "Đang quét..." else "Quét & Kiểm tra", p, false) {
-                if (isProbingSource) return@styledButton
-                draftUrl = urlInput.text.toString()
-                draftName = nameInput.text.toString()
-                val normalized = CustomSourceParser.normalizeUrl(draftUrl)
-                if (normalized.isBlank()) {
-                    h.showToast("Vui lòng nhập URL trang web, M3U8, Embed hoặc JSON API trước khi quét!")
-                    return@styledButton
-                }
-                isProbingSource = true
-                tc.onRefreshUi()
-                tc.lifecycleScope.launch {
-                    val res = CustomSourceParser.probeCustomSource(normalized, draftType, draftQuality)
-                    isProbingSource = false
-                    lastProbeResult = res
-                    if (res.ok) {
-                        if (draftType == "Smart Scraper" && res.detectedType.isNotBlank()) {
-                            draftType = res.detectedType
-                        }
-                        h.showToast("Quét thành công ${res.hostname} (${res.pingMs}ms) • ${res.detectedType}")
-                    } else {
-                        h.showToast("Không kết nối được tới ${res.hostname}: ${res.note}")
-                    }
-                    tc.onRefreshUi()
-                }
-            }
-        )
-        actionRow.addView(
-            SettingsUiKit.styledButton(ctx, if (isAddingSource) "Đang nạp..." else "Thêm Nguồn Web", p, true) {
-                if (isAddingSource) return@styledButton
-                draftUrl = urlInput.text.toString()
-                draftName = nameInput.text.toString()
-                val normalized = CustomSourceParser.normalizeUrl(draftUrl)
-                if (normalized.isBlank()) {
-                    h.showToast("Vui lòng nhập URL nguồn Web, M3U8, Embed hoặc JSON API!")
-                    return@styledButton
-                }
-                val hostName = CustomSourceParser.extractHost(normalized)
-                if (hostName.isBlank()) {
-                    h.showToast("URL không hợp lệ! Hãy nhập dạng https://ten-web.com")
-                    return@styledButton
-                }
-                val displayName = draftName.trim().ifEmpty { hostName.substringBefore('.').uppercase() }
-                val effectiveUrl = lastProbeResult?.resolvedUrl
-                    ?.takeIf { it.startsWith("http", true) }
-                    ?: normalized
-                val effectiveHost = CustomSourceParser.extractHost(effectiveUrl).ifBlank { hostName }
-                val effectiveType = if (draftType == "Smart Scraper") {
-                    lastProbeResult?.detectedType?.ifBlank { draftType } ?: draftType
-                } else {
-                    draftType
-                }
-                val idSlug = "Web_${displayName.replace(Regex("[^a-zA-Z0-9]"), "").take(12)}_${(100..999).random()}"
-                val newSrc = DonghuaSource(
-                    id = idSlug,
-                    name = displayName,
-                    url = effectiveUrl,
-                    hostname = effectiveHost,
-                    type = effectiveType,
-                    ping = if (lastProbeResult?.hostname == effectiveHost && lastProbeResult!!.pingMs > 0) {
-                        "${lastProbeResult!!.pingMs}ms"
-                    } else {
-                        "..."
-                    },
-                    quality = draftQuality,
-                    desc = "Nguồn tùy chỉnh ($effectiveHost • $effectiveType)",
-                    enabled = true,
-                    isCustom = true,
-                    addedAt = System.currentTimeMillis()
-                )
-                isAddingSource = true
-                tc.onRefreshUi()
-                tc.lifecycleScope.launch {
-                    val measuredPing = HttpClientProvider.measureLatencyMs(effectiveUrl)
-                    val finalizedSrc = newSrc.copy(ping = if (measuredPing > 0) "${measuredPing}ms" else "Timeout")
-                    PrefsStore.addCustomSource(finalizedSrc)
-
-                    var importedCount = 0
-                    if (draftImportMovies) {
-                        val scraped = runCatching { CustomSourceParser.fetchFromCustomSource(finalizedSrc) }
-                            .getOrDefault(emptyList())
-                            .map { m ->
-                                m.copy(
-                                    sources = (listOf(idSlug, displayName) + m.sources).distinct(),
-                                    studio = displayName
-                                )
-                            }
-                        if (scraped.isNotEmpty()) {
-                            PrefsStore.addCustomMovies(scraped)
-                            importedCount = scraped.size
-                            h.refreshCustomMovies()
-                        } else if (
-                            effectiveType in listOf("M3U8 Stream", "MP4 Direct", "Iframe Embed") ||
-                            CustomSourceParser.isLikelyDirectOrEmbedUrl(effectiveUrl)
-                        ) {
-                            val extractedGrp = runCatching {
-                                CustomSourceParser.extractDirectStreamsFromWebUrl(effectiveUrl, displayName)
-                            }.getOrNull()
-                            val directGrp = extractedGrp ?: if (
-                                effectiveType == "Iframe Embed" || CustomSourceParser.looksLikeEmbedUrl(effectiveUrl)
-                            ) {
-                                ServerGroup(
-                                    serverName = "$displayName • Embed/Sniffer",
-                                    episodes = listOf(
-                                        EpisodeItem(
-                                            name = "Tập 1",
-                                            slug = "tap-1",
-                                            linkEmbed = effectiveUrl,
-                                            wpBaseUrl = CustomSourceParser.extractOrigin(effectiveUrl),
-                                            wpPageUrl = effectiveUrl
-                                        )
-                                    )
-                                )
-                            } else null
-                            if (directGrp != null && directGrp.episodes.any { it.linkM3u8.isNotBlank() || it.linkEmbed.isNotBlank() }) {
-                                val singleMovie = DonghuaMovie(
-                                    id = "custom_dh_${System.currentTimeMillis()}",
-                                    slug = idSlug.lowercase(Locale.ROOT),
-                                    title = displayName,
-                                    originalTitle = if (effectiveType == "Iframe Embed" || CustomSourceParser.looksLikeEmbedUrl(effectiveUrl)) {
-                                        "Trang nhúng Embed từ $effectiveHost"
-                                    } else {
-                                        "Luồng trực tiếp từ $effectiveHost"
-                                    },
-                                    studio = displayName,
-                                    latestEp = 1,
-                                    totalEp = 1,
-                                    rating = 9.6,
-                                    views = if (effectiveType == "Iframe Embed") "Embed" else "Direct",
-                                    viewsNum = 1.0,
-                                    quality = draftQuality,
-                                    audioModes = listOf("Thuyết Minh", "Vietsub"),
-                                    sources = listOf(idSlug, displayName),
-                                    genres = listOf("Phim Hot"),
-                                    scheduleDay = "Hàng ngày",
-                                    scheduleTime = "10:00",
-                                    poster = "",
-                                    streamIndex = 0,
-                                    serverGroups = listOf(directGrp),
-                                    customWebUrl = effectiveUrl
-                                )
-                                PrefsStore.addCustomMovie(singleMovie)
-                                importedCount = 1
-                                h.refreshCustomMovies()
-                            }
-                        }
-                    }
-
-                    isAddingSource = false
-                    h.refreshSources()
-                    if (draftSetPreferred) h.selectSource(idSlug)
-                    draftUrl = ""
-                    draftName = ""
-                    draftType = "Smart Scraper"
-                    lastProbeResult = null
-                    val msg = if (importedCount > 0) {
-                        "Đã thêm \"$displayName\" & nạp được $importedCount phim/luồng!"
-                    } else {
-                        "Đã thêm \"$displayName\" ($effectiveHost) — chưa đọc được thẻ phim tự động từ HTML trang chủ"
-                    }
-                    h.showToast(msg)
-                    tc.onRefreshUi()
-                }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = ThemeManager.dp(ctx, 8f) }
-            }
-        )
-        formBox.addView(actionRow)
-
-        lastProbeResult?.let { pr ->
-            formBox.addView(
-                SettingsUiKit.mutedText(
-                    ctx,
-                    if (pr.ok) "[OK] Kết nối: ${pr.hostname} • Ping: ${pr.pingMs}ms • ${pr.detectedType} • ${pr.note}"
-                    else "[!] Lỗi kết nối ${pr.hostname}: ${pr.note}",
-                    p
-                ).apply {
-                    setTextColor(Color.parseColor(if (pr.ok) "#10B981" else "#F43F5E"))
-                    setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
-                }
-            )
-        }
-        tc.container.addView(formBox)
 
         val listBox = SettingsUiKit.cardContainer(ctx, p)
         val headerRow = LinearLayout(ctx).apply {
@@ -830,6 +503,16 @@ class SourcesSettingsTabController {
             }
         )
         listBox.addView(headerRow)
+        listBox.addView(
+            SettingsUiKit.mutedText(
+                ctx,
+                "Chọn nguồn phát ưu tiên hoặc bật/tắt các máy chủ chính thức được đồng bộ theo thời gian thực.",
+                p,
+                11.5f
+            ).apply {
+                setPadding(0, ThemeManager.dp(ctx, 4f), 0, ThemeManager.dp(ctx, 8f))
+            }
+        )
 
         for (src in st.sources) {
             val isPreferred = st.settings.preferredSource == src.id
@@ -845,11 +528,7 @@ class SourcesSettingsTabController {
                     marginEnd = ThemeManager.dp(ctx, 8f)
                 }
             }
-            val roleLabel = when {
-                src.isCustom -> "+Web"
-                isPreferred -> "Mặc định"
-                else -> "Chính thức"
-            }
+            val roleLabel = if (isPreferred) "Mặc định" else "Chính thức"
             val statusFlag = if (isCurrentActive) " • Đang phát" else ""
             srcTitleCol.addView(SettingsUiKit.headingText(ctx, "${src.name} [$roleLabel$statusFlag]", p, 13.5f))
             val domain = src.url.removePrefix("https://").removePrefix("http://").substringBefore('/')
@@ -901,20 +580,6 @@ class SourcesSettingsTabController {
                     h.selectSource(src.id)
                 }.apply { tag = "src_pref_${src.id}" }
             )
-            if (src.isCustom) {
-                row.addView(
-                    SettingsUiKit.styledButton(ctx, "🗑 Xóa Web", p, false) {
-                        PrefsStore.deleteSource(src.id)
-                        h.refreshSources()
-                        h.showToast("Đã xóa nguồn web: ${src.name}")
-                    }.apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginStart = ThemeManager.dp(ctx, 8f) }
-                    }
-                )
-            }
             item.addView(row)
             listBox.addView(item)
         }
@@ -1088,7 +753,7 @@ class BackupSettingsTabController {
 
         val backupBox = SettingsUiKit.cardContainer(ctx, p)
         backupBox.addView(SettingsUiKit.headingText(ctx, "Sao Lưu, Khôi Phục & Đặt Lại", p, 15f))
-        backupBox.addView(SettingsUiKit.mutedText(ctx, "Bao gồm Lịch sử xem (${st.watchHistory.size}), Yêu thích (${st.favorites.size}), Cài đặt & Nguồn Web tự thêm", p))
+        backupBox.addView(SettingsUiKit.mutedText(ctx, "Bao gồm Lịch sử xem (${st.watchHistory.size}), Yêu thích (${st.favorites.size}) & Cài đặt", p))
         val backupButtons = listOf(
             SettingsUiKit.styledButton(ctx, "Xuất JSON", p, true) { tc.onLaunchExportJson("hoathinh3d_backup.json") },
             SettingsUiKit.styledButton(ctx, "Nhập JSON", p, false) { tc.onLaunchImportJson() },
@@ -1205,27 +870,162 @@ class BackupSettingsTabController {
             },
             SettingsUiKit.styledButton(ctx, "Tạo & Copy Mã", p, false) {
                 val code = PrefsStore.exportCompactSyncCode()
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
-                h.showToast("Đã sao chép Mã Đồng Bộ (${code.length} ký tự)!")
-            },
-            SettingsUiKit.styledButton(ctx, "Nhập Mã Đồng Bộ", p, false) {
-                val input = EditText(ctx).apply { hint = "Dán mã HH3D1:... vào đây" }
+                val copied = runCatching {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
+                        true
+                    } else false
+                }.getOrDefault(false)
+                if (copied) {
+                    h.showToast("Đã sao chép Mã Đồng Bộ (${code.length} ký tự)!")
+                } else {
+                    h.showToast("Đã tạo Mã Đồng Bộ (${code.length} ký tự)!")
+                }
+                val box = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val pad = ThemeManager.dp(ctx, 16f)
+                    setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
+                }
+                box.addView(
+                    SettingsUiKit.mutedText(
+                        ctx,
+                        "${if (copied) "Đã tự động sao chép vào bộ nhớ tạm." else "Hãy sao chép hoặc chia sẻ mã dưới đây:"}\n" +
+                            "Gồm ${st.watchHistory.size} lịch sử • ${st.favorites.size} yêu thích • ${code.length} ký tự",
+                        p,
+                        12f
+                    )
+                )
+                val codePreview = EditText(ctx).apply {
+                    setText(code)
+                    minLines = 3
+                    maxLines = 6
+                    textSize = 11.5f
+                    setTextIsSelectable(true)
+                    keyListener = null
+                    isFocusable = true
+                    background = ThemeManager.glassPanelDrawable(ctx, p, 10f, isCard = true)
+                    val ep = ThemeManager.dp(ctx, 10f)
+                    setPadding(ep, ep, ep, ep)
+                    setTextColor(p.textMain)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                }
+                box.addView(codePreview)
                 AlertDialog.Builder(ctx)
-                    .setTitle("Nhập Mã Đồng Bộ")
-                    .setView(input)
-                    .setNegativeButton("Hủy", null)
-                    .setPositiveButton("Khôi phục") { _, _ ->
-                        val ok = PrefsStore.importCompactSyncCode(input.text.toString())
-                        if (ok) {
-                            h.reloadAllPersistedState()
-                            h.showToast("Đã nhập dữ liệu từ Mã Đồng Bộ!")
-                            tc.onRefreshUi()
-                        } else {
-                            h.showToast("Mã đồng bộ không hợp lệ!")
+                    .setTitle("Mã Đồng Bộ Dữ Liệu")
+                    .setView(box)
+                    .setNegativeButton("Đóng", null)
+                    .setNeutralButton("Chia sẻ mã") { _, _ ->
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu")
+                            putExtra(Intent.EXTRA_TEXT, code)
+                        }
+                        runCatching {
+                            tc.onStartActivity(Intent.createChooser(shareIntent, "Chia sẻ Mã Đồng Bộ"))
+                        }.onFailure {
+                            h.showToast("Không mở được hộp thoại chia sẻ, hãy bấm Copy lại!")
                         }
                     }
+                    .setPositiveButton("Copy lại") { _, _ ->
+                        val okCopy = runCatching {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
+                            cm != null
+                        }.getOrDefault(false)
+                        h.showToast(if (okCopy) "Đã copy Mã Đồng Bộ (${code.length} ký tự)!" else "Không truy cập được Clipboard!")
+                    }
                     .show()
+            },
+            SettingsUiKit.styledButton(ctx, "Nhập Mã Đồng Bộ", p, false) {
+                fun readClipboardText(): String = runCatching {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = cm?.primaryClip
+                    if (clip != null && clip.itemCount > 0) {
+                        clip.getItemAt(0).coerceToText(ctx)?.toString().orEmpty()
+                    } else ""
+                }.getOrDefault("")
+
+                val box = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val pad = ThemeManager.dp(ctx, 16f)
+                    setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
+                }
+                box.addView(
+                    SettingsUiKit.mutedText(
+                        ctx,
+                        "Dán mã HH3D1:... (có thể dán nguyên đoạn tin nhắn/email chứa mã) để khôi phục dữ liệu:",
+                        p,
+                        12f
+                    )
+                )
+                val input = EditText(ctx).apply {
+                    hint = "Dán mã HH3D1:... vào đây"
+                    minLines = 3
+                    maxLines = 6
+                    textSize = 12f
+                    gravity = Gravity.TOP or Gravity.START
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    isFocusable = true
+                    background = ThemeManager.glassPanelDrawable(ctx, p, 10f, isCard = true)
+                    val ep = ThemeManager.dp(ctx, 10f)
+                    setPadding(ep, ep, ep, ep)
+                    setTextColor(p.textMain)
+                    setHintTextColor(p.textMuted)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                }
+                val initialClip = readClipboardText().trim()
+                if (initialClip.contains("HH3D1:", ignoreCase = true) || initialClip.startsWith("{")) {
+                    input.setText(initialClip)
+                    input.setSelection(initialClip.length)
+                }
+                val pasteBtn = SettingsUiKit.styledButton(ctx, "Dán từ Clipboard", p, false) {
+                    val clipText = readClipboardText().trim()
+                    if (clipText.isBlank()) {
+                        h.showToast("Clipboard đang trống!")
+                    } else {
+                        input.setText(clipText)
+                        input.setSelection(clipText.length)
+                        h.showToast("Đã dán nội dung từ Clipboard (${clipText.length} ký tự)")
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                }
+                box.addView(input)
+                box.addView(pasteBtn)
+
+                val dialog = AlertDialog.Builder(ctx)
+                    .setTitle("Nhập Mã Đồng Bộ")
+                    .setView(box)
+                    .setNegativeButton("Hủy", null)
+                    .setPositiveButton("Khôi phục", null)
+                    .create()
+                dialog.show()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                    val raw = input.text.toString()
+                    if (raw.isBlank()) {
+                        h.showToast("Vui lòng dán mã đồng bộ HH3D1:...!")
+                        return@setOnClickListener
+                    }
+                    val ok = PrefsStore.importCompactSyncCode(raw)
+                    if (ok) {
+                        dialog.dismiss()
+                        h.reloadAllPersistedState()
+                        h.showToast("Đã nhập dữ liệu từ Mã Đồng Bộ thành công!")
+                        tc.onRefreshUi()
+                    } else {
+                        h.showToast("Mã đồng bộ không hợp lệ hoặc bị thiếu ký tự!")
+                    }
+                }
             }
         )
         syncBox.addView(SettingsUiKit.buttonGrid(ctx, syncButtons, columns = if (isWide) 4 else 2, topMarginDp = 10f))
@@ -1241,7 +1041,7 @@ class BackupSettingsTabController {
         val lastTs = user?.lastSync ?: snapStats?.timestamp?.takeIf { it > 0L }
         val syncStr = if (lastTs != null) DateFormat.format("HH:mm dd/MM", Date(lastTs)).toString() else "Chưa sao lưu"
         val snapDesc = if (snapStats != null) {
-            "Bản lưu gần nhất ($syncStr): ${snapStats.historyCount} lịch sử • ${snapStats.favoritesCount} yêu thích • ${snapStats.customSourcesCount} web"
+            "Bản lưu gần nhất ($syncStr): ${snapStats.historyCount} lịch sử • ${snapStats.favoritesCount} yêu thích"
         } else {
             "Chưa có bản sao lưu Email nào"
         }
@@ -1266,8 +1066,10 @@ class BackupSettingsTabController {
                 },
                 SettingsUiKit.styledButton(ctx, "✉ Gửi mã qua Email", p, false) {
                     val code = PrefsStore.exportCompactSyncCode()
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("HH3D Email Sync Code", code))
+                    runCatching {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("HH3D Email Sync Code", code))
+                    }
                     val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
                         data = Uri.parse("mailto:${Uri.encode(user.email)}")
                         putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu (${user.email})")
@@ -1275,7 +1077,7 @@ class BackupSettingsTabController {
                             Intent.EXTRA_TEXT,
                             "Tài khoản: ${user.name} (${user.email})\n" +
                                 "Dữ liệu: ${st.watchHistory.size} lịch sử, ${st.favorites.size} yêu thích.\n" +
-                                "Dán mã sau vào HoatHinh3D -> Cài đặt -> 4. Cập nhật & Sao lưu -> Nhập Mã Đồng Bộ:\n\n$code"
+                                "Dán mã sau vào HoatHinh3D -> Cài đặt -> 5. Cập nhật & Sao lưu -> Nhập Mã Đồng Bộ:\n\n$code"
                         )
                     }
                     runCatching { tc.onStartActivity(mailIntent) }
@@ -1342,7 +1144,7 @@ class BackupSettingsTabController {
                 ctx,
                 "• Ứng dụng: Hoạt Hình 3D • Phiên bản v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
                     "• Tên miền nguồn đang hoạt động: $domainsSummary\n" +
-                    "• Miễn trừ trách nhiệm: Ứng dụng chỉ là trình tổng hợp liên kết và trình phát công khai từ các website bên thứ ba (và nguồn +Web do người dùng tự thêm). Toàn bộ video/hình ảnh thuộc quyền quản lý của máy chủ nguồn gốc; ứng dụng không lưu trữ hay phân phối nội dung trên máy chủ riêng.",
+                    "• Miễn trừ trách nhiệm: Ứng dụng chỉ là trình tổng hợp liên kết và trình phát công khai từ các website bên thứ ba. Toàn bộ video/hình ảnh thuộc quyền quản lý của máy chủ nguồn gốc; ứng dụng không lưu trữ hay phân phối nội dung trên máy chủ riêng.",
                 p,
                 11.5f
             )

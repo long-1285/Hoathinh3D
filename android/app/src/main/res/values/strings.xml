@@ -79,8 +79,8 @@
     <string name="settings_section_experience">TRẢI NGHIỆM &amp; PHÁT</string>
     <string name="settings_section_system">HỆ THỐNG &amp; DỮ LIỆU</string>
     <string name="settings_tab_player">1. Trình phát tích hợp</string>
-    <string name="settings_tab_sources">2. Nguồn phim (+Web)</string>
+    <string name="settings_tab_sources">2. Nguồn phim</string>
     <string name="settings_tab_appearance">3. Giao diện</string>
-    <string name="settings_tab_backup">4. Cập nhật và Sao lưu</string>
-    <string name="settings_tab_extensions">5. Tiện ích mở rộng</string>
+    <string name="settings_tab_extensions">4. Tiện ích mở rộng</string>
+    <string name="settings_tab_backup">5. Cập nhật và Sao lưu</string>
 </resources>

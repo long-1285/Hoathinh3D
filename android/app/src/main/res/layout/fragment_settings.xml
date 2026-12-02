@@ -41,7 +41,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Trình phát, Nguồn Web, Giao diện, Sao lưu &amp; Tiện ích"
+                    android:text="Trình phát, Nguồn phim, Giao diện, Tiện ích &amp; Sao lưu"
                     android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>

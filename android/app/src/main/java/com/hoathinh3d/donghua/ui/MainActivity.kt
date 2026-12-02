@@ -101,7 +101,6 @@ interface AppHost {
     fun clearSearch()
     fun updateSettings(transform: (AppSettings) -> AppSettings)
     fun refreshSources()
-    fun refreshCustomMovies()
     fun reloadAllPersistedState()
     fun reloadActiveSourceFeed()
     fun updateUser(user: UserProfile?)
@@ -1254,7 +1253,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         src.id == "Phim500" -> "500"
         src.id == "NguonC" -> "NC"
         src.id == "KKPhim" -> "KK"
-        src.isCustom -> "WEB"
         else -> src.name.take(2).uppercase()
     }
 
@@ -1287,7 +1285,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         sp.txtSourcePickerCount.text = countLabel
         if (disabledCount > 0) {
             sp.txtSourcePickerHint.visibility = View.VISIBLE
-            sp.txtSourcePickerHint.text = "Đã ẩn $disabledCount nguồn đang tắt (bật lại trong Quản lý nguồn Web)"
+            sp.txtSourcePickerHint.text = "Đã ẩn $disabledCount nguồn đang tắt (bật lại trong Quản lý nguồn phim)"
             sp.txtSourcePickerHint.setTextColor(p.textMuted)
         } else {
             sp.txtSourcePickerHint.visibility = View.GONE
@@ -1364,7 +1362,6 @@ class MainActivity : AppCompatActivity(), AppHost {
                 ).apply { marginEnd = ThemeManager.dp(this@MainActivity, 6f) }
             }
             val roleText = when {
-                src.isCustom -> "+WEB"
                 isPreferredDefault -> "MẶC ĐỊNH"
                 idx == 0 -> "CHÍNH"
                 else -> "CHÍNH THỨC"
@@ -1483,7 +1480,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         }
         val manageSourcesBtn = TextView(this).apply {
             id = View.generateViewId()
-            text = "Quản lý nguồn Web"
+            text = "Quản lý nguồn phim"
             textSize = 11.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(p.textMain)
@@ -2128,10 +2125,6 @@ class MainActivity : AppCompatActivity(), AppHost {
             return
         }
         setupSourceSpinner()
-    }
-
-    override fun refreshCustomMovies() {
-        viewModel.refreshCustomMovies()
     }
 
     override fun reloadAllPersistedState() {
