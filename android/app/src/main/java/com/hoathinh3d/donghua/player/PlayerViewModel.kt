@@ -40,7 +40,7 @@ class PlayerViewModel : ViewModel() {
     val stateFlow: StateFlow<PlayerState> = _state.asStateFlow()
     val current: PlayerState get() = _state.value
 
-    val failedServers: HashSet<Int> = HashSet()
+    val failedServerKeys: HashSet<String> = HashSet()
     val failedStreamUrls: HashSet<String> = HashSet()
     val resolvedStreams: HashMap<String, StreamResult> = HashMap()
     val qualityOptions: MutableList<QualityTrackOption> = mutableListOf()

@@ -305,6 +305,38 @@ object MovieRepository {
             ?: safeIdx
     }
 
+    /**
+     * Chọn máy chủ dự phòng khi auto-failover:
+     * - Bắt buộc loại trừ các máy chủ đã thất bại ([failedServerKeys]) và URL đã lỗi ([isAlreadyFailedUrl]).
+     * - Bắt buộc máy chủ dự phòng phải CÓ tập [targetEpNum] (tránh tự ý nhảy lùi sang tập cũ của nguồn khác).
+     * - Ưu tiên giữ nguyên nhóm âm thanh (Thuyết Minh / Vietsub) và độ ổn định [SourceHealthTracker] cao nhất.
+     */
+    fun selectFailoverServerIdx(
+        serverGroups: List<ServerGroup>,
+        currentServerIdx: Int,
+        targetEpNum: Int,
+        failedServerKeys: Set<String>,
+        isAlreadyFailedUrl: (Int) -> Boolean = { false }
+    ): Int {
+        if (serverGroups.isEmpty()) return -1
+        val currentSrv = serverGroups.getOrNull(currentServerIdx)
+        val currentlyDubbed = isDubbedServerName(currentSrv?.serverName)
+        val candidates = visibleServerIndices(serverGroups)
+            .filter { idx ->
+                if (idx == currentServerIdx) return@filter false
+                val srv = serverGroups[idx]
+                val key = SourceHealthTracker.normalizeKey(srv.serverName)
+                if (key.isNotEmpty() && failedServerKeys.contains(key)) return@filter false
+                if (!serverHasEpisode(srv, targetEpNum)) return@filter false
+                !isAlreadyFailedUrl(idx)
+            }
+            .sortedBy { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
+
+        return candidates.firstOrNull { idx ->
+            isDubbedServerName(serverGroups[idx].serverName) == currentlyDubbed
+        } ?: candidates.firstOrNull() ?: -1
+    }
+
     private inline fun <T> List<T>.anyIndexed(predicate: (Int, T) -> Boolean): Boolean {
         for (i in indices) {
             if (predicate(i, get(i))) return true

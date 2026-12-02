@@ -104,6 +104,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_SERVER_IDX = "extra_server_idx"
         private const val EXTRA_RESUME_SEC = "extra_resume_sec"
         private const val EXTRA_STORYBOARD_URL = "extra_storyboard_url"
+        private const val MAX_AUTO_FAILOVER_HOPS = 4
 
         fun createIntent(
             context: Context,
@@ -194,6 +195,8 @@ class PlayerActivity : AppCompatActivity() {
     private var currentActiveM3u8 = ""
     private var retriedCurrentStreamOnce = false
     private var steppedDownCodecOnError = false
+    private var autoFailoverHops = 0
+    private var activeToast: Toast? = null
     private var skipIntroSec: Int
         get() = viewModel.current.skipIntroSec
         set(value) = viewModel.setSkipIntroSec(value)
@@ -234,7 +237,7 @@ class PlayerActivity : AppCompatActivity() {
         attachExternalSubtitle(uri)
     }
 
-    private val failedServers get() = viewModel.failedServers
+    private val failedServerKeys get() = viewModel.failedServerKeys
     private val failedStreamUrls get() = viewModel.failedStreamUrls
     private val resolvedStreams get() = viewModel.resolvedStreams
     private val qualityOptions get() = viewModel.qualityOptions
@@ -659,8 +662,9 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onSelectEpisode(realIdx: Int) = switchToEpisode(realIdx)
                 override fun onSelectServer(serverIdx: Int) {
-                    failedServers.clear()
+                    failedServerKeys.clear()
                     failedStreamUrls.clear()
+                    autoFailoverHops = 0
                     retriedCurrentStreamOnce = false
                     switchToServer(serverIdx)
                     val srvName = serverGroups.getOrNull(serverIdx)?.serverName.orEmpty()
@@ -803,8 +807,9 @@ class PlayerActivity : AppCompatActivity() {
         inflated.btnRetryStream.setOnClickListener {
             inflated.errorOverlay.visibility = View.GONE
             wakeHud()
-            failedServers.clear()
+            failedServerKeys.clear()
             failedStreamUrls.clear()
+            autoFailoverHops = 0
             retriedCurrentStreamOnce = false
             steppedDownCodecOnError = false
             loadCurrentEpisodeStream()
@@ -1015,6 +1020,7 @@ class PlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         retriedCurrentStreamOnce = false
                         steppedDownCodecOnError = false
+                        autoFailoverHops = 0
                         if (!isCurrentStreamOffline && streamLoadStartedAtMs > 0L) {
                             val latencyMs = (System.currentTimeMillis() - streamLoadStartedAtMs).coerceAtLeast(0L)
                             SourceHealthTracker.recordSuccess(currentServer()?.serverName, latencyMs)
@@ -1123,10 +1129,22 @@ class PlayerActivity : AppCompatActivity() {
                 if (currentActiveM3u8.isNotBlank()) {
                     failedStreamUrls.add(currentActiveM3u8)
                 }
+                buildResolvedStreamCacheKey(currentEpisodeItem()).takeIf { it.isNotBlank() }?.let { key ->
+                    resolvedStreams.remove(key)
+                }
                 if (!tryAutoFailover()) {
+                    val targetEpNum = currentEpisodeNum()
+                    val hasOlderOnlyServers = MovieRepository.visibleServerIndices(serverGroups).any { idx ->
+                        idx != activeServerIdx && !MovieRepository.serverHasEpisode(serverGroups[idx], targetEpNum)
+                    }
+                    val detailHint = if (hasOlderOnlyServers) {
+                        "Các máy chủ có Tập $targetEpNum hiện không phản hồi (${error.errorCodeName})."
+                    } else {
+                        "Các máy chủ phát trực tiếp hiện không khả dụng (${error.errorCodeName})."
+                    }
                     showNoDirectStreamError(
-                        title = "Không thể phát luồng trực tiếp (HLS/MP4)",
-                        subtitle = "Các máy chủ phát trực tiếp hiện không khả dụng (${error.errorCodeName})."
+                        title = "Không thể phát Tập $targetEpNum",
+                        subtitle = detailHint
                     )
                 }
             }
@@ -1426,10 +1444,33 @@ class PlayerActivity : AppCompatActivity() {
                 } else {
                     // Nền nạp thêm máy chủ dự phòng: giữ nguyên máy chủ & tập đang phát
                     val currentSrvName = serverGroups.getOrNull(activeServerIdx)?.serverName
+                    val currentEpNum = currentEpisodeNum()
                     serverGroups = detail.serverGroups
                     if (!currentSrvName.isNullOrBlank()) {
                         val keptIdx = serverGroups.indexOfFirst { it.serverName == currentSrvName }
-                        if (keptIdx >= 0) activeServerIdx = keptIdx
+                        if (keptIdx >= 0) {
+                            activeServerIdx = keptIdx
+                            val keptEps = serverGroups[keptIdx].episodes
+                            if (keptEps.isNotEmpty()) {
+                                currentEpIdx = PlayerUtils.findEpisodeIdxByNumber(keptEps, currentEpNum)
+                            }
+                        }
+                    }
+                    // Nếu fastStarted đã fail hết trước khi detail trả về thêm máy chủ mới có tập đang xem, thử ngay máy chủ mới
+                    if (errorOverlayBinding?.errorOverlay?.visibility == View.VISIBLE) {
+                        val newCandidate = MovieRepository.selectFailoverServerIdx(
+                            serverGroups = serverGroups,
+                            currentServerIdx = activeServerIdx,
+                            targetEpNum = currentEpNum,
+                            failedServerKeys = failedServerKeys
+                        ) { idx ->
+                            isCandidateAlreadyFailedUrl(idx, currentEpNum)
+                        }
+                        if (newCandidate >= 0) {
+                            errorOverlayBinding?.errorOverlay?.visibility = View.GONE
+                            autoFailoverHops = 0
+                            switchToServer(newCandidate)
+                        }
                     }
                 }
             } else if (!fastStarted) {
@@ -1621,14 +1662,21 @@ class PlayerActivity : AppCompatActivity() {
             if (m3u8.isNotBlank() && !failedStreamUrls.contains(m3u8)) {
                 playHlsWithExoPlayer(m3u8, isOffline = false)
             } else if (!tryAutoFailover()) {
+                val targetEpNum = currentEpisodeNum()
                 val embedHost = runCatching { Uri.parse(embed).host }.getOrNull()
-                val subtitle = if (!embedHost.isNullOrBlank()) {
-                    "Tập này chỉ có liên kết nhúng ($embedHost) và không có luồng .m3u8/.mp4 trực tiếp cho ExoPlayer."
-                } else {
-                    "Không có luồng phát trực tiếp (.m3u8/.mp4) từ các máy chủ hiện có."
+                val hasOlderOnlyServers = MovieRepository.visibleServerIndices(serverGroups).any { idx ->
+                    idx != activeServerIdx && !MovieRepository.serverHasEpisode(serverGroups[idx], targetEpNum)
+                }
+                val subtitle = when {
+                    !embedHost.isNullOrBlank() ->
+                        "Tập $targetEpNum chỉ có liên kết nhúng ($embedHost) và không có luồng .m3u8/.mp4 trực tiếp cho ExoPlayer."
+                    hasOlderOnlyServers ->
+                        "Các máy chủ hỗ trợ Tập $targetEpNum hiện không trả luồng trực tiếp (các nguồn dự phòng khác chưa cập nhật tới Tập $targetEpNum)."
+                    else ->
+                        "Không có luồng phát trực tiếp (.m3u8/.mp4) từ các máy chủ hiện có."
                 }
                 showNoDirectStreamError(
-                    title = "Không có luồng phát trực tiếp",
+                    title = "Không có luồng phát cho Tập $targetEpNum",
                     subtitle = subtitle
                 )
             }
@@ -1795,6 +1843,35 @@ class PlayerActivity : AppCompatActivity() {
         eb.btnRetryStream.post { eb.btnRetryStream.requestFocus() }
     }
 
+    private fun buildResolvedStreamCacheKey(epItem: EpisodeItem?): String {
+        if (epItem == null) return ""
+        val wpPostId = epItem.wpPostId ?: epItem.yanPostId
+        val wpEpSlug = epItem.wpEpSlug ?: epItem.yanEpSlug
+        val wpServerType = epItem.wpServerType ?: epItem.yanServerType
+        val wpBaseUrl = epItem.wpBaseUrl ?: YanHh3dScraper.YAN_BASE
+        val wpServerSv = epItem.wpServerSv ?: "1"
+        val wpPageUrl = epItem.wpPageUrl ?: epItem.yanPageUrl
+        val embed = epItem.linkEmbed
+        return when {
+            wpServerType == Phim500SourceProvider.SERVER_TYPE_500PHIM &&
+                (!embed.isBlank() || !wpPageUrl.isNullOrBlank()) ->
+                "p500_${wpPageUrl.orEmpty().ifBlank { embed }}"
+            wpServerType == NguonCSourceProvider.SERVER_TYPE_NGUONC &&
+                (!embed.isBlank() || !wpPageUrl.isNullOrBlank()) ->
+                "nguonc_${wpPageUrl.orEmpty().ifBlank { embed }}"
+            wpServerType == KKPhimSourceProvider.SERVER_TYPE_KKPHIM &&
+                (!embed.isBlank() || !wpPageUrl.isNullOrBlank()) ->
+                "kkphim_${wpPageUrl.orEmpty().ifBlank { embed }}"
+            !wpServerType.isNullOrBlank() && wpServerType.startsWith("now:") && !wpPageUrl.isNullOrBlank() ->
+                "${wpBaseUrl}_${wpPageUrl}_$wpServerType"
+            wpPostId != null && !wpEpSlug.isNullOrBlank() && !wpServerType.isNullOrBlank() ->
+                "${wpBaseUrl}_${wpPostId}_${wpEpSlug}_${wpServerType}_$wpServerSv"
+            !wpPageUrl.isNullOrBlank() || embed.isNotBlank() ->
+                "custom_${wpPageUrl.orEmpty().ifBlank { embed }}"
+            else -> ""
+        }
+    }
+
     private fun isCandidateAlreadyFailedUrl(serverIdx: Int, targetEpNum: Int): Boolean {
         val eps = serverGroups.getOrNull(serverIdx)?.episodes.orEmpty()
         if (eps.isEmpty()) return false
@@ -1802,23 +1879,38 @@ class PlayerActivity : AppCompatActivity() {
         val ep = eps.getOrNull(epIdx) ?: return false
         val direct = ep.linkM3u8
         if (direct.isNotBlank() && failedStreamUrls.contains(direct)) return true
-        return false
+        val cacheKey = buildResolvedStreamCacheKey(ep)
+        val resolvedUrl = cacheKey.takeIf { it.isNotBlank() }?.let { resolvedStreams[it]?.linkM3u8 }.orEmpty()
+        return resolvedUrl.isNotBlank() && failedStreamUrls.contains(resolvedUrl)
     }
 
     private fun tryAutoFailover(): Boolean {
-        failedServers.add(activeServerIdx)
-        SourceHealthTracker.recordFailure(currentServer()?.serverName)
+        val currentSrv = currentServer()
+        val currentKey = SourceHealthTracker.normalizeKey(currentSrv?.serverName)
+        if (currentKey.isNotEmpty()) {
+            failedServerKeys.add(currentKey)
+        }
+        SourceHealthTracker.recordFailure(currentSrv?.serverName)
+        if (autoFailoverHops >= MAX_AUTO_FAILOVER_HOPS) {
+            return false
+        }
         val targetEpNum = currentEpisodeNum()
-        val currentlyDubbed = MovieRepository.isDubbedServerName(currentServer()?.serverName)
-        val candidates = MovieRepository.visibleServerIndices(serverGroups)
-            .filter { !failedServers.contains(it) && !isCandidateAlreadyFailedUrl(it, targetEpNum) }
-            .sortedBy { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
-        val nextIdx = candidates.firstOrNull { idx ->
-            MovieRepository.isDubbedServerName(serverGroups[idx].serverName) == currentlyDubbed
-        } ?: candidates.firstOrNull() ?: -1
+        val nextIdx = MovieRepository.selectFailoverServerIdx(
+            serverGroups = serverGroups,
+            currentServerIdx = activeServerIdx,
+            targetEpNum = targetEpNum,
+            failedServerKeys = failedServerKeys
+        ) { idx ->
+            isCandidateAlreadyFailedUrl(idx, targetEpNum)
+        }
 
         if (nextIdx >= 0) {
-            showToast("Đang chuyển sang máy chủ ổn định hơn: ${serverGroups[nextIdx].serverName}")
+            autoFailoverHops++
+            val nextName = serverGroups[nextIdx].serverName
+            binding.loadingText.text = "Đang chuyển máy chủ dự phòng: $nextName..."
+            if (autoFailoverHops == 1) {
+                showToast("Đang chuyển sang máy chủ ổn định hơn: $nextName")
+            }
             switchToServer(nextIdx)
             return true
         }
@@ -1845,8 +1937,9 @@ class PlayerActivity : AppCompatActivity() {
         initialResumeSec = -1.0
         pendingResumeSeekMs = -1L
         suppressAutoSkipForResume = false
-        failedServers.clear()
+        failedServerKeys.clear()
         failedStreamUrls.clear()
+        autoFailoverHops = 0
         retriedCurrentStreamOnce = false
         lastWatchedMarkedEp = -1
         currentEpIdx = nextIdx
@@ -2795,7 +2888,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showToast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        activeToast?.cancel()
+        activeToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).also { it.show() }
     }
 
     override fun onResume() {
@@ -2814,6 +2908,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeToast?.cancel()
+        activeToast = null
         persistWatchProgressNow()
         PrefsStore.flushPendingWrites()
         cancelUnlockHideTimer()

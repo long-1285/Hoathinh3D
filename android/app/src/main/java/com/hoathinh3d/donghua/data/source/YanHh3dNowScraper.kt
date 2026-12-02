@@ -857,10 +857,15 @@ object YanHh3dNowScraper {
         return list.sortedBy { it.first }.map { it.second }
     }
 
+    fun isStreamRptHost(url: String): Boolean {
+        if (url.isBlank()) return false
+        return Regex("""streamrpt\d*""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    }
+
     private fun serverPriorityScore(btn: WatchServerBtn): Int {
         val lbl = btn.label.lowercase()
         val src = btn.dataSrc.lowercase()
-        val isNativeCapable = src.contains("streamrpt1") || src.contains(".m3u8") || src.contains(".mp4")
+        val isNativeCapable = isStreamRptHost(src) || src.contains(".m3u8") || src.contains(".mp4")
         val base = if (isNativeCapable) 0 else 100
         val resRank = when {
             lbl == "4k" -> 1
@@ -934,7 +939,7 @@ object YanHh3dNowScraper {
     private fun isDirectNativeServer(btn: WatchServerBtn): Boolean {
         val src = btn.dataSrc.lowercase()
         // streamc.xyz dùng Cloudflare Turnstile JS shell, không trả .m3u8 trực tiếp cho ExoPlayer
-        return src.contains("streamrpt1") || src.contains(".m3u8") || src.contains(".mp4")
+        return isStreamRptHost(src) || src.contains(".m3u8") || src.contains(".mp4")
     }
 
     suspend fun resolveDetailPageWithHtml(
@@ -1208,8 +1213,8 @@ object YanHh3dNowScraper {
                 ?: return StreamResult()
 
             var result = resolveDataSrc(chosen.dataSrc, normalizedWatchUrl, context = context)
-            // Nếu nút máy chủ được chọn không trả luồng trực tiếp, thử lần lượt các nút native khác cùng tập
-            if (result.linkM3u8.isBlank()) {
+            // Chỉ fallback sang nút khác khi đang chọn chế độ AUTO; tránh đánh tráo URL của máy chủ đích danh
+            if (result.linkM3u8.isBlank() && btnName.equals("AUTO", ignoreCase = true)) {
                 for (alt in btns) {
                     if (alt.dataSrc == chosen.dataSrc || !isDirectNativeServer(alt)) continue
                     val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
@@ -1264,46 +1269,41 @@ object YanHh3dNowScraper {
                 linkM3u8 = dataSrc,
                 headers = YanHh3dNowSourceProvider.buildStreamHeaders(dataSrc, refererUrl)
             )
-            low.contains("streamrpt1") && low.contains("play-fb") -> {
+            isStreamRptHost(low) && low.contains("play-fb") -> {
                 val html = runCatching {
                     YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 6500L)
                 }.getOrNull().orEmpty()
                 val mp4 = extractFbCcccMp4(html).orEmpty()
-                StreamResult(
-                    linkEmbed = dataSrc,
-                    linkM3u8 = mp4,
-                    headers = if (mp4.isNotBlank()) YanHh3dNowSourceProvider.buildStreamHeaders(mp4, dataSrc) else emptyMap()
-                )
+                if (mp4.isNotBlank()) {
+                    StreamResult(
+                        linkEmbed = dataSrc,
+                        linkM3u8 = mp4,
+                        headers = YanHh3dNowSourceProvider.buildStreamHeaders(mp4, dataSrc)
+                    )
+                } else {
+                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
+                }
             }
-            low.contains("streamrpt1") -> {
+            isStreamRptHost(low) || low.contains(".m3u8") -> {
                 val body = runCatching {
                     YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 6500L)
                 }.getOrNull().orEmpty()
                 val directM3u8 = if (body.trimStart().startsWith("#EXTM3U")) {
                     dataSrc
                 } else {
-                    decodeStreamrptObf(body) ?: extractEmbedMasterM3u8(body).orEmpty()
+                    decodeStreamrptObf(body)
+                        ?: extractFbCcccMp4(body)
+                        ?: extractEmbedMasterM3u8(body).orEmpty()
                 }
-                val resolvedHeaders = if (directM3u8.isNotBlank()) {
-                    YanHh3dNowSourceProvider.buildStreamHeaders(directM3u8, dataSrc)
-                } else emptyMap()
                 if (directM3u8.isNotBlank()) {
-                    StreamResult(linkEmbed = dataSrc, linkM3u8 = directM3u8, headers = resolvedHeaders)
+                    StreamResult(
+                        linkEmbed = dataSrc,
+                        linkM3u8 = directM3u8,
+                        headers = YanHh3dNowSourceProvider.buildStreamHeaders(directM3u8, dataSrc)
+                    )
                 } else {
                     YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
                 }
-            }
-            low.contains(".m3u8") -> {
-                val html = runCatching {
-                    YanHh3dNowSourceProvider.fetchPageHtml(dataSrc, referer = refererUrl, timeoutMs = 5000L)
-                }.getOrNull().orEmpty()
-                val direct = if (html.trimStart().startsWith("#EXTM3U")) dataSrc
-                else extractEmbedMasterM3u8(html).orEmpty()
-                StreamResult(
-                    linkEmbed = dataSrc,
-                    linkM3u8 = direct,
-                    headers = if (direct.isNotBlank()) YanHh3dNowSourceProvider.buildStreamHeaders(direct, dataSrc) else emptyMap()
-                )
             }
             else -> YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
         }

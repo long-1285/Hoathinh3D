@@ -238,7 +238,7 @@ object HlsCacheProvider {
                 }
                 if (req.header("Referer") == null &&
                     !customHeaders.keys.any { it.equals("Referer", ignoreCase = true) } &&
-                    hostLow.contains("streamrpt1")
+                    com.hoathinh3d.donghua.data.source.YanHh3dNowScraper.isStreamRptHost(hostLow)
                 ) {
                     val origin = "${req.url.scheme}://${req.url.host}"
                     builder.header("Referer", "$origin/")

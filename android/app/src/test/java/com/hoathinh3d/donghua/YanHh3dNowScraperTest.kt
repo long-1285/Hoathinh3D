@@ -264,4 +264,18 @@ class YanHh3dNowScraperTest {
         assertTrue(tmButtons[0].dataSrc.contains("tm4k.m3u8"))
         assertEquals("1080", tmButtons[1].label)
     }
+
+    @Test
+    fun isStreamRptHost_supportsStreamrpt1AndStreamrpt2MirrorsAndHeaders() {
+        assertTrue(YanHh3dNowScraper.isStreamRptHost("https://scontent-sin2-9-xx.streamrpt2.site/o2/v/t2/f2/m366/abc.m3u8"))
+        assertTrue(YanHh3dNowScraper.isStreamRptHost("https://scontent.streamrpt1.site/play-fb-v8/play/123"))
+        assertFalse(YanHh3dNowScraper.isStreamRptHost("https://embed.streamc.xyz/v/123"))
+
+        val headers = com.hoathinh3d.donghua.data.source.YanHh3dNowSourceProvider.buildStreamHeaders(
+            streamUrl = "https://scontent-sin2-9-xx.streamrpt2.site/o2/v/abc.m3u8/stream-plain?t=1",
+            refererUrl = "https://yanhh3d.you/nhat-tram-thuong-khung/tap-20"
+        )
+        assertEquals("https://scontent-sin2-9-xx.streamrpt2.site/", headers["Referer"])
+        assertEquals("https://scontent-sin2-9-xx.streamrpt2.site", headers["Origin"])
+    }
 }

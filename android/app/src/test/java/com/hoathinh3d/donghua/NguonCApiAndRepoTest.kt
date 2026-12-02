@@ -1061,4 +1061,55 @@ class NguonCApiAndRepoTest {
         )
         assertEquals("https://iframe.player.test/e/xyz123", embedGroup?.episodes?.firstOrNull()?.linkEmbed)
     }
+
+    @Test
+    fun selectFailoverServerIdx_neverFallsBackToServerMissingTargetEpisode() {
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+        val eps20 = (1..20).map {
+            com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", wpServerSv = "hls")
+        }
+        val eps19 = (1..19).map {
+            com.hoathinh3d.donghua.data.model.EpisodeItem("Tập $it", "tap-$it", linkM3u8 = "https://cdn.kk/$it.m3u8")
+        }
+        val groups = listOf(
+            com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (4K)", eps20),
+            com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (1080)", eps20),
+            com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Vietsub (1080)", eps20),
+            com.hoathinh3d.donghua.data.model.ServerGroup("KKPhim • Vietsub", eps19)
+        )
+
+        // Tập 20: loại server 0 hiện tại -> chọn server 1 (cùng Thuyết Minh và có Tập 20)
+        val firstFailover = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 0,
+            targetEpNum = 20,
+            failedServerKeys = setOf("yanhh3d now • thuyết minh (4k)")
+        )
+        assertEquals(1, firstFailover)
+
+        // Khi cả 2 server Thuyết Minh (4K & 1080) đã fail -> chuyển sang Vietsub (1080) có Tập 20
+        val secondFailover = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 1,
+            targetEpNum = 20,
+            failedServerKeys = setOf(
+                "yanhh3d now • thuyết minh (4k)",
+                "yanhh3d now • thuyết minh (1080)"
+            )
+        )
+        assertEquals(2, secondFailover)
+
+        // Khi mọi server có Tập 20 đều fail -> KHÔNG nhảy sang KKPhim (chỉ có 19 tập) để ép tụt Tập 20 -> Tập 19
+        val exhausted = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 2,
+            targetEpNum = 20,
+            failedServerKeys = setOf(
+                "yanhh3d now • thuyết minh (4k)",
+                "yanhh3d now • thuyết minh (1080)",
+                "yanhh3d now • vietsub (1080)"
+            )
+        )
+        assertEquals(-1, exhausted)
+    }
 }

@@ -75,9 +75,10 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
             val u = URI(streamUrl)
             if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else origin
         }.getOrDefault(origin)
-        // streamrpt1 ưu tiên origin/referer của chính iframe streamrpt1 khi phát segment/playlist
-        val effectiveReferer = if (streamUrl.contains("streamrpt1", ignoreCase = true)) "$streamOrigin/" else safeReferer
-        val effectiveOrigin = if (streamUrl.contains("streamrpt1", ignoreCase = true)) streamOrigin else origin
+        // Các mirror streamrpt* ưu tiên origin/referer của chính iframe streamrpt khi phát segment/playlist
+        val isStreamRpt = YanHh3dNowScraper.isStreamRptHost(streamUrl)
+        val effectiveReferer = if (isStreamRpt) "$streamOrigin/" else safeReferer
+        val effectiveOrigin = if (isStreamRpt) streamOrigin else origin
         return mapOf(
             "Referer" to effectiveReferer,
             "Origin" to effectiveOrigin,

@@ -70,7 +70,7 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
             val u = URI(streamUrl)
             if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else origin
         }.getOrDefault(origin)
-        val useStreamOrigin = streamUrl.contains("streamrpt1", ignoreCase = true)
+        val useStreamOrigin = YanHh3dNowScraper.isStreamRptHost(streamUrl)
         return mapOf(
             "Referer" to if (useStreamOrigin) "$streamOrigin/" else safeReferer,
             "Origin" to if (useStreamOrigin) streamOrigin else origin,
