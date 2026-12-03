@@ -364,4 +364,20 @@ class PlayerHelpersTest {
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(java.io.IOException("Timeout")))
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(null))
     }
+
+    @Test
+    fun computeRemoteSeekStepSec_scalesSmoothlyOnHoldAndCapsForShortClips() {
+        val twentyMinMs = 20L * 60_000L
+        // Nhấn đơn & giữ ngắn giữ nguyên bước 10s
+        assertEquals(10, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 0, durationMs = twentyMinMs))
+        assertEquals(10, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 3, durationMs = twentyMinMs))
+        // Giữ phím tăng tốc dần 2x -> 3x -> 4x để kéo thanh thời lượng nhanh trên MiTV4
+        assertEquals(20, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 4, durationMs = twentyMinMs))
+        assertEquals(30, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 8, durationMs = twentyMinMs))
+        assertEquals(40, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 14, durationMs = twentyMinMs))
+        // Clip ngắn 2 phút (120s -> trần 10s) không bị trượt lố
+        assertEquals(10, PlayerUtils.computeRemoteSeekStepSec(10, repeatCount = 20, durationMs = 120_000L))
+        // Thời lượng chưa biết (0ms) vẫn giữ tăng tốc chuẩn và ép tối thiểu base >= 5s
+        assertEquals(10, PlayerUtils.computeRemoteSeekStepSec(2, repeatCount = 5, durationMs = 0L))
+    }
 }

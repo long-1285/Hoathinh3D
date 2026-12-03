@@ -231,6 +231,26 @@ object PlayerUtils {
         }
     }
 
+    /**
+     * Tính bước tua thông minh cho phím Trái/Phải trên remote Android TV:
+     * - Nhấn đơn (repeat 0..3): dùng đúng [baseStepSec] (mặc định 10s) để tua chính xác.
+     * - Nhấn giữ liên tiếp: tự tăng tốc dần (2x -> 3x -> 4x) và chặn trần theo thời lượng tập
+     *   để dễ kéo hết tập 20-45 phút mà không trượt lố trên clip ngắn.
+     */
+    fun computeRemoteSeekStepSec(baseStepSec: Int, repeatCount: Int, durationMs: Long): Int {
+        val base = baseStepSec.coerceAtLeast(5)
+        val rawStep = when {
+            repeatCount >= 14 -> base * 4
+            repeatCount >= 8 -> base * 3
+            repeatCount >= 4 -> base * 2
+            else -> base
+        }
+        if (durationMs <= 0L) return rawStep
+        val durSec = (durationMs / 1000L).coerceAtLeast(1L)
+        val maxReasonable = maxOf(base, (durSec / 12L).toInt())
+        return minOf(rawStep, maxReasonable)
+    }
+
     fun formatRelativeDayLabel(updatedAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
         if (updatedAtMs <= 0L) return "Gần đây"
         val targetCal = Calendar.getInstance().apply { timeInMillis = updatedAtMs }

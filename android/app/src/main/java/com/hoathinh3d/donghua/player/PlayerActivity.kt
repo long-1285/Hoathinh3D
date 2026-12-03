@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
+import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -252,6 +253,8 @@ class PlayerActivity : AppCompatActivity() {
     private var gestureFadeRunnable: Runnable? = null
     private var skipIntroHideRunnable: Runnable? = null
     private var seekThumbHideRunnable: Runnable? = null
+    private var rippleLeftHideRunnable: Runnable? = null
+    private var rippleRightHideRunnable: Runnable? = null
     private var sleepTimerMinutes: Int
         get() = viewModel.current.sleepTimerMinutes
         set(value) = viewModel.setSleepTimer(value, sleepTimerEndAtMs)
@@ -267,6 +270,14 @@ class PlayerActivity : AppCompatActivity() {
     private var autoNextJob: Job? = null
     private var loadEpisodeJob: Job? = null
     private var lastFocusedBeforeDrawer: View? = null
+    private var lastTopHudFocusId: Int = R.id.btnActionSources
+    private var lastBottomHudFocusId: Int = R.id.btnPlayPause
+    private var lastHudPosSec: Long = -1L
+    private var lastHudDurMs: Long = -1L
+    private var lastHudSeekProgress: Int = -1
+    private var lastHudBufProgress: Int = -1
+    private var lastHudBufferedAheadSec: Long = -1L
+    private var lastHudBadgeText: String = ""
     private var cutoutLeftPx = 0
     private var cutoutRightPx = 0
     private var cutoutTopPx = 0
@@ -286,7 +297,8 @@ class PlayerActivity : AppCompatActivity() {
     private val progressTicker = object : Runnable {
         override fun run() {
             updatePlaybackProgressUi()
-            mainHandler.postDelayed(this, 500L)
+            val nextDelay = if (showHud || exoPlayer?.isPlaying == true) 500L else 1000L
+            mainHandler.postDelayed(this, nextDelay)
         }
     }
 
@@ -406,6 +418,8 @@ class PlayerActivity : AppCompatActivity() {
         activeQualityIdx = if (PlayerUtils.isBestQualityPreset(settings.defaultQuality)) -2 else -1
 
         if (isTvProfile) {
+            binding.txtUnlockScreen.text = "Nhấn OK hoặc Back để mở khóa"
+            binding.txtSkipIntroLabel.text = "Bỏ qua Intro (OK)"
             drawerBinding?.let { db ->
                 val dp = resources.displayMetrics.density
                 db.playerDrawer.layoutParams = db.playerDrawer.layoutParams.apply {
@@ -462,17 +476,19 @@ class PlayerActivity : AppCompatActivity() {
         binding.seekBar.progress = curProgress
         binding.seekBar.secondaryProgress = curSecondary
 
+        val thumbFocusSz = ((if (isTvProfile) 24 else 20) * dp).toInt()
+        val thumbStrokePx = ((if (isTvProfile) 2.5f else 2f) * dp).toInt().coerceAtLeast(2)
         val thumbFocused = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setSize((20 * dp).toInt(), (20 * dp).toInt())
+            setSize(thumbFocusSz, thumbFocusSz)
             setColor(accent)
-            setStroke((2 * dp).toInt().coerceAtLeast(2), Color.WHITE)
+            setStroke(thumbStrokePx, Color.WHITE)
         }
         val thumbPressed = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setSize((20 * dp).toInt(), (20 * dp).toInt())
+            setSize(thumbFocusSz, thumbFocusSz)
             setColor(accentAlt)
-            setStroke((2 * dp).toInt().coerceAtLeast(2), Color.WHITE)
+            setStroke(thumbStrokePx, Color.WHITE)
         }
         val thumbNormal = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -485,14 +501,20 @@ class PlayerActivity : AppCompatActivity() {
             addState(intArrayOf(), thumbNormal)
         }
 
-        // 2. Focus pills / circles & nút Play nổi bật theo chủ đề
+        // 2. Focus pills / circles & nút Play nổi bật theo chủ đề (viền rõ nét hơn trên TV)
+        val focusStrokePx = ((if (isTvProfile) 2.5f else 1.5f) * dp).toInt().coerceAtLeast(2)
+        val focusFillColor = if (isTvProfile) {
+            Color.argb(68, Color.red(accent), Color.green(accent), Color.blue(accent))
+        } else {
+            themeAccentFill24
+        }
         fun hudPillBg(): StateListDrawable {
             val r = 10f * dp
             val focused = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = r
-                setColor(themeAccentFill24)
-                setStroke((1.5f * dp).toInt().coerceAtLeast(2), accent)
+                setColor(focusFillColor)
+                setStroke(focusStrokePx, accent)
             }
             val pressed = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -514,8 +536,8 @@ class PlayerActivity : AppCompatActivity() {
         fun hudCircleBg(): StateListDrawable {
             val focused = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(56, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                setStroke((2f * dp).toInt().coerceAtLeast(2), accent)
+                setColor(Color.argb(if (isTvProfile) 76 else 56, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke(focusStrokePx, accent)
             }
             val pressed = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -589,19 +611,62 @@ class PlayerActivity : AppCompatActivity() {
             addState(intArrayOf(android.R.attr.state_pressed), focused)
             addState(intArrayOf(), normal)
         }
+        binding.btnUnlockScreen.background = drawerItemBackground(
+            bgColor = Color.parseColor("#CC0F172A"),
+            normalStrokeColor = themeAccentStroke,
+            radiusDp = 20f
+        )
         binding.loadingProgressBar.indeterminateTintList = ColorStateList.valueOf(accent)
         binding.verticalGestureIcon.setTextColor(accent)
         binding.verticalGestureFill.setBackgroundColor(accent)
         binding.seekPreviewTime.setTextColor(accent)
         binding.txtSeekThumbTime.setTextColor(accent)
         autoNextOverlayBinding?.let { styleAutoNextOverlayBinding(it) }
+        errorOverlayBinding?.let { styleErrorOverlayBinding(it) }
         drawerBinding?.let { styleDrawerBinding(it) }
+        updateSeekBarFocusAppearance(binding.seekBar.hasFocus())
+    }
+
+    private fun updateSeekBarFocusAppearance(hasFocus: Boolean) {
+        if (hasFocus) {
+            val dp = resources.displayMetrics.density
+            binding.timelineRow.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * dp
+                setColor(Color.argb(150, 12, 18, 30))
+                setStroke(((if (isTvProfile) 2.5f else 1.5f) * dp).toInt().coerceAtLeast(2), themeAccent)
+            }
+            binding.txtCurrentTime.setTextColor(themeAccent)
+            binding.txtCurrentTime.typeface = Typeface.DEFAULT_BOLD
+        } else {
+            binding.timelineRow.background = null
+            binding.txtCurrentTime.setTextColor(Color.WHITE)
+            binding.txtCurrentTime.typeface = Typeface.DEFAULT
+            if (!isUserDraggingSeekBar) {
+                hideSeekThumbPreview()
+            }
+        }
     }
 
     private fun styleAutoNextOverlayBinding(ab: LayoutPlayerAutonextOverlayBinding) {
         ab.txtAutoNextLabel.setTextColor(themeAccent)
+        ab.btnCancelAutoNext.background = drawerItemBackground(
+            Color.parseColor("#CC0F172A"),
+            normalStrokeColor = Color.argb(85, 255, 255, 255)
+        )
         ab.btnPlayNextNow.background = drawerItemBackground(themeAccent)
         ab.btnPlayNextNow.setTextColor(themeAccentTextOnFill)
+    }
+
+    private fun styleErrorOverlayBinding(eb: LayoutPlayerErrorOverlayBinding) {
+        eb.btnRetryStream.background = drawerItemBackground(
+            Color.parseColor("#CC0F172A"),
+            normalStrokeColor = themeAccentStroke
+        )
+        eb.btnCloseError.background = drawerItemBackground(
+            Color.parseColor("#881337"),
+            normalStrokeColor = Color.parseColor("#FB7185")
+        )
     }
 
     private fun styleDrawerBinding(db: LayoutPlayerDrawerBinding) {
@@ -615,6 +680,11 @@ class PlayerActivity : AppCompatActivity() {
             setColor(Color.argb(232, 11, 15, 24))
             setStroke((1.25f * dp).toInt().coerceAtLeast(1), themeAccentStroke)
         }
+        db.btnCloseDrawer.background = drawerItemBackground(
+            Color.parseColor("#CC0F172A"),
+            normalStrokeColor = themeAccentStroke,
+            radiusDp = 10f
+        )
         val topPad = if (isTvProfile) (10 * dp).toInt() else maxOf(0, cutoutTopPx / 3)
         val botPad = (10 * dp).toInt() + if (isTvProfile) (8 * dp).toInt() else maxOf(0, cutoutBottomPx / 3)
         val drawerPad = (16 * dp).toInt()
@@ -677,7 +747,7 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onSwitchDrawer(type: PlayerDrawerType) {
                     activeDrawer = type
-                    renderDrawer()
+                    renderDrawer(preserveFocus = false)
                 }
 
                 override fun onCloseDrawer() = closeDrawer()
@@ -691,12 +761,18 @@ class PlayerActivity : AppCompatActivity() {
                         b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !nextEnable)
                         ts.setParameters(b)
                     }
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                     showToast(if (nextEnable) "Đã bật Phụ đề" else "Đã tắt Phụ đề")
                 }
 
                 override fun onOpenExternalSubtitlePicker() {
-                    openSubtitleLauncher.launch(arrayOf("*/*"))
+                    val ok = runCatching {
+                        openSubtitleLauncher.launch(arrayOf("*/*"))
+                        true
+                    }.getOrDefault(false)
+                    if (!ok) {
+                        showToast("Thiết bị này không hỗ trợ trình chọn tệp phụ đề")
+                    }
                 }
 
                 override fun onClearExternalSubtitle() {
@@ -716,7 +792,7 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onApplySubtitleScale(scaleVal: Float, label: String) {
                     settings = PrefsStore.saveSettings(settings.copy(subtitleScale = scaleVal))
                     applySubtitleStyle()
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                     showToast("Cỡ phụ đề: $label")
                 }
 
@@ -724,13 +800,13 @@ class PlayerActivity : AppCompatActivity() {
                     val nextPct = if (deltaPct == 0.0f) 0.08f else (settings.subtitleBottomPct + deltaPct).coerceIn(0.04f, 0.30f)
                     settings = PrefsStore.saveSettings(settings.copy(subtitleBottomPct = nextPct))
                     applySubtitleStyle()
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                 }
 
                 override fun onUpdateSettings(nextSettings: AppSettings) {
                     settings = PrefsStore.saveSettings(nextSettings)
                     applySubtitleStyle()
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                 }
 
                 override fun onApplyExternalSubtitleOffset(deltaMs: Long) = applyExternalSubtitleOffset(deltaMs)
@@ -739,7 +815,7 @@ class PlayerActivity : AppCompatActivity() {
                     val next = !settings.nightModeDrc
                     settings = PrefsStore.saveSettings(settings.copy(nightModeDrc = next))
                     exoPlayer?.audioSessionId?.let { audioDrc.apply(it, next) }
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                     showToast(if (next) "Đã bật Chế độ Ban Đêm (Cân bằng âm lượng)" else "Đã tắt Chế độ Ban Đêm")
                 }
 
@@ -747,7 +823,7 @@ class PlayerActivity : AppCompatActivity() {
                     skipIntroSec = sec
                     PrefsStore.setMovieSkipIntroSec(movie.id, sec)
                     binding.txtSkipIntroSec.text = "+${sec}s"
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                     showToast("Đã đặt Skip Intro cho bộ này: +${sec}s")
                 }
 
@@ -756,7 +832,7 @@ class PlayerActivity : AppCompatActivity() {
                     PrefsStore.setMovieSkipOutroSec(movie.id, sec)
                     outroTriggeredEpKey = null
                     outroCancelledEpKey = null
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                     val msg = if (sec <= 0) {
                         "Đã đặt tự chuyển khi chạy hết tập"
                     } else {
@@ -767,7 +843,7 @@ class PlayerActivity : AppCompatActivity() {
 
                 override fun onSelectSleepTimer(minutes: Int) {
                     applySleepTimer(minutes)
-                    renderDrawer()
+                    renderDrawer(preserveFocus = true)
                 }
 
                 override fun onTogglePortraitLock() {
@@ -799,8 +875,9 @@ class PlayerActivity : AppCompatActivity() {
         errorOverlayBinding?.let { return it }
         val inflated = LayoutPlayerErrorOverlayBinding.bind(binding.stubErrorOverlay.inflate())
         errorOverlayBinding = inflated
+        styleErrorOverlayBinding(inflated)
         inflated.btnRetryStream.setOnClickListener {
-            inflated.errorOverlay.visibility = View.GONE
+            hideErrorOverlay()
             wakeHud()
             failedServerKeys.clear()
             failedStreamUrls.clear()
@@ -811,6 +888,15 @@ class PlayerActivity : AppCompatActivity() {
         }
         inflated.btnCloseError.setOnClickListener { finish() }
         return inflated
+    }
+
+    private fun hideErrorOverlay() {
+        errorOverlayBinding?.errorOverlay?.visibility = View.GONE
+        if (activeDrawer == PlayerDrawerType.NONE &&
+            autoNextOverlayBinding?.autoNextOverlay?.visibility != View.VISIBLE
+        ) {
+            binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
     }
 
     private fun ensureAutoNextOverlayBinding(): LayoutPlayerAutonextOverlayBinding {
@@ -916,7 +1002,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun initSeekCoalescer() {
         seekCoalescer = ZeroDelaySeekCoalescer(
-            rapidWindowMs = 150L,
+            rapidWindowMs = if (isTvProfile) 220L else 150L,
             coalesceDelayMs = 100L,
             onPreview = { targetMs, deltaMs ->
                 val secStr = PlayerUtils.formatPlayerTimeMs(targetMs)
@@ -926,9 +1012,12 @@ class PlayerActivity : AppCompatActivity() {
                 bindStoryboardFrameTo(binding.imgSeekPreviewCenter, targetMs, showFallbackPoster = false)
                 binding.seekPreviewPill.visibility = View.VISIBLE
                 binding.txtCurrentTime.text = secStr
+                lastHudPosSec = targetMs / 1000L
                 val dur = exoPlayer?.duration ?: 0L
                 if (dur > 0L) {
-                    binding.seekBar.progress = ((targetMs * 1000L) / dur).toInt().coerceIn(0, 1000)
+                    val prog = ((targetMs * 1000L) / dur).toInt().coerceIn(0, 1000)
+                    binding.seekBar.progress = prog
+                    lastHudSeekProgress = prog
                 }
                 if (showHud || currentFocus == binding.seekBar) {
                     showSeekThumbPreview(targetMs, deltaMs, autoHide = true)
@@ -1026,7 +1115,7 @@ class PlayerActivity : AppCompatActivity() {
                             streamLoadStartedAtMs = 0L
                         }
                         binding.loadingOverlay.visibility = View.GONE
-                        errorOverlayBinding?.errorOverlay?.visibility = View.GONE
+                        hideErrorOverlay()
                         audioDrc.apply(player.audioSessionId, settings.nightModeDrc)
                         if (pendingResumeSeekMs > 0L) {
                             val target = pendingResumeSeekMs
@@ -1179,17 +1268,13 @@ class PlayerActivity : AppCompatActivity() {
             resetUnlockHideTimer()
             if (isTvProfile) {
                 binding.btnUnlockScreen.post { binding.btnUnlockScreen.requestFocus() }
+                showToast("Đã khóa điều khiển — nhấn Back hoặc OK để mở khóa")
+            } else {
+                showToast("Đã khóa cảm ứng màn hình")
             }
-            showToast("Đã khóa cảm ứng màn hình")
         }
         binding.btnUnlockScreen.setOnClickListener {
-            isLocked = false
-            cancelUnlockHideTimer()
-            binding.btnUnlockScreen.visibility = View.GONE
-            binding.hudContainer.visibility = View.VISIBLE
-            wakeHud()
-            focusDefaultPlayPause()
-            showToast("Đã mở khóa màn hình trình phát")
+            unlockScreen()
         }
         binding.btnPipOrSpeed.setOnClickListener {
             wakeHud()
@@ -1236,6 +1321,73 @@ class PlayerActivity : AppCompatActivity() {
             toggleDrawer(PlayerDrawerType.EPISODES)
         }
 
+        // SeekBar: chặn DPAD_LEFT/RIGHT/CENTER trước AbsSeekBar để tua đúng seekStep + tăng tốc khi giữ phím trên MiTV4
+        binding.seekBar.setOnKeyListener { _, keyCode, event ->
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        wakeHud()
+                        val stepSec = PlayerUtils.computeRemoteSeekStepSec(
+                            baseStepSec = seekStep,
+                            repeatCount = event.repeatCount,
+                            durationMs = exoPlayer?.duration ?: 0L
+                        )
+                        seekByStep(if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -stepSec else stepSec)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        wakeHud()
+                        togglePlayPause()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        binding.seekBar.setOnFocusChangeListener { _, hasFocus ->
+            updateSeekBarFocusAppearance(hasFocus)
+            if (hasFocus && showHud) {
+                resetHudAutoHideTimer()
+            }
+        }
+
+        // Ghi nhớ nút Hàng trên / Hàng dưới vừa đứng để bấm Lên/Xuống qua thanh SeekBar luôn tự nhiên
+        binding.btnBack.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                lastTopHudFocusId = R.id.btnBack
+                binding.seekBar.nextFocusUpId = R.id.btnBack
+            }
+        }
+        binding.btnActionSources.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                lastTopHudFocusId = R.id.btnActionSources
+                binding.seekBar.nextFocusUpId = R.id.btnActionSources
+            }
+        }
+        val bottomButtons = listOf(
+            binding.btnLockScreen,
+            binding.btnActionAspect,
+            binding.btnRewind,
+            binding.btnPlayPause,
+            binding.btnForward,
+            binding.btnActionNextEp,
+            binding.btnQuickSpeed,
+            binding.btnActionEpisodes
+        )
+        bottomButtons.forEachIndexed { idx, btn ->
+            btn.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    lastBottomHudFocusId = btn.id
+                    binding.seekBar.nextFocusDownId = btn.id
+                    val topPartnerId = if (idx <= 2) R.id.btnBack else R.id.btnActionSources
+                    lastTopHudFocusId = topPartnerId
+                    binding.seekBar.nextFocusUpId = topPartnerId
+                }
+            }
+        }
+
         // SeekBar leading-edge throttle (~80ms) + floating storyboard/thumbnail preview
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -1245,7 +1397,9 @@ class PlayerActivity : AppCompatActivity() {
                 if (dur <= 0L) return
                 val targetMs = (dur * progress) / 1000L
                 binding.txtCurrentTime.text = PlayerUtils.formatPlayerTimeMs(targetMs)
-                showSeekThumbPreview(targetMs, targetMs - seekBarDragOriginMs, autoHide = false)
+                lastHudPosSec = targetMs / 1000L
+                lastHudSeekProgress = progress
+                showSeekThumbPreview(targetMs, targetMs - seekBarDragOriginMs, autoHide = !isUserDraggingSeekBar)
                 val now = System.currentTimeMillis()
                 if (now - lastSeekBarCommitMs >= 80L) {
                     lastSeekBarCommitMs = now
@@ -1274,6 +1428,20 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         })
+
+        updateHudFocusRouting()
+    }
+
+    private fun unlockScreen() {
+        isLocked = false
+        cancelUnlockHideTimer()
+        binding.btnUnlockScreen.animate().cancel()
+        binding.btnUnlockScreen.visibility = View.GONE
+        binding.btnUnlockScreen.alpha = 1f
+        binding.hudContainer.visibility = View.VISIBLE
+        wakeHud()
+        focusDefaultPlayPause()
+        showToast("Đã mở khóa màn hình trình phát")
     }
 
     private fun setupGestures() {
@@ -1466,13 +1634,13 @@ class PlayerActivity : AppCompatActivity() {
                             isCandidateAlreadyFailedUrl(idx, currentEpNum)
                         }
                         if (newCandidate >= 0) {
-                            errorOverlayBinding?.errorOverlay?.visibility = View.GONE
+                            hideErrorOverlay()
                             autoFailoverHops = 0
                             switchToServer(newCandidate)
                         }
                     }
                     if (activeDrawer != PlayerDrawerType.NONE) {
-                        renderDrawer()
+                        renderDrawer(preserveFocus = true)
                     }
                 }
             } else if (!fastStarted) {
@@ -1516,6 +1684,14 @@ class PlayerActivity : AppCompatActivity() {
         autoNextJob?.cancel()
         autoNextOverlayBinding?.autoNextOverlay?.visibility = View.GONE
         hideSkipIntroPillImmediate()
+        lastHudPosSec = -1L
+        lastHudDurMs = -1L
+        lastHudSeekProgress = -1
+        lastHudBufProgress = -1
+        lastHudBufferedAheadSec = -1L
+        lastHudBadgeText = ""
+        binding.imgSeekThumb.tag = null
+        binding.imgSeekPreviewCenter.tag = null
         epRangeIdx = -1
 
         // Check offline file first!
@@ -1554,7 +1730,7 @@ class PlayerActivity : AppCompatActivity() {
 
         loadEpisodeJob = lifecycleScope.launch {
             binding.loadingOverlay.visibility = View.VISIBLE
-            errorOverlayBinding?.errorOverlay?.visibility = View.GONE
+            hideErrorOverlay()
             binding.loadingText.text = "Đang tải: $epTitle • ${srv?.serverName ?: "Trình phát Tích hợp"}"
 
             var m3u8 = epItem?.linkM3u8.orEmpty()
@@ -1761,7 +1937,7 @@ class PlayerActivity : AppCompatActivity() {
                     externalSubtitleRawText = raw
                     externalSubtitleIsVtt = raw.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
                         mime == MimeTypes.TEXT_VTT
-                    if (activeDrawer == PlayerDrawerType.PLAYBACK_SETTINGS) renderDrawer()
+                    if (activeDrawer == PlayerDrawerType.PLAYBACK_SETTINGS) renderDrawer(preserveFocus = true)
                 }
             }
         }
@@ -1780,7 +1956,7 @@ class PlayerActivity : AppCompatActivity() {
             if (currentActiveM3u8.isNotBlank()) {
                 playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = pos)
             }
-            renderDrawer()
+            renderDrawer(preserveFocus = true)
             showToast("Đồng bộ phụ đề: $label")
             return
         }
@@ -1801,7 +1977,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (currentActiveM3u8.isNotBlank()) {
                     playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = pos)
                 }
-                renderDrawer()
+                renderDrawer(preserveFocus = true)
                 showToast("Đồng bộ phụ đề: $label")
             }
         }
@@ -1809,8 +1985,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showNoDirectStreamError(title: String, subtitle: String) {
         exoPlayer?.stop()
+        hideSkipIntroPillImmediate()
         binding.loadingOverlay.visibility = View.GONE
         binding.hudContainer.visibility = View.GONE
+        binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         val eb = ensureErrorOverlayBinding()
         eb.txtErrorTitle.text = title
         eb.txtErrorSubtitle.text = subtitle
@@ -1946,16 +2124,23 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun hideSkipIntroPillImmediate() {
+        val hadFocus = binding.btnSkipIntro.hasFocus()
         skipIntroHideRunnable?.let { mainHandler.removeCallbacks(it) }
         skipIntroHideRunnable = null
         binding.btnSkipIntro.animate().cancel()
         binding.btnSkipIntro.visibility = View.GONE
         binding.btnSkipIntro.alpha = 1f
+        if (hadFocus && showHud) {
+            focusDefaultPlayPause()
+        }
     }
 
     private fun maybeShowSkipIntroForFiveSeconds(posSec: Long) {
         val epKey = "${movie.id}_${currentEpIdx}_$activeServerIdx"
         if (isLocked ||
+            activeDrawer != PlayerDrawerType.NONE ||
+            errorOverlayBinding?.errorOverlay?.visibility == View.VISIBLE ||
+            autoNextOverlayBinding?.autoNextOverlay?.visibility == View.VISIBLE ||
             hasSkippedIntro ||
             settings.autoSkipIntro ||
             suppressAutoSkipForResume ||
@@ -1978,12 +2163,21 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnSkipIntro.visibility = View.VISIBLE
             binding.btnSkipIntro.animate().alpha(1f).setDuration(180L).start()
         }
+        if (isTvProfile && !showHud) {
+            binding.btnSkipIntro.post {
+                if (!showHud && binding.btnSkipIntro.visibility == View.VISIBLE && activeDrawer == PlayerDrawerType.NONE) {
+                    binding.btnSkipIntro.requestFocus()
+                }
+            }
+        }
 
         skipIntroHideRunnable?.let { mainHandler.removeCallbacks(it) }
         val hideTask = Runnable {
+            val hadFocus = binding.btnSkipIntro.hasFocus()
             if (reduced) {
                 binding.btnSkipIntro.visibility = View.GONE
                 binding.btnSkipIntro.alpha = 1f
+                if (hadFocus && showHud) focusDefaultPlayPause()
             } else {
                 binding.btnSkipIntro.animate()
                     .alpha(0f)
@@ -1991,6 +2185,7 @@ class PlayerActivity : AppCompatActivity() {
                     .withEndAction {
                         binding.btnSkipIntro.visibility = View.GONE
                         binding.btnSkipIntro.alpha = 1f
+                        if (hadFocus && showHud) focusDefaultPlayPause()
                     }
                     .start()
             }
@@ -2176,46 +2371,67 @@ class PlayerActivity : AppCompatActivity() {
         )
     }
 
-    private fun updatePlaybackProgressUi() {
+    private fun updatePlaybackProgressUi(forceHudRefresh: Boolean = false) {
         val player = exoPlayer ?: return
         val posMs = player.currentPosition.coerceAtLeast(0L)
         val durMs = player.duration.coerceAtLeast(0L)
-        val bufMs = player.bufferedPosition.coerceAtLeast(0L)
-
-        if (!isUserDraggingSeekBar) {
-            binding.txtCurrentTime.text = PlayerUtils.formatPlayerTimeMs(posMs)
-            binding.txtDuration.text = PlayerUtils.formatPlayerTimeMs(durMs)
-            if (durMs > 0L) {
-                binding.seekBar.progress = ((posMs * 1000L) / durMs).toInt().coerceIn(0, 1000)
-                binding.seekBar.secondaryProgress = ((bufMs * 1000L) / durMs).toInt().coerceIn(0, 1000)
-            }
-        }
-        val bufferedAheadSec = PlayerUtils.computeBufferedAheadSec(posMs, bufMs)
-        if (showHud && !isCurrentStreamOffline && bufferedAheadSec >= 2L) {
-            binding.txtBufferedAhead.visibility = View.VISIBLE
-            binding.txtBufferedAhead.text = "+${bufferedAheadSec}s đệm"
-        } else {
-            binding.txtBufferedAhead.visibility = View.GONE
-        }
-
         val posSec = posMs / 1000L
-        maybeShowSkipIntroForFiveSeconds(posSec)
-        maybeTriggerOutroAutoNext(posMs, durMs)
 
-        // Update live resolution badge when HUD is visible (tốc độ nguồn phát đã được bỏ theo yêu cầu)
-        if (showHud) {
+        if (showHud || forceHudRefresh) {
+            val bufMs = player.bufferedPosition.coerceAtLeast(0L)
+            if (!isUserDraggingSeekBar) {
+                if (forceHudRefresh || posSec != lastHudPosSec) {
+                    lastHudPosSec = posSec
+                    binding.txtCurrentTime.text = PlayerUtils.formatPlayerTimeMs(posMs)
+                }
+                if (forceHudRefresh || durMs != lastHudDurMs) {
+                    lastHudDurMs = durMs
+                    binding.txtDuration.text = PlayerUtils.formatPlayerTimeMs(durMs)
+                }
+                if (durMs > 0L) {
+                    val prog = ((posMs * 1000L) / durMs).toInt().coerceIn(0, 1000)
+                    val secProg = ((bufMs * 1000L) / durMs).toInt().coerceIn(0, 1000)
+                    if (forceHudRefresh || prog != lastHudSeekProgress) {
+                        lastHudSeekProgress = prog
+                        binding.seekBar.progress = prog
+                    }
+                    if (forceHudRefresh || secProg != lastHudBufProgress) {
+                        lastHudBufProgress = secProg
+                        binding.seekBar.secondaryProgress = secProg
+                    }
+                }
+            }
+
+            val bufferedAheadSec = PlayerUtils.computeBufferedAheadSec(posMs, bufMs)
+            if (forceHudRefresh || bufferedAheadSec != lastHudBufferedAheadSec) {
+                lastHudBufferedAheadSec = bufferedAheadSec
+                if (!isCurrentStreamOffline && bufferedAheadSec >= 2L) {
+                    binding.txtBufferedAhead.visibility = View.VISIBLE
+                    binding.txtBufferedAhead.text = "+${bufferedAheadSec}s đệm"
+                } else {
+                    binding.txtBufferedAhead.visibility = View.GONE
+                }
+            }
+
             val fmtH = player.videoFormat?.height ?: 0
             val resLabel = when {
                 fmtH >= 2000 -> "${fmtH}p 4K"
                 fmtH > 0 -> "${fmtH}p"
                 else -> movie.quality.ifBlank { "Auto" }
             }
-            binding.txtPlayerBadge.text = if (isCurrentStreamOffline) {
+            val nextBadge = if (isCurrentStreamOffline) {
                 "$resLabel • Offline HLS"
             } else {
                 "Trình phát Tích hợp • $resLabel"
             }
+            if (forceHudRefresh || nextBadge != lastHudBadgeText) {
+                lastHudBadgeText = nextBadge
+                binding.txtPlayerBadge.text = nextBadge
+            }
         }
+
+        maybeShowSkipIntroForFiveSeconds(posSec)
+        maybeTriggerOutroAutoNext(posMs, durMs)
 
         if (posSec > 5L && durMs > 0L) {
             val epNum = currentEpisodeNum()
@@ -2312,54 +2528,33 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnActionEpisodes
         )
 
-        if (isTvProfile) {
-            // Trên MiTV4: tách rõ 2 hàng điều khiển Hàng trên (← ↔ Nguồn) và Hàng dưới (8 nút bấm qua lại)
-            binding.seekBar.isFocusable = false
-            binding.seekBar.isFocusableInTouchMode = false
+        // 3 tầng điều khiển đồng nhất cho MiTV4 & thiết bị phím cứng:
+        // Hàng 1 (TopBar: ← ↔ Nguồn) ↕ Hàng 2 (SeekBar tua mượt Trái/Phải + OK Play/Pause) ↕ Hàng 3 (8 nút đáy xoay vòng)
+        binding.seekBar.isFocusable = true
+        binding.seekBar.isFocusableInTouchMode = !isTvProfile
+        binding.seekBar.nextFocusLeftId = R.id.seekBar
+        binding.seekBar.nextFocusRightId = R.id.seekBar
+        binding.seekBar.nextFocusUpId = lastTopHudFocusId
+        binding.seekBar.nextFocusDownId = lastBottomHudFocusId
 
-            binding.btnBack.nextFocusLeftId = R.id.btnActionSources
-            binding.btnBack.nextFocusRightId = R.id.btnActionSources
-            binding.btnBack.nextFocusUpId = R.id.btnBack
-            binding.btnBack.nextFocusDownId = R.id.btnLockScreen
+        binding.btnBack.nextFocusLeftId = R.id.btnActionSources
+        binding.btnBack.nextFocusRightId = R.id.btnActionSources
+        binding.btnBack.nextFocusUpId = R.id.btnBack
+        binding.btnBack.nextFocusDownId = R.id.seekBar
 
-            binding.btnActionSources.nextFocusLeftId = R.id.btnBack
-            binding.btnActionSources.nextFocusRightId = R.id.btnBack
-            binding.btnActionSources.nextFocusUpId = R.id.btnActionSources
-            binding.btnActionSources.nextFocusDownId = R.id.btnActionEpisodes
+        binding.btnActionSources.nextFocusLeftId = R.id.btnBack
+        binding.btnActionSources.nextFocusRightId = R.id.btnBack
+        binding.btnActionSources.nextFocusUpId = R.id.btnActionSources
+        binding.btnActionSources.nextFocusDownId = R.id.seekBar
 
-            for (i in bottomButtons.indices) {
-                val btn = bottomButtons[i]
-                val prevBtn = bottomButtons[(i - 1 + bottomButtons.size) % bottomButtons.size]
-                val nextBtn = bottomButtons[(i + 1) % bottomButtons.size]
-                btn.nextFocusLeftId = prevBtn.id
-                btn.nextFocusRightId = nextBtn.id
-                btn.nextFocusUpId = if (i <= 2) R.id.btnBack else R.id.btnActionSources
-                btn.nextFocusDownId = btn.id
-            }
-        } else {
-            binding.seekBar.isFocusable = true
-            binding.btnBack.nextFocusLeftId = R.id.btnActionSources
-            binding.btnBack.nextFocusRightId = R.id.btnActionSources
-            binding.btnBack.nextFocusUpId = R.id.btnBack
-            binding.btnBack.nextFocusDownId = R.id.seekBar
-
-            binding.btnActionSources.nextFocusLeftId = R.id.btnBack
-            binding.btnActionSources.nextFocusRightId = R.id.btnBack
-            binding.btnActionSources.nextFocusUpId = R.id.btnActionSources
-            binding.btnActionSources.nextFocusDownId = R.id.seekBar
-
-            binding.seekBar.nextFocusUpId = R.id.btnBack
-            binding.seekBar.nextFocusDownId = R.id.btnPlayPause
-
-            for (i in bottomButtons.indices) {
-                val btn = bottomButtons[i]
-                val prevBtn = bottomButtons[(i - 1 + bottomButtons.size) % bottomButtons.size]
-                val nextBtn = bottomButtons[(i + 1) % bottomButtons.size]
-                btn.nextFocusLeftId = prevBtn.id
-                btn.nextFocusRightId = nextBtn.id
-                btn.nextFocusUpId = R.id.seekBar
-                btn.nextFocusDownId = btn.id
-            }
+        for (i in bottomButtons.indices) {
+            val btn = bottomButtons[i]
+            val prevBtn = bottomButtons[(i - 1 + bottomButtons.size) % bottomButtons.size]
+            val nextBtn = bottomButtons[(i + 1) % bottomButtons.size]
+            btn.nextFocusLeftId = prevBtn.id
+            btn.nextFocusRightId = nextBtn.id
+            btn.nextFocusUpId = R.id.seekBar
+            btn.nextFocusDownId = btn.id
         }
         focusDefaultPlayPause(onlyWhenUninitialized = true)
     }
@@ -2448,104 +2643,230 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderDrawer() {
-        ensureDrawerBinding()
+    private fun renderDrawer(preserveFocus: Boolean = false) {
+        val db = ensureDrawerBinding()
+        hideSkipIntroPillImmediate()
+        val focusTag = if (preserveFocus) currentFocus?.tag as? String else null
+        val scrollY = if (preserveFocus) db.drawerContentScroll.scrollY else -1
         binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        ensureDrawerController().render(activeDrawer)
+        ensureDrawerController().render(
+            activeDrawer = activeDrawer,
+            preserveFocusTag = focusTag,
+            restoreScrollY = scrollY
+        )
     }
 
     // =====================================================
     // TV Remote D-Pad & Keyboard Shortcuts
     // =====================================================
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            showHud &&
+            !isLocked &&
+            activeDrawer == PlayerDrawerType.NONE &&
+            errorOverlayBinding?.errorOverlay?.visibility != View.VISIBLE &&
+            autoNextOverlayBinding?.autoNextOverlay?.visibility != View.VISIBLE
+        ) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+                KeyEvent.KEYCODE_MEDIA_REWIND -> resetHudAutoHideTimer()
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (activeDrawer != PlayerDrawerType.NONE) {
+        // 1. Modal Error Overlay: khóa trọn điều khiển remote trong 2 nút Thử lại / Đóng
+        val errBinding = errorOverlayBinding
+        if (errBinding != null && errBinding.errorOverlay.visibility == View.VISIBLE) {
             if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                finish()
+                return true
+            }
+            val focused = currentFocus
+            if (focused == null || !isViewInside(focused, errBinding.errorOverlay)) {
+                errBinding.btnRetryStream.requestFocus()
+                return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+
+        // 2. Modal Auto-Next Overlay: khóa trọn điều khiển remote trong 2 nút Hủy / Phát ngay
+        val nextBinding = autoNextOverlayBinding
+        if (nextBinding != null && nextBinding.autoNextOverlay.visibility == View.VISIBLE) {
+            if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                cancelAutoNextCountdown(userCancelled = true)
+                return true
+            }
+            val focused = currentFocus
+            if (focused == null || !isViewInside(focused, nextBinding.autoNextOverlay)) {
+                nextBinding.btnPlayNextNow.requestFocus()
+                return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+
+        // 3. Drawer đang mở: Back / Menu đóng Drawer, còn lại để Drawer tự điều hướng D-Pad
+        if (activeDrawer != PlayerDrawerType.NONE) {
+            if (keyCode == KeyEvent.KEYCODE_BACK ||
+                keyCode == KeyEvent.KEYCODE_ESCAPE ||
+                keyCode == KeyEvent.KEYCODE_MENU
+            ) {
                 closeDrawer()
                 return true
             }
             return super.onKeyDown(keyCode, event)
         }
 
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            when {
-                autoNextOverlayBinding?.autoNextOverlay?.visibility == View.VISIBLE -> {
-                    cancelAutoNextCountdown(userCancelled = true)
+        // 4. Trạng thái Khóa màn hình: Back mở khóa ngay; phím D-Pad đánh thức nút mở khóa để bấm OK không bị kẹt trên MiTV4
+        if (isLocked) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                    unlockScreen()
                     return true
                 }
-                isLocked -> {
-                    isLocked = false
-                    binding.btnUnlockScreen.visibility = View.GONE
-                    binding.hudContainer.visibility = View.VISIBLE
-                    wakeHud()
-                    focusDefaultPlayPause()
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (binding.btnUnlockScreen.visibility == View.VISIBLE) {
+                        unlockScreen()
+                    } else {
+                        resetUnlockHideTimer()
+                        binding.btnUnlockScreen.requestFocus()
+                    }
+                    return true
                 }
-                else -> finish()
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    resetUnlockHideTimer()
+                    binding.btnUnlockScreen.requestFocus()
+                    return true
+                }
+                else -> return true
             }
+        }
+
+        // 5. Phím Back / Escape: trên MiTV4, nếu HUD đang mở (và không bị treo loading) thì ẩn HUD trước, bấm lần 2 mới thoát
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (isTvProfile && showHud && binding.loadingOverlay.visibility != View.VISIBLE) {
+                hideHud()
+                return true
+            }
+            finish()
             return true
         }
 
-        if (isLocked) return true
-
         val wasHudVisible = showHud
-        wakeHud()
+        val repeatCount = event?.repeatCount ?: 0
+
+        // 6. Bỏ qua Intro 1 chạm bằng OK trên TV khi pill đang hiện lúc HUD ẩn
+        if (!wasHudVisible &&
+            binding.btnSkipIntro.visibility == View.VISIBLE &&
+            (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+        ) {
+            performSkipIntro()
+            return true
+        }
 
         when (keyCode) {
+            KeyEvent.KEYCODE_MENU -> {
+                wakeHud()
+                toggleDrawer(PlayerDrawerType.SOURCES)
+                return true
+            }
+            KeyEvent.KEYCODE_INFO -> {
+                wakeHud()
+                return true
+            }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_K -> {
+                wakeHud()
                 togglePlayPause()
                 return true
             }
-            KeyEvent.KEYCODE_J -> {
-                seekByStep(-seekStep)
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                wakeHud()
+                exoPlayer?.play()
+                updatePlayPauseButton()
                 return true
             }
-            KeyEvent.KEYCODE_L -> {
-                seekByStep(seekStep)
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                wakeHud()
+                exoPlayer?.pause()
+                updatePlayPauseButton()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_L -> {
+                wakeHud(focusTargetView = binding.seekBar)
+                val step = PlayerUtils.computeRemoteSeekStepSec(seekStep, repeatCount, exoPlayer?.duration ?: 0L)
+                seekByStep(step)
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_J -> {
+                wakeHud(focusTargetView = binding.seekBar)
+                val step = PlayerUtils.computeRemoteSeekStepSec(seekStep, repeatCount, exoPlayer?.duration ?: 0L)
+                seekByStep(-step)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 val focused = currentFocus
                 if (!wasHudVisible || focused == null || focused === binding.seekBar || !isViewInside(focused, binding.hudContainer)) {
-                    seekByStep(-seekStep)
-                    if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
-                        focusDefaultPlayPause()
-                    }
+                    wakeHud(focusTargetView = binding.seekBar)
+                    val step = PlayerUtils.computeRemoteSeekStepSec(seekStep, repeatCount, exoPlayer?.duration ?: 0L)
+                    seekByStep(-step)
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val focused = currentFocus
                 if (!wasHudVisible || focused == null || focused === binding.seekBar || !isViewInside(focused, binding.hudContainer)) {
-                    seekByStep(seekStep)
-                    if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
-                        focusDefaultPlayPause()
-                    }
+                    wakeHud(focusTargetView = binding.seekBar)
+                    val step = PlayerUtils.computeRemoteSeekStepSec(seekStep, repeatCount, exoPlayer?.duration ?: 0L)
+                    seekByStep(step)
                     return true
                 }
             }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+            KeyEvent.KEYCODE_DPAD_UP -> {
                 val focused = currentFocus
                 if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
-                    focusDefaultPlayPause()
+                    // Bấm Lên khi HUD ẩn: mở HUD và đặt thẳng vào thanh kéo thời lượng để tua tức thì
+                    wakeHud(focusTargetView = if (isTvProfile) binding.seekBar else binding.btnPlayPause)
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val focused = currentFocus
+                if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
+                    wakeHud(focusTargetView = binding.btnPlayPause)
                     return true
                 }
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                 val focused = currentFocus
                 if (!wasHudVisible || focused == null || !isViewInside(focused, binding.hudContainer)) {
+                    wakeHud(focusTargetView = binding.btnPlayPause)
                     togglePlayPause()
-                    focusDefaultPlayPause()
                     return true
                 }
             }
             KeyEvent.KEYCODE_S -> {
+                wakeHud()
                 performSkipIntro()
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_N -> {
+                wakeHud()
                 if (currentEpIdx < totalEpisodesCount() - 1) switchToEpisode(currentEpIdx + 1)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_P -> {
+                wakeHud()
                 if (safeEpIdx() > 0) switchToEpisode(safeEpIdx() - 1)
                 return true
             }
@@ -2558,12 +2879,14 @@ class PlayerActivity : AppCompatActivity() {
                 return true
             }
             KeyEvent.KEYCODE_F -> {
+                wakeHud()
                 binding.btnFullscreen.performClick()
                 return true
             }
         }
 
         if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            wakeHud()
             val digit = keyCode - KeyEvent.KEYCODE_0
             val dur = exoPlayer?.duration ?: 0L
             if (dur > 0L) {
@@ -2573,6 +2896,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
+        wakeHud()
         return super.onKeyDown(keyCode, event)
     }
 
@@ -2611,8 +2935,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun startAutoNextCountdown(outroSec: Int = 0, initialCountdownSec: Int = 5) {
         autoNextJob?.cancel()
+        hideSkipIntroPillImmediate()
         val nextName = episodesList().getOrNull(currentEpIdx + 1)?.name ?: "Tập ${currentEpIdx + 2}"
         binding.hudContainer.visibility = View.GONE
+        binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         val ab = ensureAutoNextOverlayBinding()
         ab.txtAutoNextLabel.text = if (outroSec > 0) {
             "BỎ QUA OUTRO (${outroSec}s CUỐI) • TẬP TIẾP THEO"
@@ -2633,6 +2959,7 @@ class PlayerActivity : AppCompatActivity() {
                 delay(1000L)
             }
             ab.autoNextOverlay.visibility = View.GONE
+            binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             if (currentEpIdx < totalEpisodesCount() - 1) {
                 switchToEpisode(currentEpIdx + 1)
             }
@@ -2646,32 +2973,59 @@ class PlayerActivity : AppCompatActivity() {
         autoNextJob?.cancel()
         autoNextJob = null
         autoNextOverlayBinding?.autoNextOverlay?.visibility = View.GONE
+        if (activeDrawer == PlayerDrawerType.NONE &&
+            errorOverlayBinding?.errorOverlay?.visibility != View.VISIBLE
+        ) {
+            binding.hudContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
         if (!isLocked) wakeHud()
     }
 
-    private fun wakeHud() {
+    private fun wakeHud(focusTargetView: View? = null) {
         if (isLocked) return
         val wasVisible = showHud && binding.hudContainer.visibility == View.VISIBLE
         showHud = true
         binding.hudContainer.visibility = View.VISIBLE
         if (!wasVisible) {
+            updatePlaybackProgressUi(forceHudRefresh = true)
+        }
+        if (focusTargetView != null && focusTargetView.isFocusable &&
+            activeDrawer == PlayerDrawerType.NONE &&
+            autoNextOverlayBinding?.autoNextOverlay?.visibility != View.VISIBLE &&
+            errorOverlayBinding?.errorOverlay?.visibility != View.VISIBLE
+        ) {
+            focusTargetView.requestFocus()
+            if (!wasVisible) {
+                focusTargetView.post {
+                    if (showHud && activeDrawer == PlayerDrawerType.NONE) {
+                        focusTargetView.requestFocus()
+                    }
+                }
+            }
+        } else if (!wasVisible) {
             focusDefaultPlayPause()
             binding.btnPlayPause.post { focusDefaultPlayPause(onlyWhenUninitialized = true) }
         } else {
             focusDefaultPlayPause(onlyWhenUninitialized = true)
         }
+        resetHudAutoHideTimer()
+    }
+
+    private fun resetHudAutoHideTimer() {
         hudHideRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
-            if (exoPlayer?.isPlaying == true && activeDrawer == PlayerDrawerType.NONE) {
+            if (exoPlayer?.isPlaying == true && activeDrawer == PlayerDrawerType.NONE && !isUserDraggingSeekBar) {
                 hideHud()
             }
         }
         hudHideRunnable = r
-        mainHandler.postDelayed(r, if (isTvProfile) 4500L else 3500L)
+        mainHandler.postDelayed(r, if (isTvProfile) 6000L else 3500L)
     }
 
     private fun hideHud() {
         showHud = false
+        hideSeekThumbPreview()
+        updateSeekBarFocusAppearance(false)
         binding.hudContainer.visibility = View.GONE
     }
 
@@ -2745,11 +3099,11 @@ class PlayerActivity : AppCompatActivity() {
         }
         binding.verticalGestureHud.layoutParams = lp
         binding.verticalGestureIcon.text = when {
-            isBrightness -> "☀"
-            pct == 0 -> "🔇"
-            pct < 50 -> "🔉"
-            else -> "🔊"
+            isBrightness -> "SÁNG"
+            pct == 0 -> "TẮT"
+            else -> "LOA"
         }
+        binding.verticalGestureIcon.textSize = 11f
         val clampedPct = pct.coerceIn(0, 100)
         val totalPx = (96f * resources.displayMetrics.density).toInt()
         binding.verticalGestureFill.layoutParams = binding.verticalGestureFill.layoutParams.apply {
@@ -2766,9 +3120,19 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showDoubleTapRipple(left: Boolean) {
         val target = if (left) binding.rippleLeft else binding.rippleRight
-        target.text = if (left) "⏪ -${seekStep}s" else "+${seekStep}s ⏩"
+        target.text = if (left) "<< -${seekStep}s" else "+${seekStep}s >>"
         target.visibility = View.VISIBLE
-        mainHandler.postDelayed({ target.visibility = View.GONE }, 550L)
+        if (left) {
+            rippleLeftHideRunnable?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable { binding.rippleLeft.visibility = View.GONE }
+            rippleLeftHideRunnable = r
+            mainHandler.postDelayed(r, 550L)
+        } else {
+            rippleRightHideRunnable?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable { binding.rippleRight.visibility = View.GONE }
+            rippleRightHideRunnable = r
+            mainHandler.postDelayed(r, 550L)
+        }
     }
 
     private fun scheduleGestureOverlayHide() {
@@ -2812,7 +3176,7 @@ class PlayerActivity : AppCompatActivity() {
         if (card.visibility != View.VISIBLE) {
             card.visibility = View.VISIBLE
         }
-        card.post {
+        val positionCard = {
             val sb = binding.seekBar
             val barW = sb.width
             val cardW = card.width.takeIf { it > 0 } ?: (164f * resources.displayMetrics.density).toInt()
@@ -2822,6 +3186,11 @@ class PlayerActivity : AppCompatActivity() {
             val thumbCenterX = sb.left + (barW * ratio)
             val maxTx = (parentW - cardW).coerceAtLeast(0).toFloat()
             card.translationX = (thumbCenterX - (cardW / 2f)).coerceIn(0f, maxTx)
+        }
+        if (card.width > 0 && binding.seekBar.width > 0) {
+            positionCard()
+        } else {
+            card.post { positionCard() }
         }
         if (autoHide) {
             val r = Runnable { hideSeekThumbPreview() }
@@ -2843,8 +3212,12 @@ class PlayerActivity : AppCompatActivity() {
         val cue = StoryboardParser.findCueAt(storyboardCues, targetMs)
         if (cue != null) {
             imageView.visibility = View.VISIBLE
+            if (imageView.tag == cue && imageView.drawable != null) {
+                return true
+            }
             val sheet = storyboardSprites.get(cue.imageUrl)
             if (sheet != null) {
+                imageView.tag = cue
                 if (cue.hasCrop && sheet.width > 0 && sheet.height > 0) {
                     val cx = cue.x.coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
                     val cy = cue.y.coerceIn(0, (sheet.height - 1).coerceAtLeast(0))

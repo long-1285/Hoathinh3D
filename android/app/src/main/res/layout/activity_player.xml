@@ -216,6 +216,7 @@
             app:tint="#2CE59B" />
 
         <TextView
+            android:id="@+id/txtSkipIntroLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Bỏ qua Intro"
@@ -258,6 +259,7 @@
             android:src="@drawable/ic_cs_lock" />
 
         <TextView
+            android:id="@+id/txtUnlockScreen"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
@@ -291,7 +293,7 @@
                 android:background="@drawable/bg_cs_focus_circle"
                 android:contentDescription="Quay lại"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btnLockScreen"
+                android:nextFocusDown="@+id/seekBar"
                 android:nextFocusLeft="@+id/btnActionSources"
                 android:nextFocusRight="@+id/btnActionSources"
                 android:nextFocusUp="@+id/btnBack"
@@ -360,7 +362,7 @@
                     android:contentDescription="Nguồn phát"
                     android:focusable="true"
                     android:gravity="center_vertical"
-                    android:nextFocusDown="@+id/btnActionEpisodes"
+                    android:nextFocusDown="@+id/seekBar"
                     android:nextFocusLeft="@+id/btnBack"
                     android:nextFocusRight="@+id/btnBack"
                     android:nextFocusUp="@+id/btnActionSources"
@@ -492,7 +494,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="3dp">
 
                 <TextView
                     android:id="@+id/txtCurrentTime"
@@ -511,12 +515,14 @@
                     android:layout_weight="1"
                     android:focusable="true"
                     android:max="1000"
-                    android:maxHeight="3dp"
-                    android:minHeight="3dp"
-                    android:nextFocusUp="@+id/btnBack"
+                    android:maxHeight="4dp"
+                    android:minHeight="4dp"
+                    android:nextFocusLeft="@+id/seekBar"
+                    android:nextFocusRight="@+id/seekBar"
+                    android:nextFocusUp="@+id/btnActionSources"
                     android:nextFocusDown="@+id/btnPlayPause"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
                     android:progressDrawable="@drawable/bg_cs_seekbar"
                     android:splitTrack="false"
                     android:thumb="@drawable/thumb_cs_seekbar" />
@@ -564,7 +570,7 @@
                     android:nextFocusDown="@+id/btnLockScreen"
                     android:nextFocusLeft="@+id/btnActionEpisodes"
                     android:nextFocusRight="@+id/btnActionAspect"
-                    android:nextFocusUp="@+id/btnBack"
+                    android:nextFocusUp="@+id/seekBar"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 
@@ -597,7 +603,7 @@
                     android:nextFocusDown="@+id/btnActionAspect"
                     android:nextFocusLeft="@+id/btnLockScreen"
                     android:nextFocusRight="@+id/btnRewind"
-                    android:nextFocusUp="@+id/btnBack"
+                    android:nextFocusUp="@+id/seekBar"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 
@@ -631,7 +637,7 @@
                     android:nextFocusDown="@+id/btnRewind"
                     android:nextFocusLeft="@+id/btnActionAspect"
                     android:nextFocusRight="@+id/btnPlayPause"
-                    android:nextFocusUp="@+id/btnBack">
+                    android:nextFocusUp="@+id/seekBar">
 
                     <ImageView
                         android:layout_width="32dp"
@@ -664,7 +670,7 @@
                     android:nextFocusDown="@+id/btnPlayPause"
                     android:nextFocusLeft="@+id/btnRewind"
                     android:nextFocusRight="@+id/btnForward"
-                    android:nextFocusUp="@+id/btnActionSources"
+                    android:nextFocusUp="@+id/seekBar"
                     android:padding="8dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_cs_pause">
@@ -685,7 +691,7 @@
                     android:nextFocusDown="@+id/btnForward"
                     android:nextFocusLeft="@+id/btnPlayPause"
                     android:nextFocusRight="@+id/btnActionNextEp"
-                    android:nextFocusUp="@+id/btnActionSources">
+                    android:nextFocusUp="@+id/seekBar">
 
                     <ImageView
                         android:layout_width="32dp"
@@ -717,7 +723,7 @@
                     android:nextFocusDown="@+id/btnActionNextEp"
                     android:nextFocusLeft="@+id/btnForward"
                     android:nextFocusRight="@+id/btnQuickSpeed"
-                    android:nextFocusUp="@+id/btnActionSources"
+                    android:nextFocusUp="@+id/seekBar"
                     android:padding="9dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_cs_skip_next" />
@@ -737,7 +743,7 @@
                     android:nextFocusDown="@+id/btnQuickSpeed"
                     android:nextFocusLeft="@+id/btnActionNextEp"
                     android:nextFocusRight="@+id/btnActionEpisodes"
-                    android:nextFocusUp="@+id/btnActionSources"
+                    android:nextFocusUp="@+id/seekBar"
                     android:paddingHorizontal="4dp"
                     android:text="1x"
                     android:textColor="#2CE59B"
@@ -758,7 +764,7 @@
                     android:nextFocusDown="@+id/btnActionEpisodes"
                     android:nextFocusLeft="@+id/btnQuickSpeed"
                     android:nextFocusRight="@+id/btnLockScreen"
-                    android:nextFocusUp="@+id/btnActionSources"
+                    android:nextFocusUp="@+id/seekBar"
                     android:orientation="horizontal"
                     android:paddingHorizontal="6dp">
 
