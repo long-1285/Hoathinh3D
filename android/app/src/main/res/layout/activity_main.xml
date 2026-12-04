@@ -208,6 +208,28 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Floating Collapsed Top-Right Search Pill (hiện khi cuộn xuống thu gọn thanh trên ở Phone/Tablet/PC) -->
+    <FrameLayout
+        android:id="@+id/btnCollapsedSearch"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="12dp"
+        android:contentDescription="@string/search_label"
+        android:elevation="14dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/imgCollapsedSearchIcon"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/search_label"
+            android:src="@drawable/ic_lg_search" />
+    </FrameLayout>
+
     <!-- Floating Liquid Glass Search Overlay (ViewStub - chỉ inflate khi mở Tìm kiếm) -->
     <ViewStub
         android:id="@+id/stubSearchOverlay"
@@ -218,28 +240,6 @@
         android:layout_marginTop="8dp"
         android:inflatedId="@+id/floatingSearchContainer"
         android:layout="@layout/layout_main_search_overlay" />
-
-    <!-- Floating Collapsed Top-Right Source Selector Pill (hiện khi lướt chọn trên màn hình chính) -->
-    <FrameLayout
-        android:id="@+id/btnCollapsedSource"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="10dp"
-        android:layout_marginEnd="12dp"
-        android:contentDescription="Chọn nguồn phim"
-        android:elevation="14dp"
-        android:focusable="true"
-        android:visibility="gone">
-
-        <ImageView
-            android:id="@+id/imgCollapsedSourceIcon"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_gravity="center"
-            android:contentDescription="Chọn nguồn phim"
-            android:src="@drawable/ic_lg_sources" />
-    </FrameLayout>
 
     <!-- Android TV 10-foot Left Navigation Rail (chỉ bật ở chế độ TV, luôn sẵn sàng D-Pad Trái) -->
     <LinearLayout
@@ -571,7 +571,6 @@
             android:focusable="true"
             android:gravity="center"
             android:nextFocusLeft="@+id/navSchedule"
-            android:nextFocusRight="@+id/btnBottomSearch"
             android:orientation="vertical"
             android:paddingVertical="6dp">
 
@@ -592,47 +591,7 @@
                 android:text="@string/nav_settings"
                 android:textSize="10sp" />
         </LinearLayout>
-
-        <FrameLayout
-            android:id="@+id/btnBottomSearch"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="4dp"
-            android:contentDescription="Tìm kiếm phim"
-            android:focusable="true"
-            android:nextFocusLeft="@+id/navSettings">
-
-            <ImageView
-                android:id="@+id/imgBottomSearchIcon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:layout_gravity="center"
-                android:contentDescription="Tìm kiếm"
-                android:src="@drawable/ic_lg_search" />
-        </FrameLayout>
     </LinearLayout>
-
-    <!-- Floating Collapsed Bottom-Right Search Pill (hiện khi lướt chọn trên màn hình chính) -->
-    <FrameLayout
-        android:id="@+id/btnCollapsedSearch"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="bottom|end"
-        android:layout_marginEnd="14dp"
-        android:layout_marginBottom="12dp"
-        android:contentDescription="Tìm kiếm"
-        android:elevation="14dp"
-        android:focusable="true"
-        android:visibility="gone">
-
-        <ImageView
-            android:id="@+id/imgCollapsedSearchIcon"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_gravity="center"
-            android:contentDescription="Tìm kiếm"
-            android:src="@drawable/ic_lg_search" />
-    </FrameLayout>
 
     <!-- Floating Translucent Liquid Glass Source Selector Overlay (ViewStub) -->
     <ViewStub

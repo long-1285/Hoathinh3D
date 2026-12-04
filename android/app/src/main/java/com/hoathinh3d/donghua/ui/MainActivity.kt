@@ -168,10 +168,12 @@ class MainActivity : AppCompatActivity(), AppHost {
         if (!DeviceProfileResolver.shouldUseReducedMotion(this, state.resolvedDevice, savedSettings.reducedMotion)) {
             ThemeManager.applyRoundedOutline(binding.headerContainer, 24f)
             ThemeManager.applyRoundedOutline(binding.headerSourcePill, 18f)
-            ThemeManager.applyRoundedOutline(binding.bottomNavContainer, 30f)
-            ThemeManager.applyRoundedOutline(binding.tvNavRail, 24f)
-            ThemeManager.applyRoundedOutline(binding.btnCollapsedSearch, 24f)
-            ThemeManager.applyRoundedOutline(binding.btnCollapsedSource, 24f)
+            if (state.resolvedDevice != ResolvedDeviceProfile.TV) {
+                ThemeManager.applyRoundedOutline(binding.bottomNavContainer, 30f)
+                ThemeManager.applyRoundedOutline(binding.btnCollapsedSearch, 24f)
+            } else {
+                ThemeManager.applyRoundedOutline(binding.tvNavRail, 24f)
+            }
         }
 
         val updateChromeMeasure = {
@@ -520,9 +522,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             }
         }
         binding.headerSourcePill.setOnClickListener { openSourcePickerOverlay(binding.headerSourcePill) }
-        binding.btnBottomSearch.setOnClickListener { openSearchOverlay() }
         binding.btnCollapsedSearch.setOnClickListener { openSearchOverlay() }
-        binding.btnCollapsedSource.setOnClickListener { openSourcePickerOverlay(binding.btnCollapsedSource) }
 
         binding.navHome.setOnClickListener { navigateTab(MainTab.HOME) }
         binding.navHistory.setOnClickListener { navigateTab(MainTab.HISTORY) }
@@ -643,11 +643,6 @@ class MainActivity : AppCompatActivity(), AppHost {
 
         searchOverlayBinding?.let { applySearchOverlayOffsets(it) }
 
-        val sourcePillLp = binding.btnCollapsedSource.layoutParams as FrameLayout.LayoutParams
-        sourcePillLp.topMargin = ThemeManager.dp(this, 10f) + insetTopPx
-        sourcePillLp.rightMargin = sideMargin + insetRightPx
-        binding.btnCollapsedSource.layoutParams = sourcePillLp
-
         val navLp = binding.bottomNavContainer.layoutParams as FrameLayout.LayoutParams
         val navSide = ThemeManager.dp(this, if (isTv) 36f else 14f)
         navLp.leftMargin = navSide + insetLeftPx
@@ -655,10 +650,12 @@ class MainActivity : AppCompatActivity(), AppHost {
         navLp.bottomMargin = ThemeManager.dp(this, if (isTv) 14f else 12f) + insetBottomPx
         binding.bottomNavContainer.layoutParams = navLp
 
-        val searchPillLp = binding.btnCollapsedSearch.layoutParams as FrameLayout.LayoutParams
-        searchPillLp.bottomMargin = ThemeManager.dp(this, if (isTv) 14f else 12f) + insetBottomPx
-        searchPillLp.rightMargin = (if (isTv) sideMargin else navSide) + insetRightPx
-        binding.btnCollapsedSearch.layoutParams = searchPillLp
+        if (!isTv) {
+            val searchPillLp = binding.btnCollapsedSearch.layoutParams as FrameLayout.LayoutParams
+            searchPillLp.topMargin = ThemeManager.dp(this, 10f) + insetTopPx
+            searchPillLp.rightMargin = sideMargin + insetRightPx
+            binding.btnCollapsedSearch.layoutParams = searchPillLp
+        }
 
         val toastLp = binding.toastBanner.layoutParams as FrameLayout.LayoutParams
         toastLp.topMargin = maxOf(chromeTopPx, ThemeManager.dp(this, 76f) + insetTopPx)
@@ -710,38 +707,35 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.txtHeaderSourceCount.setTextColor(p.accentFrom)
         setupSourceSpinner()
 
-        binding.btnBottomSearch.background = ThemeManager.pillDrawable(this, p, active = false, 16f)
-        binding.imgBottomSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.btnCollapsedSearch.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
-        binding.imgCollapsedSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-        binding.btnCollapsedSource.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
-        binding.imgCollapsedSourceIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
-
-        binding.bottomNavContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 30f, liteRender = isLite, elevatedOpacity = true)
-        binding.tvNavRail.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
-        val exitNormalTint = Color.parseColor(if (p.isDark) "#FCA5A5" else "#DC2626")
-        binding.tvRailExit.background = ThemeManager.dangerSubtlePillDrawable(this, p, radiusDp = 16f)
-        binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(exitNormalTint)
-        binding.tvRailExitLabel.setTextColor(exitNormalTint)
-        binding.tvRailExit.setOnFocusChangeListener { _, hasFocus ->
-            val tint = if (hasFocus) Color.WHITE else exitNormalTint
-            binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(tint)
-            binding.tvRailExitLabel.setTextColor(tint)
-        }
-
         if (isTv) {
             isChromeCollapsed = false
+            binding.tvNavRail.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
+            val exitNormalTint = Color.parseColor(if (p.isDark) "#FCA5A5" else "#DC2626")
+            binding.tvRailExit.background = ThemeManager.dangerSubtlePillDrawable(this, p, radiusDp = 16f)
+            binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(exitNormalTint)
+            binding.tvRailExitLabel.setTextColor(exitNormalTint)
+            binding.tvRailExit.setOnFocusChangeListener { _, hasFocus ->
+                val tint = if (hasFocus) Color.WHITE else exitNormalTint
+                binding.tvRailExitIcon.imageTintList = ThemeManager.tintColorState(tint)
+                binding.tvRailExitLabel.setTextColor(tint)
+            }
             binding.tvNavRail.visibility = View.VISIBLE
             binding.bottomNavContainer.visibility = View.GONE
             binding.btnCollapsedSearch.visibility = View.GONE
-            binding.btnCollapsedSource.visibility = View.GONE
             binding.headerContainer.visibility = View.VISIBLE
             binding.headerContainer.alpha = 1f
             binding.headerContainer.translationY = 0f
         } else {
+            binding.btnCollapsedSearch.background = ThemeManager.liquidGlassSheetDrawable(this, p, 24f, liteRender = isLite, elevatedOpacity = true)
+            binding.imgCollapsedSearchIcon.imageTintList = ThemeManager.tintColorState(p.accentFrom)
+            binding.bottomNavContainer.background = ThemeManager.liquidGlassSheetDrawable(this, p, 30f, liteRender = isLite, elevatedOpacity = true)
             binding.tvNavRail.visibility = View.GONE
-            if (!isChromeCollapsed) {
+            if (isChromeCollapsed) {
+                binding.bottomNavContainer.visibility = View.GONE
+                binding.btnCollapsedSearch.visibility = if (isSearchOverlayOpen) View.GONE else View.VISIBLE
+            } else {
                 binding.bottomNavContainer.visibility = View.VISIBLE
+                binding.btnCollapsedSearch.visibility = View.GONE
             }
         }
 
@@ -799,7 +793,9 @@ class MainActivity : AppCompatActivity(), AppHost {
             lbl.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             ThemeManager.attachLiquidNavTapEffect(tabView, icon, enableTapFx)
         }
-        ThemeManager.attachLiquidNavTapEffect(binding.btnBottomSearch, binding.imgBottomSearchIcon, enableTapFx)
+        if (state.resolvedDevice != ResolvedDeviceProfile.TV) {
+            ThemeManager.attachLiquidNavTapEffect(binding.btnCollapsedSearch, binding.imgCollapsedSearchIcon, enableTapFx)
+        }
 
         val railTabs = listOf(
             Triple(MainTab.HOME, binding.tvRailHome, binding.tvRailHomeIcon to binding.tvRailHomeLabel),
@@ -854,7 +850,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.bottomNavContainer.descendantFocusability = mode
         binding.tvNavRail.descendantFocusability = mode
         binding.btnCollapsedSearch.isFocusable = !blocked
-        binding.btnCollapsedSource.isFocusable = !blocked
     }
 
     private fun releaseBackgroundFocusIfClear() {
@@ -868,6 +863,10 @@ class MainActivity : AppCompatActivity(), AppHost {
         if (isGenrePickerOpen) closeGenrePickerOverlay()
         isSearchOverlayOpen = true
         setBackgroundChromeFocusBlocked(true)
+        if (isChromeCollapsed) {
+            binding.btnCollapsedSearch.animate().cancel()
+            binding.btnCollapsedSearch.visibility = View.GONE
+        }
         val sb = ensureSearchOverlayBinding()
         styleSearchOverlayTheme(sb)
         sb.searchSuggestionsPanel.visibility =
@@ -914,6 +913,11 @@ class MainActivity : AppCompatActivity(), AppHost {
             sb.floatingSearchContainer.visibility = View.GONE
             sb.floatingSearchContainer.alpha = 1f
             sb.floatingSearchContainer.translationY = 0f
+            if (state.resolvedDevice != ResolvedDeviceProfile.TV && isChromeCollapsed) {
+                binding.btnCollapsedSearch.apply {
+                    alpha = 1f; scaleX = 1f; scaleY = 1f; visibility = View.VISIBLE
+                }
+            }
             if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
                 binding.btnQuickTheme.requestFocus()
             }
@@ -926,6 +930,11 @@ class MainActivity : AppCompatActivity(), AppHost {
             .withEndAction {
                 if (!isSearchOverlayOpen) {
                     sb.floatingSearchContainer.visibility = View.GONE
+                    if (state.resolvedDevice != ResolvedDeviceProfile.TV && isChromeCollapsed) {
+                        binding.btnCollapsedSearch.apply {
+                            alpha = 1f; scaleX = 1f; scaleY = 1f; visibility = View.VISIBLE
+                        }
+                    }
                     if (state.resolvedDevice == ResolvedDeviceProfile.TV && !isSourcePickerOpen && !isGenrePickerOpen) {
                         binding.btnQuickTheme.requestFocus()
                     }
@@ -1058,14 +1067,10 @@ class MainActivity : AppCompatActivity(), AppHost {
             binding.headerContainer.animate().cancel()
             binding.bottomNavContainer.animate().cancel()
             binding.btnCollapsedSearch.animate().cancel()
-            binding.btnCollapsedSource.animate().cancel()
             if (dur == 0L) {
                 binding.headerContainer.visibility = View.GONE
                 binding.bottomNavContainer.visibility = View.GONE
                 binding.btnCollapsedSearch.apply {
-                    alpha = 1f; scaleX = 1f; scaleY = 1f; visibility = View.VISIBLE
-                }
-                binding.btnCollapsedSource.apply {
                     alpha = 1f; scaleX = 1f; scaleY = 1f; visibility = View.VISIBLE
                 }
                 return
@@ -1095,22 +1100,12 @@ class MainActivity : AppCompatActivity(), AppHost {
                 visibility = View.VISIBLE
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(dur).start()
             }
-
-            binding.btnCollapsedSource.apply {
-                alpha = 0f
-                scaleX = 0.78f
-                scaleY = 0.78f
-                visibility = View.VISIBLE
-                animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(dur).start()
-            }
         } else {
             binding.btnCollapsedSearch.animate().cancel()
-            binding.btnCollapsedSource.animate().cancel()
             binding.headerContainer.animate().cancel()
             binding.bottomNavContainer.animate().cancel()
             if (dur == 0L) {
                 binding.btnCollapsedSearch.visibility = View.GONE
-                binding.btnCollapsedSource.visibility = View.GONE
                 binding.headerContainer.apply { visibility = View.VISIBLE; alpha = 1f; translationY = 0f }
                 binding.bottomNavContainer.apply { visibility = View.VISIBLE; alpha = 1f; translationY = 0f }
                 return
@@ -1122,16 +1117,6 @@ class MainActivity : AppCompatActivity(), AppHost {
                 .setDuration(collapseOutDur)
                 .withEndAction {
                     if (!isChromeCollapsed) binding.btnCollapsedSearch.visibility = View.GONE
-                }
-                .start()
-
-            binding.btnCollapsedSource.animate()
-                .alpha(0f)
-                .scaleX(0.78f)
-                .scaleY(0.78f)
-                .setDuration(collapseOutDur)
-                .withEndAction {
-                    if (!isChromeCollapsed) binding.btnCollapsedSource.visibility = View.GONE
                 }
                 .start()
 
@@ -2530,6 +2515,10 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     override fun onDestroy() {
+        binding.headerContainer.animate().cancel()
+        binding.bottomNavContainer.animate().cancel()
+        binding.btnCollapsedSearch.animate().cancel()
+        searchOverlayBinding?.floatingSearchContainer?.animate()?.cancel()
         activeUpdateProgressDialog?.let { if (it.isShowing) runCatching { it.dismiss() } }
         activeUpdateProgressDialog = null
         PrefsStore.flushPendingWrites()
