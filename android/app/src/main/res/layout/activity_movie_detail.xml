@@ -353,21 +353,6 @@
                     android:textSize="11sp"
                     android:visibility="gone" />
 
-                <HorizontalScrollView
-                    android:id="@+id/serverChipsScroll"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:scrollbars="none"
-                    android:visibility="gone">
-
-                    <LinearLayout
-                        android:id="@+id/serverChipsContainer"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
-
                 <!-- Episode Range Pagination -->
                 <HorizontalScrollView
                     android:id="@+id/epRangeScroll"

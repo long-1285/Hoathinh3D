@@ -121,7 +121,7 @@ class HoatHinhApp : Application() {
 
     override fun onTerminate() {
         super.onTerminate()
-        PrefsStore.flushPendingWrites()
+        PrefsStore.flushPendingWrites(sync = true)
         val autoClear = runCatching { PrefsStore.getSettings().autoClearCacheOnExit }.getOrDefault(true)
         if (autoClear) {
             AppCacheCleanupManager.clearOnAppExit(this, waitShortMs = 450L)

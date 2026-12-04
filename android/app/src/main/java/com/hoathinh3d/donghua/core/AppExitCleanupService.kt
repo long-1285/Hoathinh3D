@@ -21,7 +21,7 @@ class AppExitCleanupService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         runCatching {
             PrefsStore.init(applicationContext)
-            PrefsStore.flushPendingWrites()
+            PrefsStore.flushPendingWrites(sync = true)
             val settings = PrefsStore.getSettings()
             if (settings.autoClearCacheOnExit) {
                 AppCacheCleanupManager.clearOnAppExit(applicationContext, waitShortMs = 1200L)

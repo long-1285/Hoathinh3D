@@ -70,12 +70,6 @@ object AppUpdateChecker {
     fun resolveEffectiveManifestUrl(rawUrl: String?): String =
         rawUrl?.trim().orEmpty().ifBlank { DEFAULT_MANIFEST_URL }
 
-    fun isOfficialGitUrl(rawUrl: String?): Boolean {
-        val cleaned = resolveEffectiveManifestUrl(rawUrl)
-        return cleaned.equals(DEFAULT_MANIFEST_URL, ignoreCase = true) ||
-            cleaned.equals(GITHUB_RELEASES_LATEST_URL, ignoreCase = true)
-    }
-
     fun withCacheBuster(url: String, nowMs: Long = System.currentTimeMillis()): String {
         val trimmed = url.trim()
         if (!trimmed.contains("raw.githubusercontent.com", ignoreCase = true)) {
@@ -324,11 +318,6 @@ object AppUpdateChecker {
             .distinctBy { it.absolutePath }
     }
 
-    fun resolveUpdateDir(context: Context): File {
-        val first = resolveCandidateUpdateDirs(context).first()
-        return first.apply { if (!exists()) mkdirs() }
-    }
-
     fun buildCandidateDownloadUrls(manifest: UpdateManifest): List<String> {
         val list = ArrayList<String>(4)
         fun addIfValid(raw: String) {
@@ -447,149 +436,152 @@ object AppUpdateChecker {
         var lastUserMsg = "Không thể tải tệp APK từ GitHub."
         var lastTechDetail = ""
 
-        for (url in candidateUrls) {
-            if (partFile.exists()) runCatching { partFile.delete() }
-            var useDohNow = false
-            var stopRetryForThisUrl = false
-            for (attempt in 1..3) {
-                if (stopRetryForThisUrl) break
-                try {
-                    val client = if (useDohNow) {
-                        dohClient ?: createOtaDownloadClient(useDohFirst = true).also { dohClient = it }
-                    } else {
-                        standardClient
-                    }
-                    val existingBytes = if (partFile.exists()) partFile.length() else 0L
-                    val reqBuilder = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", HttpClientProvider.DEFAULT_UA)
-                        .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
-                        .header("Accept-Encoding", "identity")
-                        .header("Cache-Control", "no-cache")
-                    if (existingBytes > 0L) {
-                        reqBuilder.header("Range", "bytes=$existingBytes-")
-                    }
-
-                    client.newCall(reqBuilder.build()).execute().use { resp ->
-                        if (resp.code == 416 && existingBytes > 0L) {
-                            runCatching { partFile.delete() }
-                            throw IOException("HTTP 416 Range reset")
+        try {
+            for (url in candidateUrls) {
+                if (partFile.exists()) runCatching { partFile.delete() }
+                var useDohNow = false
+                for (attempt in 1..3) {
+                    var stopRetryForThisUrl = false
+                    var downloadedComplete = false
+                    try {
+                        val client = if (useDohNow) {
+                            dohClient ?: createOtaDownloadClient(useDohFirst = true).also { dohClient = it }
+                        } else {
+                            standardClient
                         }
-                        if (!resp.isSuccessful) {
-                            lastUserMsg = "Máy chủ GitHub trả về lỗi HTTP ${resp.code}."
-                            lastTechDetail = "HTTP ${resp.code} ($url)"
-                            AppDiagnostics.log("Update", lastTechDetail)
-                            if (resp.code == 404 || resp.code == 410) {
-                                stopRetryForThisUrl = true
+                        val existingBytes = if (partFile.exists()) partFile.length() else 0L
+                        val reqBuilder = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", HttpClientProvider.DEFAULT_UA)
+                            .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                            .header("Accept-Encoding", "identity")
+                            .header("Cache-Control", "no-cache")
+                        if (existingBytes > 0L) {
+                            reqBuilder.header("Range", "bytes=$existingBytes-")
+                        }
+
+                        client.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (resp.code == 416 && existingBytes > 0L) {
+                                runCatching { partFile.delete() }
+                                throw IOException("HTTP 416 Range reset")
                             }
-                            return@use
-                        }
-                        val body = resp.body ?: run {
-                            lastUserMsg = "Phản hồi tải APK từ GitHub trống."
-                            lastTechDetail = "Empty body ($url)"
-                            return@use
-                        }
-
-                        val isPartialAppend = (resp.code == 206 && existingBytes > 0L)
-                        if (!isPartialAppend && existingBytes > 0L) {
-                            runCatching { partFile.delete() }
-                        }
-                        val baseDownloaded = if (isPartialAppend) existingBytes else 0L
-                        val remainingLen = body.contentLength()
-                        val total = if (remainingLen > 0L) baseDownloaded + remainingLen else manifest.apkSizeBytes
-
-                        val curAvail = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
-                        if (total > 0L && curAvail < (total - baseDownloaded) + 4L * 1024L * 1024L) {
-                            val needMb = ((total - baseDownloaded) / (1024L * 1024L)) + 4L
-                            val hasMb = curAvail / (1024L * 1024L)
-                            lastUserMsg = "Không đủ dung lượng trống (cần ~${needMb} MB, còn ~${hasMb} MB)."
-                            lastTechDetail = "Low disk during download: avail=$curAvail, total=$total"
-                            AppDiagnostics.log("Update", lastTechDetail)
-                            return@withContext ApkDownloadResult.Failure(lastUserMsg, lastTechDetail, primaryUrl)
-                        }
-
-                        var downloaded = baseDownloaded
-                        var lastPct = -2
-                        var lastStepBytes = 0L
-                        body.byteStream().use { input ->
-                            FileOutputStream(partFile, isPartialAppend).use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    val read = input.read(buf)
-                                    if (read <= 0) break
-                                    output.write(buf, 0, read)
-                                    downloaded += read
-                                    if (total > 0L) {
-                                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                        if (pct != lastPct) {
-                                            lastPct = pct
-                                            onProgress(pct, downloaded, total)
-                                        }
-                                    } else if (downloaded - lastStepBytes >= 262_144L) {
-                                        lastStepBytes = downloaded
-                                        onProgress(-1, downloaded, -1L)
-                                    }
+                            if (!resp.isSuccessful) {
+                                lastUserMsg = "Máy chủ GitHub trả về lỗi HTTP ${resp.code}."
+                                lastTechDetail = "HTTP ${resp.code} ($url)"
+                                AppDiagnostics.log("Update", lastTechDetail)
+                                if (resp.code == 404 || resp.code == 410) {
+                                    stopRetryForThisUrl = true
                                 }
-                                output.flush()
+                                return@use
                             }
-                        }
-                    }
+                            val body = resp.body ?: run {
+                                lastUserMsg = "Phản hồi tải APK từ GitHub trống."
+                                lastTechDetail = "Empty body ($url)"
+                                return@use
+                            }
 
-                    if (isValidApkArchive(partFile)) {
-                        if (outFile.exists()) runCatching { outFile.delete() }
-                        val moved = partFile.renameTo(outFile) || runCatching {
-                            partFile.copyTo(outFile, overwrite = true)
-                            partFile.delete()
-                            true
-                        }.getOrDefault(false)
-                        if (moved && isValidApkArchive(outFile)) {
-                            ensureWorldReadableForPreN(context, dir, outFile)
-                            return@withContext ApkDownloadResult.Success(outFile, url)
+                            val isPartialAppend = (resp.code == 206 && existingBytes > 0L)
+                            if (!isPartialAppend && existingBytes > 0L) {
+                                runCatching { partFile.delete() }
+                            }
+                            val baseDownloaded = if (isPartialAppend) existingBytes else 0L
+                            val remainingLen = body.contentLength()
+                            val expectedStreamTotal = if (remainingLen > 0L) baseDownloaded + remainingLen else -1L
+                            val total = if (expectedStreamTotal > 0L) expectedStreamTotal else manifest.apkSizeBytes
+
+                            val curAvail = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+                            if (total > 0L && curAvail < (total - baseDownloaded) + 4L * 1024L * 1024L) {
+                                val needMb = ((total - baseDownloaded) / (1024L * 1024L)) + 4L
+                                val hasMb = curAvail / (1024L * 1024L)
+                                lastUserMsg = "Không đủ dung lượng trống (cần ~${needMb} MB, còn ~${hasMb} MB)."
+                                lastTechDetail = "Low disk during download: avail=$curAvail, total=$total"
+                                AppDiagnostics.log("Update", lastTechDetail)
+                                return@withContext ApkDownloadResult.Failure(lastUserMsg, lastTechDetail, primaryUrl)
+                            }
+
+                            var downloaded = baseDownloaded
+                            var lastPct = -2
+                            var lastStepBytes = 0L
+                            body.byteStream().use { input ->
+                                FileOutputStream(partFile, isPartialAppend).use { output ->
+                                    val buf = ByteArray(16 * 1024)
+                                    while (true) {
+                                        val read = input.read(buf)
+                                        if (read < 0) break
+                                        if (read == 0) continue
+                                        output.write(buf, 0, read)
+                                        downloaded += read
+                                        if (total > 0L) {
+                                            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                            if (pct != lastPct) {
+                                                lastPct = pct
+                                                onProgress(pct, downloaded, total)
+                                            }
+                                        } else if (downloaded - lastStepBytes >= 262_144L) {
+                                            lastStepBytes = downloaded
+                                            onProgress(-1, downloaded, -1L)
+                                        }
+                                    }
+                                    output.flush()
+                                }
+                            }
+                            if (expectedStreamTotal > 0L && downloaded < expectedStreamTotal) {
+                                throw IOException("Tải thiếu dữ liệu ($downloaded/$expectedStreamTotal bytes)")
+                            }
+                            downloadedComplete = true
                         }
-                    } else if (partFile.exists()) {
-                        lastUserMsg = "Tệp tải về từ GitHub không hợp lệ hoặc chưa hoàn chỉnh (${partFile.length()} bytes)."
-                        lastTechDetail = "Invalid APK header/size (${partFile.length()} bytes) from $url"
-                        AppDiagnostics.log("Update", lastTechDetail)
+
+                        if (downloadedComplete && isValidApkArchive(partFile)) {
+                            if (outFile.exists()) runCatching { outFile.delete() }
+                            val moved = partFile.renameTo(outFile) || runCatching {
+                                partFile.copyTo(outFile, overwrite = true)
+                                partFile.delete()
+                                true
+                            }.getOrDefault(false)
+                            if (moved && isValidApkArchive(outFile)) {
+                                ensureWorldReadableForPreN(context, dir, outFile)
+                                return@withContext ApkDownloadResult.Success(outFile, url)
+                            }
+                        } else if (downloadedComplete && partFile.exists()) {
+                            lastUserMsg = "Tệp tải về từ GitHub không hợp lệ hoặc chưa hoàn chỉnh (${partFile.length()} bytes)."
+                            lastTechDetail = "Invalid APK header/size (${partFile.length()} bytes) from $url"
+                            AppDiagnostics.log("Update", lastTechDetail)
+                            runCatching { partFile.delete() }
+                        }
+                    } catch (ce: CancellationException) {
                         runCatching { partFile.delete() }
+                        runCatching { outFile.delete() }
+                        throw ce
+                    } catch (e: Exception) {
+                        lastTechDetail = "${e.javaClass.simpleName}: ${e.message ?: "Lỗi mạng"}"
+                        lastUserMsg = when (e) {
+                            is SSLException -> "Lỗi chứng chỉ bảo mật TLS/SSL trên Android khi kết nối GitHub CDN."
+                            is UnknownHostException -> "Không phân giải được tên miền tải về từ GitHub (kiểm tra DNS/mạng)."
+                            is SocketTimeoutException -> "Hết thời gian chờ tải APK từ GitHub (mạng yếu hoặc bị ngắt)."
+                            is ConnectException -> "Không thể kết nối tới máy chủ tải tệp GitHub."
+                            else -> "Lỗi kết nối khi tải APK: ${e.message ?: e.javaClass.simpleName}"
+                        }
+                        AppDiagnostics.log("Update", "Thử $attempt thất bại ($url): $lastTechDetail")
+                        useDohNow = true
                     }
-                } catch (ce: CancellationException) {
-                    runCatching { partFile.delete() }
-                    runCatching { outFile.delete() }
-                    throw ce
-                } catch (e: Exception) {
-                    lastTechDetail = "${e.javaClass.simpleName}: ${e.message ?: "Lỗi mạng"}"
-                    lastUserMsg = when (e) {
-                        is SSLException -> "Lỗi chứng chỉ bảo mật TLS/SSL trên Android khi kết nối GitHub CDN."
-                        is UnknownHostException -> "Không phân giải được tên miền tải về từ GitHub (kiểm tra DNS/mạng)."
-                        is SocketTimeoutException -> "Hết thời gian chờ tải APK từ GitHub (mạng yếu hoặc bị ngắt)."
-                        is ConnectException -> "Không thể kết nối tới máy chủ tải tệp GitHub."
-                        else -> "Lỗi kết nối khi tải APK: ${e.message ?: e.javaClass.simpleName}"
+                    if (stopRetryForThisUrl) break
+                    if (attempt < 3) {
+                        kotlinx.coroutines.delay(700L * attempt)
                     }
-                    AppDiagnostics.log("Update", "Thử $attempt thất bại ($url): $lastTechDetail")
-                    useDohNow = true
                 }
-                if (attempt < 3) {
-                    kotlinx.coroutines.delay(700L * attempt)
-                }
+            }
+        } finally {
+            runCatching { standardClient.dispatcher.executorService.shutdown() }
+            runCatching { standardClient.connectionPool.evictAll() }
+            dohClient?.let { c ->
+                runCatching { c.dispatcher.executorService.shutdown() }
+                runCatching { c.connectionPool.evictAll() }
             }
         }
 
         runCatching { partFile.delete() }
         runCatching { outFile.delete() }
         ApkDownloadResult.Failure(lastUserMsg, lastTechDetail, primaryUrl)
-    }
-
-    suspend fun downloadApkToCache(
-        context: Context,
-        apkUrl: String,
-        onProgress: (pct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
-    ): File? {
-        val manifest = UpdateManifest(
-            versionCode = 0,
-            versionName = "",
-            apkUrl = apkUrl
-        )
-        return (downloadApkDetailed(context, manifest, onProgress) as? ApkDownloadResult.Success)?.file
     }
 
     fun buildInstallIntent(context: Context, apkFile: File): Intent {

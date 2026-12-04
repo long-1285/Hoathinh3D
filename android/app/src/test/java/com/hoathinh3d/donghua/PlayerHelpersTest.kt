@@ -351,15 +351,21 @@ class PlayerHelpersTest {
 
     @Test
     fun smartLoadErrorHandlingPolicy_failsFastOnPermanentHttpErrors() {
-        val policy = com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy(2)
+        val policy = com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy(2, maxRetryDelayMs = 1_200L)
         assertEquals(2, policy.getMinimumLoadableRetryCount(androidx.media3.common.C.DATA_TYPE_MEDIA))
 
-        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(403))
-        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(404))
-        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(410))
-        assertTrue(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(451))
+        listOf(400, 401, 403, 404, 405, 410, 451).forEach { code ->
+            assertTrue(
+                "HTTP $code should fail fast",
+                com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(code)
+            )
+        }
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(502))
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(503))
+
+        assertEquals(1_200L, policy.clampRetryDelay(4_000L))
+        assertEquals(800L, policy.clampRetryDelay(800L))
+        assertEquals(androidx.media3.common.C.TIME_UNSET, policy.clampRetryDelay(androidx.media3.common.C.TIME_UNSET))
 
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(java.io.IOException("Timeout")))
         assertFalse(com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(null))

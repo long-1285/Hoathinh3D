@@ -89,12 +89,18 @@ object HeadlessWebViewSniffer {
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
 
+            var timeoutRunnable: Runnable? = null
+
             fun finish(result: VideoStream?) {
                 if (settled) return
                 settled = true
+                timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                 mainHandler.removeCallbacksAndMessages(wv)
                 runCatching {
                     wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.clearHistory()
+                    wv.removeAllViews()
                     wv.destroy()
                 }
                 if (cont.isActive) cont.resume(result)
@@ -110,8 +116,11 @@ object HeadlessWebViewSniffer {
                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                     }
                     val cleanLow = u.substringBefore('?').lowercase()
-                    val isDirectMedia = !HtmlStreamExtractor.isAdHost(u) && (
+                    val isDirectMedia = !HtmlStreamExtractor.isAdHost(u) &&
+                        !HtmlStreamExtractor.isEncryptedEmbedHost(u) && (
                         HtmlStreamExtractor.isM3u8StreamUrl(u) ||
+                            u.contains("/stream-plain", ignoreCase = true) ||
+                            u.contains("/master.m3u8", ignoreCase = true) ||
                             cleanLow.endsWith(".mp4") ||
                             cleanLow.contains(".mp4?")
                         )
@@ -126,8 +135,7 @@ object HeadlessWebViewSniffer {
                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                     }
                     if (cleanLow.endsWith(".png") || cleanLow.endsWith(".jpg") || cleanLow.endsWith(".jpeg") ||
-                        cleanLow.endsWith(".webp") || cleanLow.endsWith(".gif") || cleanLow.endsWith(".woff2") ||
-                        cleanLow.endsWith(".woff") || cleanLow.endsWith(".ttf")
+                        cleanLow.endsWith(".webp") || cleanLow.endsWith(".gif") || cleanLow.woff2OrFont()
                     ) {
                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                     }
@@ -135,8 +143,9 @@ object HeadlessWebViewSniffer {
                 }
             }
 
-            val timeoutRunnable = Runnable { finish(null) }
-            mainHandler.postDelayed(timeoutRunnable, timeoutMs)
+            timeoutRunnable = Runnable { finish(null) }.also {
+                mainHandler.postDelayed(it, timeoutMs)
+            }
 
             cont.invokeOnCancellation {
                 mainHandler.post { finish(null) }
@@ -146,4 +155,7 @@ object HeadlessWebViewSniffer {
             wv.loadDataWithBaseURL(baseReferer, html, "text/html", "UTF-8", null)
         }
     }
+
+    private fun String.woff2OrFont(): Boolean =
+        endsWith(".woff2") || endsWith(".woff") || endsWith(".ttf")
 }

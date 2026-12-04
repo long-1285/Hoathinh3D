@@ -48,9 +48,6 @@ class MovieCardAdapter(
     private var cachedQualityBg: GradientDrawable? = null
     private var cachedEpBg: GradientDrawable? = null
     private var cachedRatingBg: GradientDrawable? = null
-    private var cachedCardKey: String = ""
-    private var cachedCardBgColor: Int = 0
-    private var cachedCardStrokeColor: Int = 0
     private val cachedRankBgs = HashMap<Int, GradientDrawable>()
 
     companion object {
@@ -190,15 +187,10 @@ class MovieCardAdapter(
         }
 
         val cardKey = "${palette.preset.wireValue}_${palette.isDark}_${palette.glassOpacityPct}_${isTvMode}_$reducedMotion"
-        if (cardKey != cachedCardKey || b.cardRoot.background == null) {
-            cachedCardKey = cardKey
-            cachedCardBgColor = palette.glassCard
-            cachedCardStrokeColor = palette.glassSubtleBorder
+        if (b.cardRoot.getTag(R.id.cardRoot) != cardKey || b.cardRoot.background == null) {
             b.cardRoot.background = ThemeManager.glassPanelDrawable(ctx, palette, radiusDp = 20f, isCard = true, liteRender = reducedMotion)
-        } else if (b.cardRoot.getTag(R.id.cardRoot) != cardKey) {
-            b.cardRoot.background = ThemeManager.glassPanelDrawable(ctx, palette, radiusDp = 20f, isCard = true, liteRender = reducedMotion)
+            b.cardRoot.setTag(R.id.cardRoot, cardKey)
         }
-        b.cardRoot.setTag(R.id.cardRoot, cardKey)
 
         b.txtMovieTitle.setTextColor(palette.textMain)
         b.txtMovieOrig.setTextColor(palette.textMuted)

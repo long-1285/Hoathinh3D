@@ -64,8 +64,6 @@ object LanSyncManager {
     @Volatile
     private var currentSession: LanHostSession? = null
 
-    fun getActiveSession(): LanHostSession? = currentSession
-
     private fun isPrivateSiteLocalIp(ip: String): Boolean {
         if (ip.startsWith("192.168.") || ip.startsWith("10.")) return true
         if (ip.startsWith("172.")) {
@@ -223,7 +221,7 @@ object LanSyncManager {
                     sock.broadcast = true
                     sock.bind(InetSocketAddress(DISCOVERY_UDP_PORT))
                     val buf = ByteArray(1024)
-                    while (System.currentTimeMillis() < deadline) {
+                    while (kotlin.coroutines.coroutineContext.isActive && System.currentTimeMillis() < deadline) {
                         val remaining = (deadline - System.currentTimeMillis()).toInt().coerceIn(80, 600)
                         sock.soTimeout = remaining
                         val packet = DatagramPacket(buf, buf.size)

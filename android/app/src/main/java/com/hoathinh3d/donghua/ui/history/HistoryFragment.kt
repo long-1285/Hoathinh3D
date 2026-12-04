@@ -186,19 +186,21 @@ class HistoryFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                     offlineCount = offlineCountByMovie[m.id]
                 )
             }
-            historyAdapter.submitList(historyMovies)
-            val sig = buildString {
-                append(p.preset.wireValue).append('|')
-                append(p.isDark).append('|')
-                append(p.glassOpacityPct).append('|')
-                append(isTv).append('|')
-                append(historyAdapter.reducedMotion).append('|')
-                append(st.favorites.joinToString(",")).append('|')
-                append(sortedProg.joinToString(",") { "${it.donghuaId}:${it.episode}:${it.progressPct}" })
-            }
-            if (sig != lastRenderSig) {
-                lastRenderSig = sig
-                historyAdapter.notifyDataSetChanged()
+            historyAdapter.submitList(historyMovies) {
+                if (_binding == null) return@submitList
+                val sig = buildString {
+                    append(p.preset.wireValue).append('|')
+                    append(p.isDark).append('|')
+                    append(p.glassOpacityPct).append('|')
+                    append(isTv).append('|')
+                    append(historyAdapter.reducedMotion).append('|')
+                    append(st.favorites.joinToString(",")).append('|')
+                    append(sortedProg.joinToString(",") { "${it.donghuaId}:${it.episode}:${it.progressPct}" })
+                }
+                if (sig != lastRenderSig) {
+                    lastRenderSig = sig
+                    historyAdapter.notifyDataSetChanged()
+                }
             }
         }
     }

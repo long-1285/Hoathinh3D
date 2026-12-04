@@ -28,14 +28,20 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
+import com.hoathinh3d.donghua.data.source.SourceHealthTracker
 import com.hoathinh3d.donghua.data.source.VideoStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.Collections
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
  * Bộ lọc phân đoạn quảng cáo nhúng trong playlist HLS (#EXT-X-DISCONTINUITY / CDN quảng cáo)
@@ -171,18 +177,23 @@ object HlsPlaylistAdFilter {
 
 @OptIn(UnstableApi::class)
 class SmartLoadErrorHandlingPolicy(
-    minRetryCount: Int
+    minRetryCount: Int,
+    private val maxRetryDelayMs: Long = 2_500L
 ) : DefaultLoadErrorHandlingPolicy(minRetryCount) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         if (isPermanentFailure(loadErrorInfo.exception)) {
             return C.TIME_UNSET
         }
-        return super.getRetryDelayMsFor(loadErrorInfo)
+        return clampRetryDelay(super.getRetryDelayMsFor(loadErrorInfo))
+    }
+
+    internal fun clampRetryDelay(baseDelayMs: Long): Long {
+        return if (baseDelayMs == C.TIME_UNSET) C.TIME_UNSET else minOf(baseDelayMs, maxRetryDelayMs)
     }
 
     companion object {
         fun shouldFailFastForHttpCode(statusCode: Int): Boolean =
-            statusCode == 403 || statusCode == 404 || statusCode == 410 || statusCode == 451
+            statusCode in setOf(400, 401, 403, 404, 405, 410, 451)
 
         fun isPermanentFailure(ex: Throwable?): Boolean {
             return ex is HttpDataSource.InvalidResponseCodeException &&
@@ -209,6 +220,10 @@ object HlsCacheProvider {
 
     @Volatile
     private var simpleCache: SimpleCache? = null
+
+    @Volatile
+    private var cachedDataSourceFactory: DataSource.Factory? = null
+
     private val prefetchedStreams: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val hostHeadersMap = com.hoathinh3d.donghua.core.BoundedLruCache<String, Map<String, String>>(64)
 
@@ -276,7 +291,20 @@ object HlsCacheProvider {
                     builder.header("Referer", "$origin/")
                     builder.header("Origin", origin)
                 }
-                chain.proceed(builder.build())
+                val builtReq = builder.build()
+                try {
+                    chain.proceed(builtReq)
+                } catch (e: IOException) {
+                    val isNetworkErr = e is UnknownHostException ||
+                        e is ConnectException ||
+                        e is SocketTimeoutException ||
+                        e is SSLException
+                    if (isNetworkErr && hostLow.isNotBlank() && HttpClientProvider.refreshDnsViaDoh(hostLow)) {
+                        chain.proceed(builtReq)
+                    } else {
+                        throw e
+                    }
+                }
             }
             .build()
     }
@@ -407,6 +435,11 @@ object HlsCacheProvider {
                 val rawBytes = baos.toByteArray()
                 if (!hitCap && rawBytes.isNotEmpty()) {
                     val text = rawBytes.toString(Charsets.UTF_8)
+                    val trimmedStart = text.trimStart()
+                    if (!trimmedStart.startsWith("#EXTM3U", ignoreCase = true)) {
+                        SourceHealthTracker.recordHostFailure(dataSpec.uri.toString())
+                        throw IOException("Invalid HLS playlist response")
+                    }
                     val (cleanText, removedCount) = HlsPlaylistAdFilter.stripAdSegments(text, dataSpec.uri.toString())
                     val outBytes = if (removedCount > 0) cleanText.toByteArray(Charsets.UTF_8) else rawBytes
                     filteredPlaylistBytes = outBytes
@@ -486,23 +519,32 @@ object HlsCacheProvider {
     }
 
     fun buildDataSourceFactory(context: Context): DataSource.Factory {
-        val okHttpFactory = OkHttpDataSource.Factory(streamingOkHttpClient)
-            .setUserAgent(HttpClientProvider.DEFAULT_UA)
-        val rawUpstream = DefaultDataSource.Factory(context.applicationContext, okHttpFactory)
-        val sanitizingUpstream = DataSource.Factory {
-            SanitizingTsDataSource(rawUpstream.createDataSource()) {
-                runCatching { PrefsStore.getSettings().extensions.adblock }.getOrDefault(true)
+        cachedDataSourceFactory?.let { return it }
+        return synchronized(this) {
+            cachedDataSourceFactory ?: run {
+                val okHttpFactory = OkHttpDataSource.Factory(streamingOkHttpClient)
+                    .setUserAgent(HttpClientProvider.DEFAULT_UA)
+                val rawUpstream = DefaultDataSource.Factory(context.applicationContext, okHttpFactory)
+                val sanitizingUpstream = DataSource.Factory {
+                    SanitizingTsDataSource(rawUpstream.createDataSource()) {
+                        runCatching { PrefsStore.getSettings().extensions.adblock }.getOrDefault(true)
+                    }
+                }
+                CacheDataSource.Factory()
+                    .setCache(getCache(context))
+                    .setUpstreamDataSourceFactory(sanitizingUpstream)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .also { cachedDataSourceFactory = it }
             }
         }
-        return CacheDataSource.Factory()
-            .setCache(getCache(context))
-            .setUpstreamDataSourceFactory(sanitizingUpstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     fun createLoadErrorPolicy(context: Context): SmartLoadErrorHandlingPolicy {
         val isLow = isLowRamProfile || com.hoathinh3d.donghua.core.DeviceProfileResolver.isLowRamDevice(context.applicationContext)
-        return SmartLoadErrorHandlingPolicy(if (isLow) 2 else 3)
+        return SmartLoadErrorHandlingPolicy(
+            minRetryCount = if (isLow) 2 else 3,
+            maxRetryDelayMs = if (isLow) 1_200L else 2_000L
+        )
     }
 
     fun buildMediaSourceFactory(context: Context): DefaultMediaSourceFactory {
@@ -528,6 +570,7 @@ object HlsCacheProvider {
     fun clearCache(context: Context): Boolean {
         return synchronized(this) {
             runCatching {
+                cachedDataSourceFactory = null
                 simpleCache?.release()
                 simpleCache = null
                 val dir = getCacheDir(context)
@@ -539,6 +582,7 @@ object HlsCacheProvider {
 
     fun release() {
         synchronized(this) {
+            cachedDataSourceFactory = null
             runCatching { simpleCache?.release() }
             simpleCache = null
         }

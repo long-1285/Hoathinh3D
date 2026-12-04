@@ -92,12 +92,7 @@ object InitialData {
         GenreItem(id = "Kinh Dị", label = "Kinh Dị", icon = "mask", sourceSlug = "hoat-hinh:cat=kinh-di")
     )
 
-    val STREAM_URLS = listOf(
-        "https://v7.kkphimplayer7.com/20260907/Owm6iUL9/index.m3u8",
-        "https://s3.phim1280.tv/20240715/6VEHSDxf/index.m3u8",
-        "https://s4.phim1280.tv/20240902/nkndLrz4/index.m3u8",
-        "https://s5.phim1280.tv/20250303/xZEA0QQm/index.m3u8"
-    )
+    val STREAM_URLS = emptyList<String>()
 
     val SCHEDULE_DAYS = listOf(
         "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ Nhật"

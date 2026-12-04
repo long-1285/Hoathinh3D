@@ -1,54 +1,36 @@
 package com.hoathinh3d.donghua.ui.settings
 
-import android.app.AlertDialog
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
-import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.SwitchCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.hoathinh3d.donghua.BuildConfig
 import com.hoathinh3d.donghua.R
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
-import com.hoathinh3d.donghua.core.HttpClientProvider
-import com.hoathinh3d.donghua.core.LanSyncManager
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.core.ThemePalette
-import com.hoathinh3d.donghua.data.model.DarkModePreference
-import com.hoathinh3d.donghua.data.model.DonghuaMovie
-import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.SettingsSubtab
-import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.databinding.FragmentSettingsBinding
-import com.hoathinh3d.donghua.player.HlsCacheProvider
 import com.hoathinh3d.donghua.ui.AppHost
 import com.hoathinh3d.donghua.ui.ChromeInsetsListener
 import com.hoathinh3d.donghua.ui.MainTab
 import com.hoathinh3d.donghua.ui.RefreshableTab
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
 class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
@@ -76,13 +58,15 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            requireContext().contentResolver.openOutputStream(uri)?.use { os ->
-                os.write(PrefsStore.exportFullBackup().toByteArray(Charsets.UTF_8))
+        val resolver = requireContext().applicationContext.contentResolver
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = PrefsStore.exportFullBackup().toByteArray(Charsets.UTF_8)
+                    resolver.openOutputStream(uri)?.use { os -> os.write(bytes) } ?: error("Cannot open stream")
+                }.isSuccess
             }
-            host?.showToast("Đã xuất file sao lưu JSON")
-        }.onFailure {
-            host?.showToast("Không thể xuất file JSON!")
+            host?.showToast(if (ok) "Đã xuất file sao lưu JSON" else "Không thể xuất file JSON!")
         }
     }
 
@@ -90,19 +74,24 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            val content = requireContext().contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                it.readText()
-            }.orEmpty()
-            val ok = PrefsStore.importFullBackup(content)
-            if (ok) {
+        val resolver = requireContext().applicationContext.contentResolver
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = resolver.openInputStream(uri)?.bufferedReader()?.use {
+                        it.readText()
+                    }.orEmpty()
+                    if (content.isBlank()) false else PrefsStore.importFullBackup(content)
+                }
+            }
+            if (res.isFailure) {
+                host?.showToast("Lỗi đọc file JSON!")
+            } else if (res.getOrDefault(false)) {
                 host?.reloadAllPersistedState()
                 host?.showToast("Khôi phục dữ liệu thành công!")
             } else {
                 host?.showToast("File JSON không hợp lệ!")
             }
-        }.onFailure {
-            host?.showToast("Lỗi đọc file JSON!")
         }
     }
 

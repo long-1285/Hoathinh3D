@@ -1,7 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="package_name">com.hoathinh3d.donghua</string>
-    <string name="custom_url_scheme">com.hoathinh3d.donghua</string>
 
     <!-- Common & Navigation -->
     <string name="app_brand_title">Hoat Hinh</string>
@@ -14,8 +12,6 @@
     <string name="action_close">Close</string>
     <string name="action_retry">Retry</string>
     <string name="action_clear_history">Clear history</string>
-    <string name="action_stay">Stay</string>
-    <string name="action_exit">Exit</string>
 
     <!-- Search, Source & Genre Pickers -->
     <string name="search_label">Search</string>
@@ -30,15 +26,10 @@
     <string name="genre_sync_btn">↻ Sync</string>
     <string name="genre_picker_close_desc">Close genre picker</string>
     <string name="genre_sync_realtime_status">🟢 Synced in real-time from Web source</string>
-    <string name="tv_switch_source">Source</string>
-    <string name="tv_switch_theme">Theme</string>
-    <string name="exit_dialog_title">Exit Hoat Hinh 3D?</string>
-    <string name="exit_dialog_message">Do you want to close the application now?</string>
     <string name="tv_exit_app">Exit App</string>
 
     <!-- Home & Catalog -->
     <string name="home_trending_title">Top 10 Trending</string>
-    <string name="home_continue_title">Continue Watching</string>
     <string name="home_filter_latest">Latest</string>
     <string name="home_filter_ongoing">Ongoing</string>
     <string name="home_filter_completed">Completed</string>
@@ -48,13 +39,11 @@
     <string name="home_reset_filters">↺ Reset Filters</string>
 
     <!-- Movie Detail -->
-    <string name="detail_watch_now">▶ Watch Now</string>
     <string name="detail_fav_add">♡ Favorite</string>
     <string name="detail_fav_added">♥ Favorited</string>
     <string name="detail_added_favorite_toast">Added to Favorites ❤️</string>
     <string name="detail_removed_favorite_toast">Removed from Favorites</string>
     <string name="detail_loading_episodes">Syncing episode list and servers…</string>
-    <string name="detail_episodes_heading">Episodes</string>
     <string name="detail_seasons_label">Seasons:</string>
     <string name="detail_season_chip">Season %1$d</string>
 
@@ -65,22 +54,6 @@
     <string name="player_auto_next_cancel">Cancel</string>
     <string name="player_play_now">Play Now</string>
     <string name="player_episodes_title">Episodes</string>
-    <string name="player_sources_title">Video Sources</string>
-    <string name="player_quality_title">Video Quality</string>
-    <string name="player_speed_title">Playback Speed</string>
-    <string name="player_settings_title">Playback &amp; Subtitles</string>
-    <string name="player_lock">Lock</string>
-    <string name="player_aspect_zoom">Zoom</string>
-    <string name="player_aspect_ratio">Ratio</string>
-    <string name="player_source_btn">Source</string>
-    <string name="player_skip_intro">Skip Intro (+%1$ds)</string>
 
     <!-- Settings -->
-    <string name="settings_section_experience">EXPERIENCE &amp; PLAYBACK</string>
-    <string name="settings_section_system">SYSTEM &amp; DATA</string>
-    <string name="settings_tab_player">1. Built-in Player</string>
-    <string name="settings_tab_sources">2. Video Sources</string>
-    <string name="settings_tab_appearance">3. Appearance</string>
-    <string name="settings_tab_extensions">4. Extensions</string>
-    <string name="settings_tab_backup">5. Updates &amp; Backup</string>
 </resources>

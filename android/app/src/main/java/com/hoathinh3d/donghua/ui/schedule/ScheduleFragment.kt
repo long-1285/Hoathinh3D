@@ -223,11 +223,13 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             adapter.palette = p
             adapter.isTvMode = isTv
             adapter.reducedMotion = isLite
-            adapter.submitList(list)
-            val schedSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|$isLite"
-            if (schedSig != lastSchedThemeSig) {
-                lastSchedThemeSig = schedSig
-                adapter.notifyDataSetChanged()
+            adapter.submitList(list) {
+                if (_binding == null) return@submitList
+                val schedSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|$isLite"
+                if (schedSig != lastSchedThemeSig) {
+                    lastSchedThemeSig = schedSig
+                    adapter.notifyDataSetChanged()
+                }
             }
         }
     }
@@ -247,6 +249,7 @@ class ScheduleMovieAdapter(
     var palette: ThemePalette = ThemeManager.palette("pearl")
     var isTvMode: Boolean = false
     var reducedMotion: Boolean = false
+    private var cachedIsLowRam: Boolean? = null
 
     companion object {
         private val DIFF = object : DiffUtil.ItemCallback<DonghuaMovie>() {
@@ -257,15 +260,19 @@ class ScheduleMovieAdapter(
 
     inner class VH(val b: ItemScheduleMovieBinding) : RecyclerView.ViewHolder(b.root)
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
-        VH(ItemScheduleMovieBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val b = ItemScheduleMovieBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        if (!com.hoathinh3d.donghua.core.DeviceProfileResolver.isUltraLowRamDevice(parent.context)) {
+            ThemeManager.applyRoundedOutline(b.imgSchedPoster, 12f)
+        }
+        return VH(b)
+    }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val m = getItem(position)
         val b = holder.b
         b.scheduleCardRoot.background =
             ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true, liteRender = reducedMotion)
-        ThemeManager.applyRoundedOutline(b.imgSchedPoster, 12f)
         b.txtSchedTime.text = m.scheduleTime
         b.txtSchedTime.setTextColor(palette.accentFrom)
         b.txtSchedTime.background = ThemeManager.pillDrawable(b.root.context, palette, false, 8f, liteRender = reducedMotion)
@@ -278,7 +285,7 @@ class ScheduleMovieAdapter(
         b.txtSchedEp.text = "Tập ${m.latestEp}"
         b.txtSchedEp.setTextColor(palette.accentFrom)
         b.txtSchedLatestLabel.setTextColor(palette.textMuted)
-        val isLow = com.hoathinh3d.donghua.core.DeviceProfileResolver.isLowRamDevice(b.root.context)
+        val isLow = cachedIsLowRam ?: com.hoathinh3d.donghua.core.DeviceProfileResolver.isLowRamDevice(b.root.context).also { cachedIsLowRam = it }
         val fmt = if (isLow) com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565 else com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888
         val optSched = MovieRepository.getOptimizedPosterUrl(m.poster, 240)
         if (optSched.isBlank() && MovieRepository.isDeadOrBlankPoster(m.poster)) {

@@ -106,7 +106,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_SERVER_IDX = "extra_server_idx"
         private const val EXTRA_RESUME_SEC = "extra_resume_sec"
         private const val EXTRA_STORYBOARD_URL = "extra_storyboard_url"
-        private const val MAX_AUTO_FAILOVER_HOPS = 4
+        private const val MAX_AUTO_FAILOVER_HOPS = 5
 
         fun createIntent(
             context: Context,
@@ -161,6 +161,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private var exoPlayer: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
+    private var hlsMediaSourceFactory: androidx.media3.exoplayer.hls.HlsMediaSource.Factory? = null
     private var seekCoalescer: ZeroDelaySeekCoalescer? = null
 
     private var isTvProfile = false
@@ -269,6 +270,7 @@ class PlayerActivity : AppCompatActivity() {
     private var lastSeekPosterLoaded = ""
     private var autoNextJob: Job? = null
     private var loadEpisodeJob: Job? = null
+    private var preResolveJob: Job? = null
     private var lastFocusedBeforeDrawer: View? = null
     private var lastTopHudFocusId: Int = R.id.btnActionSources
     private var lastBottomHudFocusId: Int = R.id.btnPlayPause
@@ -1112,6 +1114,7 @@ class PlayerActivity : AppCompatActivity() {
                         if (!isCurrentStreamOffline && streamLoadStartedAtMs > 0L) {
                             val latencyMs = (System.currentTimeMillis() - streamLoadStartedAtMs).coerceAtLeast(0L)
                             SourceHealthTracker.recordSuccess(currentServer()?.serverName, latencyMs)
+                            SourceHealthTracker.recordHostSuccess(currentActiveM3u8, latencyMs)
                             streamLoadStartedAtMs = 0L
                         }
                         binding.loadingOverlay.visibility = View.GONE
@@ -1205,17 +1208,26 @@ class PlayerActivity : AppCompatActivity() {
                 if (isTransientNetworkErr && !retriedCurrentStreamOnce && currentActiveM3u8.isNotBlank()) {
                     retriedCurrentStreamOnce = true
                     val resumePosMs = (exoPlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
-                    mainHandler.postDelayed({
-                        val p = exoPlayer ?: return@postDelayed
+                    val retryUrl = currentActiveM3u8
+                    lifecycleScope.launch {
+                        withContext(Dispatchers.IO) {
+                            val host = SourceHealthTracker.extractHostKey(retryUrl)
+                            if (host.isNotBlank()) {
+                                runCatching { HttpClientProvider.refreshDnsViaDoh(host) }
+                            }
+                        }
+                        delay(350L)
+                        val p = exoPlayer ?: return@launch
                         p.prepare()
                         if (resumePosMs > 1000L) p.seekTo(resumePosMs)
                         p.playWhenReady = true
-                    }, 400L)
+                    }
                     return
                 }
                 binding.loadingOverlay.visibility = View.GONE
                 if (currentActiveM3u8.isNotBlank()) {
                     failedStreamUrls.add(currentActiveM3u8)
+                    SourceHealthTracker.recordHostFailure(currentActiveM3u8)
                 }
                 buildResolvedStreamCacheKey(currentEpisodeItem()).takeIf { it.isNotBlank() }?.let { key ->
                     resolvedStreams.remove(key)
@@ -1664,6 +1676,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun loadCurrentEpisodeStream() {
         loadEpisodeJob?.cancel()
+        preResolveJob?.cancel()
         cancelAutoNextCountdown()
 
         val epItem = currentEpisodeItem()
@@ -1888,7 +1901,10 @@ class PlayerActivity : AppCompatActivity() {
                 streamUrl.contains("/master.m3u8", ignoreCase = true)
             )
         if (isHls) {
-            val hlsSource = HlsCacheProvider.buildHlsMediaSourceFactory(this).createMediaSource(mediaItem)
+            val factory = hlsMediaSourceFactory ?: HlsCacheProvider.buildHlsMediaSourceFactory(this).also {
+                hlsMediaSourceFactory = it
+            }
+            val hlsSource = factory.createMediaSource(mediaItem)
             player.setMediaSource(hlsSource)
         } else {
             player.setMediaItem(mediaItem)
@@ -2205,13 +2221,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun preResolveNextEpisode() {
+        preResolveJob?.cancel()
         val nextIdx = safeEpIdx() + 1
         val nextEp = episodesList().getOrNull(nextIdx) ?: return
         if (resolvedStreams.size > 48) {
             resolvedStreams.clear()
         }
         if (nextEp.linkM3u8.isNotBlank()) {
-            lifecycleScope.launch {
+            preResolveJob = lifecycleScope.launch {
                 delay(1_200L)
                 HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, nextEp.linkM3u8)
             }
@@ -2242,14 +2259,14 @@ class PlayerActivity : AppCompatActivity() {
             if (existing != null) {
                 if (existing.linkM3u8.isNotBlank()) {
                     HlsCacheProvider.registerStreamHeaders(existing.linkM3u8, existing.headers)
-                    lifecycleScope.launch {
+                    preResolveJob = lifecycleScope.launch {
                         delay(preloadDelayMs)
                         HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                     }
                 }
                 return
             }
-            lifecycleScope.launch {
+            preResolveJob = lifecycleScope.launch {
                 delay(preloadDelayMs)
                 runCatching {
                     val res = when (wpServerType) {
@@ -2272,14 +2289,14 @@ class PlayerActivity : AppCompatActivity() {
             val existing = resolvedStreams[nowKey]
             if (existing != null) {
                 if (existing.linkM3u8.isNotBlank()) {
-                    lifecycleScope.launch {
+                    preResolveJob = lifecycleScope.launch {
                         delay(preloadDelayMs)
                         HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                     }
                 }
                 return
             }
-            lifecycleScope.launch {
+            preResolveJob = lifecycleScope.launch {
                 delay(preloadDelayMs)
                 runCatching {
                     val res = YanHh3dNowScraper.resolveStream(wpPageUrl!!, wpServerType, wpBaseUrl)
@@ -2301,7 +2318,7 @@ class PlayerActivity : AppCompatActivity() {
         val existing = resolvedStreams[wpKey]
         if (existing != null) {
             if (existing.linkM3u8.isNotBlank()) {
-                lifecycleScope.launch {
+                preResolveJob = lifecycleScope.launch {
                     delay(preloadDelayMs)
                     HlsCacheProvider.prefetchHlsStart(this@PlayerActivity, existing.linkM3u8)
                 }
@@ -2309,7 +2326,7 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        lifecycleScope.launch {
+        preResolveJob = lifecycleScope.launch {
             delay(preloadDelayMs)
             runCatching {
                 val res = YanHh3dScraper.resolveStream(
@@ -3342,7 +3359,9 @@ class PlayerActivity : AppCompatActivity() {
         seekCoalescer?.release()
         audioDrc.release()
         loadEpisodeJob?.cancel()
+        preResolveJob?.cancel()
         autoNextJob?.cancel()
+        hlsMediaSourceFactory = null
         exoPlayer?.release()
         exoPlayer = null
         super.onDestroy()

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -66,6 +67,9 @@ class MovieDetailActivity : AppCompatActivity() {
     private var siblingSeasons: List<DonghuaMovie> = emptyList()
     private var detailLoadJob: kotlinx.coroutines.Job? = null
     private var seasonLoadJob: kotlinx.coroutines.Job? = null
+    private var prewarmJob: kotlinx.coroutines.Job? = null
+    private var lastLoadedBackdropUrl: String? = null
+    private var lastLoadedPosterUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -211,10 +215,13 @@ class MovieDetailActivity : AppCompatActivity() {
         if (serverGroups.isEmpty()) {
             renderUi()
         }
-        if (siblingSeasons.isEmpty() && seasonLoadJob?.isActive != true) {
+        if (siblingSeasons.isEmpty() &&
+            seasonLoadJob?.isActive != true &&
+            movie.sources.any { it.equals(KKPhimSourceProvider.SOURCE_ID, ignoreCase = true) }
+        ) {
             seasonLoadJob = lifecycleScope.launch {
                 val found = runCatching { KKPhimSourceProvider.findSiblingSeasons(movie) }.getOrDefault(emptyList())
-                if (found.size > 1) {
+                if (found.size > 1 && movie.id == targetId) {
                     siblingSeasons = found
                     renderUi()
                 }
@@ -224,6 +231,7 @@ class MovieDetailActivity : AppCompatActivity() {
             val detail = runCatching {
                 MovieRepository.fetchMovieDetailFast(targetSlug, movie) { fast ->
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         if (movie.id == targetId && serverGroups.isEmpty() && fast.serverGroups.isNotEmpty()) {
                             isDetailLoading = false
                             serverGroups = fast.serverGroups
@@ -271,12 +279,14 @@ class MovieDetailActivity : AppCompatActivity() {
     }
 
     private fun prewarmTargetEpisodeStream() {
+        prewarmJob?.cancel()
         val targetEpNum = PrefsStore.getHistory()[movie.id]?.episode ?: 1
         val resolvedIdx = MovieRepository.resolveServerIdxForEpisode(serverGroups, activeServerIdx, targetEpNum)
         val srv = serverGroups.getOrNull(resolvedIdx) ?: return
         val epIdx = PlayerUtils.findEpisodeIdxByNumber(srv.episodes, targetEpNum)
         val ep = srv.episodes.getOrNull(epIdx) ?: return
-        lifecycleScope.launch {
+        val snifferCtx = if (DeviceProfileResolver.isUltraLowRamDevice(this)) null else this
+        prewarmJob = lifecycleScope.launch {
             runCatching {
                 val streamRes = when {
                     ep.linkM3u8.contains(".m3u8", ignoreCase = true) ->
@@ -298,7 +308,7 @@ class MovieDetailActivity : AppCompatActivity() {
                             watchPageUrl = ep.wpPageUrl,
                             serverKey = ep.wpServerType,
                             refererBase = ep.wpBaseUrl ?: YanHh3dNowScraper.YAN_NOW_BASE,
-                            context = this@MovieDetailActivity
+                            context = snifferCtx
                         )
                     }
                     !ep.wpServerType.isNullOrBlank() && ep.wpPostId != null -> {
@@ -309,7 +319,7 @@ class MovieDetailActivity : AppCompatActivity() {
                             serverType = ep.wpServerType,
                             sv = ep.wpServerSv ?: "1",
                             refererUrl = ep.wpPageUrl,
-                            context = this@MovieDetailActivity
+                            context = snifferCtx
                         )
                     }
                     else -> null
@@ -346,9 +356,11 @@ class MovieDetailActivity : AppCompatActivity() {
         val safeBackdropUrl = (movie.thumb ?: movie.poster).takeUnless { MovieRepository.isDeadOrBlankPoster(it) }.orEmpty()
         val safePosterUrl = movie.poster.takeUnless { MovieRepository.isDeadOrBlankPoster(it) }.orEmpty()
         if (safeBackdropUrl.isBlank()) {
+            lastLoadedBackdropUrl = ""
             Glide.with(this).clear(binding.imgDetailBackdrop)
             binding.imgDetailBackdrop.setImageResource(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
-        } else {
+        } else if (safeBackdropUrl != lastLoadedBackdropUrl) {
+            lastLoadedBackdropUrl = safeBackdropUrl
             Glide.with(this)
                 .load(safeBackdropUrl)
                 .placeholder(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
@@ -358,9 +370,11 @@ class MovieDetailActivity : AppCompatActivity() {
                 .into(binding.imgDetailBackdrop)
         }
         if (safePosterUrl.isBlank()) {
+            lastLoadedPosterUrl = ""
             Glide.with(this).clear(binding.imgDetailPoster)
             binding.imgDetailPoster.setImageResource(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
-        } else {
+        } else if (safePosterUrl != lastLoadedPosterUrl) {
+            lastLoadedPosterUrl = safePosterUrl
             Glide.with(this)
                 .load(safePosterUrl)
                 .placeholder(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
@@ -604,10 +618,6 @@ class MovieDetailActivity : AppCompatActivity() {
             else -> binding.txtAudioServerNotice.visibility = View.GONE
         }
 
-        // Ẩn thanh chọn từng máy chủ nhỏ lẻ (app tự chọn máy chủ tối ưu theo Nguồn Thuyết Minh / Vietsub)
-        binding.serverChipsContainer.removeAllViews()
-        binding.serverChipsScroll.visibility = View.GONE
-
         // Hiển thị số tập mới nhất trước theo thứ tự giảm dần (Tập N -> Tập 1)
         val displayIndices = if (totalEpCount > 0) {
             PlayerUtils.descendingEpisodeDisplayIndices(eps, totalEpCount)
@@ -682,16 +692,20 @@ class MovieDetailActivity : AppCompatActivity() {
                 minimumHeight = ThemeManager.dp(context, 38f)
                 background = when {
                     isWatching -> ThemeManager.accentGradientDrawable(context, p, 12f)
-                    isOffline -> GradientDrawable().apply {
-                        cornerRadius = ThemeManager.dp(context, 12f).toFloat()
-                        setColor(Color.argb(40, 16, 185, 129))
-                        setStroke(2, Color.parseColor("#10B981"))
-                    }
-                    isWatched -> GradientDrawable().apply {
-                        cornerRadius = ThemeManager.dp(context, 12f).toFloat()
-                        setColor(if (p.isDark) Color.argb(38, 148, 163, 184) else Color.argb(36, 100, 116, 139))
-                        setStroke(1, p.glassSubtleBorder)
-                    }
+                    isOffline -> focusableEpisodeDrawable(
+                        radiusPx = ThemeManager.dp(context, 12f).toFloat(),
+                        fillColor = Color.argb(40, 16, 185, 129),
+                        normalStrokeColor = Color.parseColor("#10B981"),
+                        normalStrokeWidth = 2,
+                        focusStrokeColor = p.accentFrom
+                    )
+                    isWatched -> focusableEpisodeDrawable(
+                        radiusPx = ThemeManager.dp(context, 12f).toFloat(),
+                        fillColor = if (p.isDark) Color.argb(38, 148, 163, 184) else Color.argb(36, 100, 116, 139),
+                        normalStrokeColor = p.glassSubtleBorder,
+                        normalStrokeWidth = 1,
+                        focusStrokeColor = p.accentFrom
+                    )
                     else -> ThemeManager.glassPanelDrawable(context, p, 12f, isCard = true)
                 }
                 setTextColor(
@@ -819,8 +833,33 @@ class MovieDetailActivity : AppCompatActivity() {
     override fun onDestroy() {
         detailLoadJob?.cancel()
         seasonLoadJob?.cancel()
+        prewarmJob?.cancel()
         detailSkeletonAnimator?.cancel()
         detailSkeletonAnimator = null
         super.onDestroy()
+    }
+
+    private fun focusableEpisodeDrawable(
+        radiusPx: Float,
+        fillColor: Int,
+        normalStrokeColor: Int,
+        normalStrokeWidth: Int,
+        focusStrokeColor: Int
+    ): StateListDrawable {
+        val normal = GradientDrawable().apply {
+            cornerRadius = radiusPx
+            setColor(fillColor)
+            setStroke(normalStrokeWidth, normalStrokeColor)
+        }
+        val focused = GradientDrawable().apply {
+            cornerRadius = radiusPx
+            setColor(fillColor)
+            setStroke(ThemeManager.dp(this@MovieDetailActivity, 2.5f).coerceAtLeast(3), focusStrokeColor)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_pressed), focused)
+            addState(intArrayOf(), normal)
+        }
     }
 }

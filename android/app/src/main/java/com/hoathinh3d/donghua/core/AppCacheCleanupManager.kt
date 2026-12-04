@@ -158,7 +158,8 @@ object AppCacheCleanupManager {
 
     /**
      * Nếu phiên trước thoát đột ngột (OS kill / nguồn TV tắt ngang) khi đang bật `autoClearCacheOnExit`,
-     * dọn sạch cache đĩa tồn đọng ngay lúc khởi động phiên mới.
+     * cô lập tức thì (`renameTo` O(1)) các thư mục cache cũ sang `.hh3d_stale_*` trước khi OkHttp/Glide/SimpleCache
+     * khởi tạo bản mới, rồi mới xóa đệ quy ở luồng nền để tránh race condition xóa đè cache đang dùng.
      */
     fun runStartupCleanupIfNeeded(context: Context, autoClearEnabled: Boolean) {
         val appCtx = context.applicationContext
@@ -169,13 +170,43 @@ object AppCacheCleanupManager {
         val wasPending = hasPendingExitCleanup(appCtx)
         markSessionActive(appCtx, true)
         if (wasPending) {
-            // Đẩy dọn đĩa tồn đọng sang luồng nền để không làm khựng quá trình mở app trên MiTV4
-            Thread({
-                clearDiskCachesBlocking(appCtx, keepPendingUpdateApk = false)
-                markSessionActive(appCtx, true)
-            }, "hh3d-startup-cleanup").apply {
-                priority = Thread.MIN_PRIORITY
-            }.start()
+            val staleTargets = ArrayList<File>()
+            val stamp = System.currentTimeMillis()
+            fun quarantineChildren(dir: File?) {
+                if (dir == null || !dir.exists() || !dir.isDirectory) return
+                val children = dir.listFiles() ?: return
+                for ((idx, child) in children.withIndex()) {
+                    if (child.name.startsWith(".hh3d_stale_")) {
+                        staleTargets.add(child)
+                        continue
+                    }
+                    val renamed = File(dir, ".hh3d_stale_${stamp}_$idx")
+                    if (child.renameTo(renamed)) {
+                        staleTargets.add(renamed)
+                    } else {
+                        runCatching {
+                            if (child.isDirectory) child.deleteRecursively() else child.delete()
+                        }
+                    }
+                }
+            }
+            quarantineChildren(appCtx.cacheDir)
+            if (appCtx.externalCacheDir != null &&
+                appCtx.externalCacheDir?.absolutePath != appCtx.cacheDir?.absolutePath
+            ) {
+                quarantineChildren(appCtx.externalCacheDir)
+            }
+            if (staleTargets.isNotEmpty()) {
+                Thread({
+                    for (stale in staleTargets) {
+                        runCatching {
+                            if (stale.isDirectory) stale.deleteRecursively() else stale.delete()
+                        }
+                    }
+                }, "hh3d-startup-cleanup").apply {
+                    priority = Thread.MIN_PRIORITY
+                }.start()
+            }
         }
     }
 }

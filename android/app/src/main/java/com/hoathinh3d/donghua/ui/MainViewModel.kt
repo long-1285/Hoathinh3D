@@ -198,9 +198,9 @@ class MainViewModel : ViewModel() {
                     )
                 }
 
-                if (mergedCatalog.isNotEmpty()) {
+                if (moviesTask.isNotEmpty()) {
                     if (!silentOnSuccess) {
-                        onToast("Đã nạp ${mergedCatalog.size} phim từ nguồn $srcLabel")
+                        onToast("Đã nạp ${moviesTask.size} phim từ nguồn $srcLabel")
                     }
                     if (pageRes.page == 1 && pageRes.totalPages > 1) {
                         prefetchJob?.cancel()
@@ -325,10 +325,6 @@ class MainViewModel : ViewModel() {
     }
 
     private suspend fun runLiveSearch(query: String) {
-        val trimmed = query.trim()
-        if (trimmed.isNotEmpty()) {
-            PrefsStore.addSearchHistory(trimmed)
-        }
         _state.update { it.copy(isSearching = true) }
         try {
             val results = MovieRepository.searchDonghua(query)
@@ -789,14 +785,21 @@ class MainViewModel : ViewModel() {
         maybeAutoCloudSync()
     }
 
+    private var cloudSyncJob: Job? = null
+
     fun maybeAutoCloudSync() {
         val st = _state.value
         val u = st.user ?: return
         if (!st.settings.cloudAutoSync) return
-        val ts = PrefsStore.saveCloudSnapshot()
-        val synced = u.copy(lastSync = ts)
-        PrefsStore.saveUser(synced)
-        _state.update { it.copy(user = synced) }
+        cloudSyncJob?.cancel()
+        cloudSyncJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            delay(400L)
+            val ts = PrefsStore.saveCloudSnapshot()
+            val curUser = _state.value.user ?: u
+            val synced = curUser.copy(lastSync = ts)
+            PrefsStore.saveUser(synced)
+            _state.update { it.copy(user = synced) }
+        }
     }
 
     fun updateSettings(
@@ -868,6 +871,9 @@ class MainViewModel : ViewModel() {
     }
 
     fun cancelAllJobs() {
+        feedJob?.cancel()
+        prefetchJob?.cancel()
+        cloudSyncJob?.cancel()
         searchJob?.cancel()
         genreJob?.cancel()
         statusFilterJob?.cancel()

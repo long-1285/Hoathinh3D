@@ -50,7 +50,6 @@ object PrefsStore {
         const val GOOGLE_USER = "hh3d_google_user_v2"
         const val CLOUD_BACKUP = "hh3d_google_cloud_snapshot_v2"
         const val AUDIO_DEFAULT_TM_MIGRATED = "hh3d_audio_default_tm_v1"
-        const val SOURCES_V4_TWO_ONLY = "hh3d_sources_v4_yanhh3d_nguonc_only"
         const val SOURCES_V5_YAN_NOW_NO_NGUONC = "hh3d_sources_v5_yan_now_no_nguonc"
         const val SOURCES_V57_WITH_VSMOV = "hh3d_sources_v57_with_vsmov"
         const val SOURCES_V59_WITH_500PHIM = "hh3d_sources_v59_with_500phim"
@@ -89,7 +88,6 @@ object PrefsStore {
     @Volatile private var cachedSettings: AppSettings? = null
     @Volatile private var cachedUser: UserProfile? = null
     @Volatile private var userCacheLoaded: Boolean = false
-    @Volatile private var cachedCustomMovies: List<DonghuaMovie>? = null
 
     private fun invalidateInMemoryCaches() {
         synchronized(writeLock) {
@@ -114,7 +112,6 @@ object PrefsStore {
             cachedSettings = null
             cachedUser = null
             userCacheLoaded = false
-            cachedCustomMovies = null
         }
     }
 
@@ -126,7 +123,7 @@ object PrefsStore {
         }
     }
 
-    fun flushPendingWrites() {
+    fun flushPendingWrites(sync: Boolean = false) {
         if (!::prefs.isInitialized) return
         synchronized(writeLock) {
             persistDebounceJob?.cancel()
@@ -159,7 +156,7 @@ object PrefsStore {
                 ed.putString(Keys.FAVORITE_MOVIES, root.toString())
                 dirtyFavoriteMovies = false
             }
-            ed.apply()
+            if (sync) ed.commit() else ed.apply()
         }
     }
 
@@ -820,7 +817,6 @@ object PrefsStore {
                                 .putString(Keys.SOURCES_V86_NO_CUSTOM_WEB, "1")
                                 .remove(Keys.CUSTOM_MOVIES)
                                 .apply()
-                            cachedCustomMovies = emptyList()
                             cachedSources = migrated
                             return migrated
                         }
@@ -876,7 +872,6 @@ object PrefsStore {
                                 }
                             }
                             ed.apply()
-                            cachedCustomMovies = emptyList()
                             cachedSources = merged
                             return merged
                         }
@@ -900,7 +895,6 @@ object PrefsStore {
                 .putString(Keys.SOURCES_V86_NO_CUSTOM_WEB, "1")
                 .remove(Keys.CUSTOM_MOVIES)
                 .apply()
-            cachedCustomMovies = emptyList()
             saveSources(InitialData.DEFAULT_BUILT_IN_SOURCES)
             return InitialData.DEFAULT_BUILT_IN_SOURCES
         }
@@ -933,13 +927,6 @@ object PrefsStore {
             val updated = sources.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
             saveSources(updated)
             return ToggleSourceResult(true, updated)
-        }
-    }
-
-    fun deleteSource(id: String) {
-        synchronized(writeLock) {
-            val updated = getSources().filterNot { it.id == id }
-            saveSources(updated)
         }
     }
 
@@ -1142,9 +1129,7 @@ object PrefsStore {
 
     fun saveSettings(updated: AppSettings): AppSettings {
         synchronized(writeLock) {
-            cachedSettings = updated.copy(
-                updateManifestUrl = AppUpdateChecker.resolveEffectiveManifestUrl(updated.updateManifestUrl)
-            )
+            cachedSettings = null
             prefs.edit()
                 .putString(Keys.SETTINGS, settingsToJson(updated).toString())
                 .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
@@ -1336,6 +1321,7 @@ object PrefsStore {
                     ed.putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                     ed.putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                     ed.putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                    ed.putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                 }
                 payload.optJSONObject("user")?.let { ed.putString(Keys.GOOGLE_USER, it.toString()) }
                 payload.optJSONObject("watchedEpisodes")?.let { ed.putString(Keys.WATCHED_EPISODES, it.toString()) }
@@ -1450,17 +1436,6 @@ object PrefsStore {
         prefs.edit().putString(Keys.CLOUD_BACKUP, json).apply()
         getUser()?.let { saveUser(it.copy(lastSync = ts)) }
         return ts
-    }
-
-    fun getCloudSnapshotTimestamp(): Long? {
-        val raw = prefs.getString(Keys.CLOUD_BACKUP, null) ?: return null
-        return try {
-            val obj = JSONObject(raw)
-            val ts = obj.optLong("timestamp", 0L)
-            if (ts > 0L) ts else null
-        } catch (_: Exception) {
-            null
-        }
     }
 
     fun restoreCloudSnapshot(): Boolean {

@@ -173,6 +173,7 @@ object MovieRepository {
             val epCount: Int,
             val hasDirectHls: Boolean,
             val failurePenalty: Int,
+            val latencyPenalty: Int,
             val sourceTier: Int,
             val qualityScore: Int,
             val isDubbed: Boolean,
@@ -192,6 +193,7 @@ object MovieRepository {
                 epCount = g.episodes.size,
                 hasDirectHls = g.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" },
                 failurePenalty = SourceHealthTracker.failurePenalty(name),
+                latencyPenalty = SourceHealthTracker.latencyPenalty(name),
                 sourceTier = tier,
                 qualityScore = serverQualityScore(name, prefer1080p),
                 isDubbed = isDubbedServerName(name),
@@ -201,7 +203,7 @@ object MovieRepository {
 
         val wantDubbed = preferredAudio == "Thuyết Minh"
         // Luôn ưu tiên âm thanh mặc định (Thuyết Minh / Lồng Tiếng) trước,
-        // trong nhóm đó ưu tiên luồng trực tiếp > máy chủ khỏe (không lỗi gần đây) > nguồn gốc nhiều gương CDN > nhiều tập nhất > 1080p trên máy Ultra-Low RAM.
+        // trong nhóm đó ưu tiên luồng trực tiếp > máy chủ khỏe (không lỗi gần đây) > nguồn gốc nhiều gương CDN > nhiều tập nhất > 1080p trên máy Ultra-Low RAM > độ trễ thấp.
         val matching = indexed.filter { if (wantDubbed) it.isDubbed else !it.isDubbed }
         val pool = matching.ifEmpty { indexed }
 
@@ -212,6 +214,7 @@ object MovieRepository {
                 if (b.sourceTier != a.sourceTier) return@Comparator b.sourceTier - a.sourceTier
                 if (b.epCount != a.epCount) return@Comparator b.epCount - a.epCount
                 if (b.qualityScore != a.qualityScore) return@Comparator b.qualityScore - a.qualityScore
+                if (a.latencyPenalty != b.latencyPenalty) return@Comparator a.latencyPenalty - b.latencyPenalty
                 if (wantDubbed && b.isExactThuyetMinh != a.isExactThuyetMinh) {
                     return@Comparator if (b.isExactThuyetMinh) 1 else -1
                 }
@@ -223,7 +226,7 @@ object MovieRepository {
 
     /**
      * Khử trùng và xếp hạng lại danh sách Server theo sức khỏe CDN, luồng HLS trực tiếp,
-     * nhóm âm thanh ưu tiên (Thuyết Minh), độ đầy đủ số tập và khóa 1080p cho thiết bị Ultra-Low RAM.
+     * nhóm âm thanh ưu tiên (Thuyết Minh), độ đầy đủ số tập, khóa 1080p cho Ultra-Low RAM và độ trễ thấp.
      */
     fun rankServerGroups(
         serverGroups: List<ServerGroup>,
@@ -263,6 +266,9 @@ object MovieRepository {
                 val qA = serverQualityScore(ga.serverName, prefer1080p)
                 val qB = serverQualityScore(gb.serverName, prefer1080p)
                 if (qB != qA) return@Comparator qB - qA
+                val latA = SourceHealthTracker.latencyPenalty(ga.serverName)
+                val latB = SourceHealthTracker.latencyPenalty(gb.serverName)
+                if (latA != latB) return@Comparator latA - latB
                 a.index - b.index
             }
         ).map { it.value }
@@ -301,9 +307,19 @@ object MovieRepository {
         if (candidates.isEmpty()) return safeIdx
         val sameAudioSorted = candidates
             .filter { isDubbedServerName(serverGroups[it].serverName) == wantDub }
-            .sortedBy { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
+            .sortedWith(
+                compareBy<Int>(
+                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
+                )
+            )
         return sameAudioSorted.firstOrNull()
-            ?: candidates.minByOrNull { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
+            ?: candidates.minWithOrNull(
+                compareBy<Int>(
+                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
+                )
+            )
             ?: safeIdx
     }
 
@@ -311,7 +327,7 @@ object MovieRepository {
      * Chọn máy chủ dự phòng khi auto-failover:
      * - Bắt buộc loại trừ các máy chủ đã thất bại ([failedServerKeys]) và URL đã lỗi ([isAlreadyFailedUrl]).
      * - Bắt buộc máy chủ dự phòng phải CÓ tập [targetEpNum] (tránh tự ý nhảy lùi sang tập cũ của nguồn khác).
-     * - Ưu tiên giữ nguyên nhóm âm thanh (Thuyết Minh / Vietsub) và độ ổn định [SourceHealthTracker] cao nhất.
+     * - Ưu tiên giữ nguyên nhóm âm thanh (Thuyết Minh / Vietsub) và độ ổn định + tốc độ phản hồi [SourceHealthTracker] cao nhất.
      */
     fun selectFailoverServerIdx(
         serverGroups: List<ServerGroup>,
@@ -332,7 +348,12 @@ object MovieRepository {
                 if (!serverHasEpisode(srv, targetEpNum)) return@filter false
                 !isAlreadyFailedUrl(idx)
             }
-            .sortedBy { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) }
+            .sortedWith(
+                compareBy<Int>(
+                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
+                )
+            )
 
         return candidates.firstOrNull { idx ->
             isDubbedServerName(serverGroups[idx].serverName) == currentlyDubbed

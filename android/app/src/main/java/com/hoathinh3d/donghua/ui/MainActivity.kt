@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,8 +17,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -41,7 +38,6 @@ import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.core.ThemePalette
 import com.hoathinh3d.donghua.data.model.AppSettings
-import com.hoathinh3d.donghua.data.model.CatalogAudioFilter
 import com.hoathinh3d.donghua.data.model.CatalogSortMode
 import com.hoathinh3d.donghua.data.model.CatalogStatusFilter
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
@@ -80,7 +76,6 @@ interface AppHost {
     fun openGenrePickerOverlay()
     fun syncWebGenresNow()
     fun setCatalogStatusFilter(filter: CatalogStatusFilter)
-    fun setCatalogAudioFilter(filter: CatalogAudioFilter)
     fun setCatalogSortMode(mode: CatalogSortMode)
     fun resetHomeLatestFilter()
     fun resetCatalogFilters()
@@ -110,7 +105,6 @@ interface AppHost {
     fun navigateTab(tab: MainTab)
     fun setSettingsSubtab(subtab: SettingsSubtab)
     fun closeSettingsDetail()
-    fun openSamplePlayer()
     fun showToast(msg: String)
 }
 
@@ -138,6 +132,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     private var isGenrePickerOpen = false
     private var lastSourceTriggerView: View? = null
     private var pendingInstallManifest: com.hoathinh3d.donghua.core.UpdateManifest? = null
+    private var activeUpdateProgressDialog: AlertDialog? = null
 
     private val voiceSearchLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -327,7 +322,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         viewModel.syncFromPrefsOnResume()
         setupSourceSpinner()
         updateBottomNavUi()
-        notifyActiveFragment()
         if (!state.isLoadingFeed && System.currentTimeMillis() - viewModel.lastRealtimeSyncMs >= 45_000L) {
             syncRealtimeTrendingNow(state.activeSourceId)
         }
@@ -1888,10 +1882,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         viewModel.setCatalogStatusFilter(filter)
     }
 
-    override fun setCatalogAudioFilter(filter: CatalogAudioFilter) {
-        viewModel.setCatalogAudioFilter(filter)
-    }
-
     override fun setCatalogSortMode(mode: CatalogSortMode) {
         viewModel.setCatalogSortMode(mode)
     }
@@ -1974,9 +1964,13 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     override fun removeOfflineRecord(key: String) {
-        HlsOfflineManager.removeOfflineEpisode(this, key)
-        viewModel.updateState { it.copy(offlineEpisodes = PrefsStore.getOfflineEpisodes()) }
-        showToast("Đã xóa bản lưu offline")
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                HlsOfflineManager.removeOfflineEpisode(this@MainActivity, key)
+            }
+            viewModel.updateState { it.copy(offlineEpisodes = PrefsStore.getOfflineEpisodes()) }
+            showToast("Đã xóa bản lưu offline")
+        }
     }
 
     override fun removeHistoryItem(donghuaId: String) {
@@ -2115,7 +2109,6 @@ class MainActivity : AppCompatActivity(), AppHost {
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModel.updateSettings({ DeviceProfileResolver.resolve(this, it) }, transform)
         applyThemeAndDeviceLayout()
-        notifyActiveFragment()
     }
 
     override fun refreshSources() {
@@ -2131,7 +2124,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         val sourceChanged = viewModel.reloadAllPersistedState { DeviceProfileResolver.resolve(this, it) }
         applyThemeAndDeviceLayout()
         updateBottomNavUi()
-        notifyActiveFragment()
         if (sourceChanged) {
             loadLiveDonghuaFeed(state.activeSourceId)
         }
@@ -2186,12 +2178,18 @@ class MainActivity : AppCompatActivity(), AppHost {
                     avatar = finalName.first().uppercaseChar().toString(),
                     lastSync = System.currentTimeMillis()
                 )
-                PrefsStore.saveUser(newUser)
-                val ts = PrefsStore.saveCloudSnapshot()
-                val synced = newUser.copy(lastSync = ts)
-                PrefsStore.saveUser(synced)
-                viewModel.updateState { it.copy(user = synced) }
-                showToast("Đã liên kết Email ${synced.email} & sao lưu dữ liệu!")
+                lifecycleScope.launch {
+                    val ts = withContext(Dispatchers.IO) {
+                        PrefsStore.saveUser(newUser)
+                        val snapTs = PrefsStore.saveCloudSnapshot()
+                        val syncedUser = newUser.copy(lastSync = snapTs)
+                        PrefsStore.saveUser(syncedUser)
+                        snapTs
+                    }
+                    val synced = newUser.copy(lastSync = ts)
+                    viewModel.updateState { it.copy(user = synced) }
+                    showToast("Đã liên kết Email ${synced.email} & sao lưu dữ liệu!")
+                }
             }
             .show()
     }
@@ -2346,6 +2344,8 @@ class MainActivity : AppCompatActivity(), AppHost {
             .setView(statusTv)
             .setCancelable(false)
             .create()
+        activeUpdateProgressDialog?.let { if (it.isShowing) runCatching { it.dismiss() } }
+        activeUpdateProgressDialog = progressDialog
         progressDialog.show()
 
         lifecycleScope.launch {
@@ -2362,7 +2362,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                         "Đang tải v${manifest.versionName}... $dlMb MB"
                     }
                     runOnUiThread {
-                        if (progressDialog.isShowing) {
+                        if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
                             statusTv.text = line
                         }
                     }
@@ -2371,13 +2371,13 @@ class MainActivity : AppCompatActivity(), AppHost {
             val apkFile = when (dlResult) {
                 is com.hoathinh3d.donghua.core.ApkDownloadResult.Success -> dlResult.file
                 is com.hoathinh3d.donghua.core.ApkDownloadResult.Failure -> {
-                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    if (progressDialog.isShowing) runCatching { progressDialog.dismiss() }
                     showOtaFailureDialog(manifest, dlResult.userMessage, dlResult.technicalDetail, dlResult.fallbackBrowserUrl)
                     return@launch
                 }
             }
             if (!apkFile.exists()) {
-                if (progressDialog.isShowing) progressDialog.dismiss()
+                if (progressDialog.isShowing) runCatching { progressDialog.dismiss() }
                 showOtaFailureDialog(manifest, "Tệp APK đã tải không còn trên bộ nhớ tạm.", "File missing", manifest.apkUrl)
                 return@launch
             }
@@ -2389,22 +2389,25 @@ class MainActivity : AppCompatActivity(), AppHost {
                     com.hoathinh3d.donghua.core.AppUpdateChecker.verifySha256(apkFile, manifest.sha256)
                 }
                 if (!validSha) {
-                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    if (progressDialog.isShowing) runCatching { progressDialog.dismiss() }
                     runCatching { apkFile.delete() }
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Lỗi bảo mật cập nhật")
-                        .setMessage("Tệp APK tải về không khớp mã kiểm tra toàn vẹn SHA-256. Đã hủy cài đặt để đảm bảo an toàn.")
-                        .setPositiveButton("Thử tải lại") { _, _ ->
-                            startDownloadAndInstallUpdate(manifest)
-                        }
-                        .setNegativeButton("Đóng", null)
-                        .show()
+                    if (!isFinishing && !isDestroyed) {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Lỗi bảo mật cập nhật")
+                            .setMessage("Tệp APK tải về không khớp mã kiểm tra toàn vẹn SHA-256. Đã hủy cài đặt để đảm bảo an toàn.")
+                            .setPositiveButton("Thử tải lại") { _, _ ->
+                                startDownloadAndInstallUpdate(manifest)
+                            }
+                            .setNegativeButton("Đóng", null)
+                            .show()
+                    }
                     return@launch
                 }
             }
             if (progressDialog.isShowing) {
-                progressDialog.dismiss()
+                runCatching { progressDialog.dismiss() }
             }
+            if (isFinishing || isDestroyed) return@launch
             com.hoathinh3d.donghua.core.AppCacheCleanupManager.preserveUpdateApk = true
             val primaryLaunch = runCatching {
                 startActivity(
@@ -2517,20 +2520,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         viewModel.closeSettingsDetail()
     }
 
-    override fun openSamplePlayer() {
-        val latestProg = state.watchHistory.values.maxByOrNull { it.updatedAt }
-        if (latestProg != null) {
-            quickPlayMovie(resolveMovieForProgress(latestProg), latestProg.episode, -1, latestProg.currentTime)
-            return
-        }
-        val first = state.allMovies.firstOrNull()
-        if (first != null) {
-            quickPlayMovie(first, 1, -1)
-        } else {
-            showToast("Đang nạp kho phim, vui lòng thử lại sau giây lát!")
-        }
-    }
-
     override fun showToast(msg: String) {
         binding.toastBanner.text = "✓ $msg"
         binding.toastBanner.visibility = View.VISIBLE
@@ -2541,6 +2530,8 @@ class MainActivity : AppCompatActivity(), AppHost {
     }
 
     override fun onDestroy() {
+        activeUpdateProgressDialog?.let { if (it.isShowing) runCatching { it.dismiss() } }
+        activeUpdateProgressDialog = null
         PrefsStore.flushPendingWrites()
         mainHandler.removeCallbacksAndMessages(null)
         LanSyncManager.stopLanSyncServer()

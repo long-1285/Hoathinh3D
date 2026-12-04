@@ -483,16 +483,19 @@ class SourcesSettingsTabController {
                 isMeasuringPings = true
                 tc.onRefreshUi()
                 tc.lifecycleScope.launch {
-                    val updated = st.sources.map { src ->
-                        async {
-                            val ms = HttpClientProvider.measureLatencyMs(src.url)
-                            src.copy(ping = if (ms > 0) "${ms}ms" else "Lỗi")
-                        }
-                    }.awaitAll()
-                    isMeasuringPings = false
-                    PrefsStore.saveSources(updated)
-                    h.refreshSources()
-                    h.showToast("Đã cập nhật độ trễ (Ping) cho toàn bộ máy chủ!")
+                    try {
+                        val updated = st.sources.map { src ->
+                            async {
+                                val ms = HttpClientProvider.measureLatencyMs(src.url)
+                                src.copy(ping = if (ms > 0) "${ms}ms" else "Lỗi")
+                            }
+                        }.awaitAll()
+                        PrefsStore.saveSources(updated)
+                        h.refreshSources()
+                        h.showToast("Đã cập nhật độ trễ (Ping) cho toàn bộ máy chủ!")
+                    } finally {
+                        isMeasuringPings = false
+                    }
                 }
             }
         )
@@ -642,12 +645,12 @@ class AppearanceSettingsTabController {
 
         val isLowRam = DeviceProfileResolver.isLowRamDevice(ctx)
         val liteHint = if (isLowRam) {
-            "Tự bật trên TV Box RAM <= 2.5 GB để cuộn mượt"
+            "Thiết bị RAM <= 2.5 GB đang tự động giảm hiệu ứng; bật công tắc để luôn tối ưu tối đa"
         } else {
             "Giảm tải hiệu ứng thu phóng & hoạt ảnh trên máy cấu hình thấp"
         }
         themeBox.addView(
-            SettingsUiKit.switchRow(ctx, "🚀 Siêu tối ưu TV Box (Reduced Motion)", liteHint, st.settings.reducedMotion || isLowRam, p, tc.onSetPendingFocusTag) { checked ->
+            SettingsUiKit.switchRow(ctx, "🚀 Siêu tối ưu TV Box (Reduced Motion)", liteHint, st.settings.reducedMotion, p, tc.onSetPendingFocusTag) { checked ->
                 h.updateSettings { it.copy(reducedMotion = checked) }
                 h.showToast(if (checked) "Đã bật chế độ Siêu tối ưu Reduced Motion" else "Đã tắt Reduced Motion")
             }
@@ -661,27 +664,46 @@ class BackupSettingsTabController {
         val ctx = tc.context
         val h = tc.host
         val st = h.getState()
-        val cacheBytes = AppCacheCleanupManager.getTotalCacheSizeBytes(ctx)
         val offlineBytes = st.offlineEpisodes.values.sumOf { it.approxBytes }
-        val cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / (1024.0 * 1024.0))
         val offlineMb = String.format(Locale.US, "%.1f MB", offlineBytes / (1024.0 * 1024.0))
 
         val isWide = st.resolvedDevice != ResolvedDeviceProfile.MOBILE
         val infoBox = SettingsUiKit.cardContainer(ctx, p)
-        val hwCap = DeviceProfileResolver.detectVideoDecoderCapability()
         infoBox.addView(SettingsUiKit.headingText(ctx, "Thông Tin Gói APK Native (v${BuildConfig.VERSION_NAME})", p, 15f))
-        infoBox.addView(
-            SettingsUiKit.mutedText(
-                ctx,
-                "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
-                    "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: ${hwCap.summaryLabel}\n" +
-                    "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): $cacheMb • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)",
-                p,
-                12f
-            )
+        val infoSummaryTv = SettingsUiKit.mutedText(
+            ctx,
+            "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
+                "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: Đang kiểm tra...\n" +
+                "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): Đang đo... • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)",
+            p,
+            12f
         )
+        infoBox.addView(infoSummaryTv)
         val diagResultTv = SettingsUiKit.mutedText(ctx, "Nhấn kiểm tra để đo kết nối trực tiếp tới các nguồn phim hiện tại", p, 11f).apply {
             setPadding(0, ThemeManager.dp(ctx, 8f), 0, 0)
+        }
+        val clearCacheBtn = SettingsUiKit.styledButton(ctx, "Dọn Cache", p, false) {
+            tc.lifecycleScope.launch {
+                AppCacheCleanupManager.clearRamCaches(ctx)
+                val ok = withContext(Dispatchers.IO) {
+                    AppCacheCleanupManager.clearDiskCachesBlocking(ctx, keepPendingUpdateApk = false)
+                }
+                h.showToast(if (ok) "Đã dọn sạch toàn bộ Cache & bộ nhớ đệm!" else "Không thể dọn cache")
+                tc.onRefreshUi()
+            }
+        }
+        tc.lifecycleScope.launch {
+            val (cacheBytes, hwCap) = withContext(Dispatchers.IO) {
+                AppCacheCleanupManager.getTotalCacheSizeBytes(ctx) to
+                    DeviceProfileResolver.detectVideoDecoderCapability()
+            }
+            if (!infoSummaryTv.isAttachedToWindow) return@launch
+            val cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / (1024.0 * 1024.0))
+            infoSummaryTv.text =
+                "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
+                    "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: ${hwCap.summaryLabel}\n" +
+                    "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): $cacheMb • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)"
+            clearCacheBtn.text = "Dọn Cache ($cacheMb)"
         }
         val diagButtons = listOf(
             SettingsUiKit.styledButton(ctx, "Kiểm tra hệ thống", p, true) {
@@ -702,16 +724,7 @@ class BackupSettingsTabController {
                     h.showToast("Kiểm tra hoàn tất: $summary")
                 }
             },
-            SettingsUiKit.styledButton(ctx, "Dọn Cache ($cacheMb)", p, false) {
-                tc.lifecycleScope.launch {
-                    AppCacheCleanupManager.clearRamCaches(ctx)
-                    val ok = withContext(Dispatchers.IO) {
-                        AppCacheCleanupManager.clearDiskCachesBlocking(ctx, keepPendingUpdateApk = false)
-                    }
-                    h.showToast(if (ok) "Đã dọn sạch toàn bộ Cache & bộ nhớ đệm!" else "Không thể dọn cache")
-                    tc.onRefreshUi()
-                }
-            },
+            clearCacheBtn,
             SettingsUiKit.styledButton(ctx, "Kiểm tra cập nhật", p, true) {
                 h.checkAppUpdate(manual = true)
             }
@@ -777,25 +790,27 @@ class BackupSettingsTabController {
         )
         val syncButtons = listOf(
             SettingsUiKit.styledButton(ctx, "Phát đồng bộ LAN", p, true) {
-                val session = LanSyncManager.startLanSyncServer()
-                if (session == null) {
-                    h.showToast("Hãy kết nối Wi-Fi để bật phát đồng bộ LAN!")
-                    return@styledButton
-                }
-                AlertDialog.Builder(ctx)
-                    .setTitle("Đang phát đồng bộ qua Wi-Fi LAN")
-                    .setMessage(
-                        "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → 5. Cập nhật & Sao lưu → 'Nhận đồng bộ LAN' và nhập:\n\n" +
-                            "• Địa chỉ: ${session.url.substringBefore("/sync").removePrefix("http://")}\n" +
-                            "• Mã PIN: ${session.pin}\n\n" +
-                            "(Giữ hộp thoại này mở cho đến khi TV báo nhận thành công)"
-                    )
-                    .setPositiveButton("Dừng phát") { _, _ ->
-                        LanSyncManager.stopLanSyncServer()
-                        h.showToast("Đã tắt máy chủ đồng bộ LAN")
+                tc.lifecycleScope.launch {
+                    val session = withContext(Dispatchers.IO) { LanSyncManager.startLanSyncServer() }
+                    if (session == null) {
+                        h.showToast("Hãy kết nối Wi-Fi để bật phát đồng bộ LAN!")
+                        return@launch
                     }
-                    .setOnDismissListener { LanSyncManager.stopLanSyncServer() }
-                    .show()
+                    AlertDialog.Builder(ctx)
+                        .setTitle("Đang phát đồng bộ qua Wi-Fi LAN")
+                        .setMessage(
+                            "Trên thiết bị thứ 2 (Android TV / Điện thoại cùng Wi-Fi), vào Cài đặt → 5. Cập nhật & Sao lưu → 'Nhận đồng bộ LAN' và nhập:\n\n" +
+                                "• Địa chỉ: ${session.url.substringBefore("/sync").removePrefix("http://")}\n" +
+                                "• Mã PIN: ${session.pin}\n\n" +
+                                "(Giữ hộp thoại này mở cho đến khi TV báo nhận thành công)"
+                        )
+                        .setPositiveButton("Dừng phát") { _, _ ->
+                            LanSyncManager.stopLanSyncServer()
+                            h.showToast("Đã tắt máy chủ đồng bộ LAN")
+                        }
+                        .setOnDismissListener { LanSyncManager.stopLanSyncServer() }
+                        .show()
+                }
             },
             SettingsUiKit.styledButton(ctx, "Nhận đồng bộ LAN", p, false) {
                 val box = LinearLayout(ctx).apply {
@@ -829,7 +844,6 @@ class BackupSettingsTabController {
                             if (ok) {
                                 h.reloadAllPersistedState()
                                 h.showToast("Đồng bộ LAN thành công!")
-                                tc.onRefreshUi()
                             } else {
                                 h.showToast("Không kết nối được hoặc sai mã PIN!")
                             }
@@ -1036,7 +1050,6 @@ class BackupSettingsTabController {
                         dialog.dismiss()
                         h.reloadAllPersistedState()
                         h.showToast("Đã nhập dữ liệu từ Mã Đồng Bộ thành công!")
-                        tc.onRefreshUi()
                     } else {
                         h.showToast("Mã đồng bộ không hợp lệ hoặc bị thiếu ký tự!")
                     }
@@ -1077,7 +1090,6 @@ class BackupSettingsTabController {
             listOf(
                 SettingsUiKit.styledButton(ctx, "☁ Sao lưu Email", p, true) {
                     tc.onSyncCloudNow()
-                    tc.onRefreshUi()
                 },
                 SettingsUiKit.styledButton(ctx, "✉ Gửi mã qua Email", p, false) {
                     val code = PrefsStore.exportCompactSyncCode()
@@ -1107,7 +1119,6 @@ class BackupSettingsTabController {
                     } else {
                         h.reloadAllPersistedState()
                         h.showToast("Đã khôi phục dữ liệu đồng bộ cho ${user.email}!")
-                        tc.onRefreshUi()
                     }
                 },
                 SettingsUiKit.styledButton(ctx, "✏ Đổi Email", p, false) { h.openGoogleLoginDialog() },
@@ -1125,7 +1136,6 @@ class BackupSettingsTabController {
                             if (PrefsStore.restoreCloudSnapshot()) {
                                 h.reloadAllPersistedState()
                                 h.showToast("Đã khôi phục bản sao lưu!")
-                                tc.onRefreshUi()
                             }
                         }
                     )

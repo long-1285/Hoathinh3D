@@ -193,11 +193,13 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             b.txtOfflineSectionTitle.setTextColor(p.textMain)
             b.txtOfflineSectionSub.setTextColor(p.textMuted)
             offlineAdapter.palette = p
-            offlineAdapter.submitList(offlineList)
-            val offSig = "${p.preset.wireValue}_${p.isDark}_${p.glassOpacityPct}"
-            if (offSig != lastOfflineMetaSig) {
-                lastOfflineMetaSig = offSig
-                offlineAdapter.notifyDataSetChanged()
+            offlineAdapter.submitList(offlineList) {
+                if (_binding == null) return@submitList
+                val offSig = "${p.preset.wireValue}_${p.isDark}_${p.glassOpacityPct}"
+                if (offSig != lastOfflineMetaSig) {
+                    lastOfflineMetaSig = offSig
+                    offlineAdapter.notifyDataSetChanged()
+                }
             }
         } else {
             b.offlineSectionPanel.visibility = View.GONE
@@ -233,19 +235,22 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                     offlineCount = offlineCountByMovie[m.id]
                 )
             }
-            favAdapter.submitList(favMovies)
-            val favSig = buildString {
-                append(p.preset.wireValue).append('|')
-                append(p.isDark).append('|')
-                append(p.glassOpacityPct).append('|')
-                append(isTv).append('|')
-                append(st.watchHistory.entries.joinToString(",") { "${it.key}:${it.value.progressPct}" }).append('|')
-                append(st.favoriteMetaMap.entries.joinToString(",") { "${it.key}:${it.value.newEpCount}" }).append('|')
-                append(offlineCountByMovie.entries.joinToString(",") { "${it.key}:${it.value}" })
-            }
-            if (favSig != lastFavMetaSig) {
-                lastFavMetaSig = favSig
-                favAdapter.notifyDataSetChanged()
+            val favIdSet = st.favorites.toSet()
+            favAdapter.submitList(favMovies) {
+                if (_binding == null) return@submitList
+                val favSig = buildString {
+                    append(p.preset.wireValue).append('|')
+                    append(p.isDark).append('|')
+                    append(p.glassOpacityPct).append('|')
+                    append(isTv).append('|')
+                    append(favIdSet.joinToString(",") { id -> "$id:${st.watchHistory[id]?.progressPct ?: -1}" }).append('|')
+                    append(st.favoriteMetaMap.entries.filter { favIdSet.contains(it.key) }.joinToString(",") { "${it.key}:${it.value.newEpCount}" }).append('|')
+                    append(offlineCountByMovie.entries.joinToString(",") { "${it.key}:${it.value}" })
+                }
+                if (favSig != lastFavMetaSig) {
+                    lastFavMetaSig = favSig
+                    favAdapter.notifyDataSetChanged()
+                }
             }
         }
     }
@@ -263,6 +268,7 @@ class OfflineEpisodeAdapter(
     private val onDelete: (OfflineEpisodeRecord) -> Unit
 ) : ListAdapter<OfflineEpisodeRecord, OfflineEpisodeAdapter.VH>(DIFF) {
     var palette: ThemePalette = ThemeManager.palette("pearl")
+    private var cachedIsLowRam: Boolean? = null
 
     companion object {
         private val DIFF = object : DiffUtil.ItemCallback<OfflineEpisodeRecord>() {
@@ -273,22 +279,26 @@ class OfflineEpisodeAdapter(
 
     inner class VH(val b: ItemOfflineEpisodeBinding) : RecyclerView.ViewHolder(b.root)
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
-        VH(ItemOfflineEpisodeBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val b = ItemOfflineEpisodeBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        if (!DeviceProfileResolver.isUltraLowRamDevice(parent.context)) {
+            ThemeManager.applyRoundedOutline(b.imgOfflinePoster, 12f)
+        }
+        return VH(b)
+    }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val rec = getItem(position)
         val b = holder.b
         b.offlineItemRoot.background =
             ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true)
-        ThemeManager.applyRoundedOutline(b.imgOfflinePoster, 12f)
         b.txtOfflineTitle.text = rec.title
         b.txtOfflineTitle.setTextColor(palette.textMain)
         val mb = String.format(java.util.Locale.US, "%.1f MB", rec.approxBytes / (1024.0 * 1024.0))
         b.txtOfflineEpSize.text = "${rec.episodeName} • $mb"
         b.txtOfflineServer.text = rec.serverName
         b.txtOfflineServer.setTextColor(palette.textMuted)
-        val isLow = DeviceProfileResolver.isLowRamDevice(b.root.context)
+        val isLow = cachedIsLowRam ?: DeviceProfileResolver.isLowRamDevice(b.root.context).also { cachedIsLowRam = it }
         val fmt = if (isLow) com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565 else com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888
         Glide.with(b.imgOfflinePoster)
             .load(rec.poster)

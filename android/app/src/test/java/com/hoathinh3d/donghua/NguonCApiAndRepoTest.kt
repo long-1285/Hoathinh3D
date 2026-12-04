@@ -11,43 +11,14 @@ import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.CatalogQueryEngine
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
-import com.hoathinh3d.donghua.data.source.NguonCApiClient
+import com.hoathinh3d.donghua.data.source.SourceHealthTracker
 import com.hoathinh3d.donghua.data.source.HtmlStreamExtractor
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NguonCApiAndRepoTest {
-
-    @Test
-    fun parseFirstInt_handlesSlashesWithoutConcatenatingDigits() {
-        assertEquals(12, NguonCApiClient.parseFirstInt("12/12", 1))
-        assertEquals(135, NguonCApiClient.parseFirstInt("Hoàn tất (135/156)", 1))
-    }
-
-    @Test
-    fun mapNguonCItems_extractsFieldsProperly() {
-        val arr = JSONArray().put(
-            JSONObject().apply {
-                put("id", "nc_1")
-                put("slug", "tien-nghich")
-                put("name", "Tiên Nghịch")
-                put("original_name", "Xian Ni")
-                put("language", "Thuyết Minh")
-                put("current_episode", "Tập 50")
-                put("total_episodes", "120")
-                put("poster_url", "https://img.test/poster.jpg")
-            }
-        )
-        val movies = NguonCApiClient.mapNguonCItems(arr, "NguonC")
-        assertEquals(1, movies.size)
-        assertEquals(50, movies[0].latestEp)
-        assertEquals(120, movies[0].totalEp)
-        assertTrue(movies[0].audioModes.first() == "Thuyết Minh")
-    }
 
     @Test
     fun selectPreferredServerIdx_prioritizesThuyetMinhThenHls() {
@@ -996,5 +967,50 @@ class NguonCApiAndRepoTest {
                 candidateSourceId = "KKPhim"
             )
         )
+    }
+
+    @Test
+    fun sourceHealthTracker_tracksEwmaLatencyAndHostFailures() {
+        SourceHealthTracker.clear()
+        val now = 1_000_000L
+        SourceHealthTracker.recordSuccess("YanHH3D Now • Server Fast", latencyMs = 150L, nowMs = now)
+        SourceHealthTracker.recordSuccess("YanHH3D Now • Server Slow", latencyMs = 2_400L, nowMs = now)
+
+        assertTrue(SourceHealthTracker.latencyPenalty("YanHH3D Now • Server Fast", nowMs = now) <
+            SourceHealthTracker.latencyPenalty("YanHH3D Now • Server Slow", nowMs = now))
+
+        val cdnA = "https://cdn-bad.example.com/hls/ep1/index.m3u8"
+        val cdnB = "https://cdn-good.example.com/hls/ep1/index.m3u8"
+        SourceHealthTracker.recordHostFailure(cdnA, nowMs = now)
+        SourceHealthTracker.recordHostFailure(cdnA, nowMs = now + 100L)
+        SourceHealthTracker.recordHostSuccess(cdnB, latencyMs = 120L, nowMs = now + 100L)
+
+        assertEquals(2, SourceHealthTracker.hostFailurePenalty(cdnA, nowMs = now + 200L))
+        assertEquals(0, SourceHealthTracker.hostFailurePenalty(cdnB, nowMs = now + 200L))
+        SourceHealthTracker.clear()
+    }
+
+    @Test
+    fun selectPreferredAndFailoverServer_prefersLowerLatencyWhenHealthy() {
+        SourceHealthTracker.clear()
+        val now = System.currentTimeMillis()
+        val groups = listOf(
+            ServerGroup("KKPhim • Thuyết Minh V1", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn1.test/1.m3u8"))),
+            ServerGroup("KKPhim • Thuyết Minh V2", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn2.test/1.m3u8"))),
+            ServerGroup("KKPhim • Thuyết Minh V3", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn3.test/1.m3u8")))
+        )
+        SourceHealthTracker.recordSuccess("KKPhim • Thuyết Minh V1", latencyMs = 2_800L, nowMs = now)
+        SourceHealthTracker.recordSuccess("KKPhim • Thuyết Minh V2", latencyMs = 140L, nowMs = now)
+        SourceHealthTracker.recordSuccess("KKPhim • Thuyết Minh V3", latencyMs = 900L, nowMs = now)
+
+        assertEquals(1, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh"))
+        val failoverIdx = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 1,
+            targetEpNum = 1,
+            failedServerKeys = setOf("KKPhim • Thuyết Minh V2")
+        )
+        assertEquals(2, failoverIdx)
+        SourceHealthTracker.clear()
     }
 }

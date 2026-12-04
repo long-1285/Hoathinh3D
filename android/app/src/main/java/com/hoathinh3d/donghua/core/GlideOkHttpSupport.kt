@@ -48,17 +48,25 @@ class GlideOkHttpUrlLoader(private val client: Call.Factory) : ModelLoader<Glide
         private val url: GlideUrl
     ) : DataFetcher<InputStream>, Callback {
 
-        private var stream: InputStream? = null
-        private var responseBody: ResponseBody? = null
-        private var callback: DataFetcher.DataCallback<in InputStream>? = null
+        private val lock = Any()
+        @Volatile private var stream: InputStream? = null
+        @Volatile private var responseBody: ResponseBody? = null
+        @Volatile private var callback: DataFetcher.DataCallback<in InputStream>? = null
+        @Volatile private var isCancelled: Boolean = false
 
         @Volatile
         private var call: Call? = null
 
         override fun loadData(priority: Priority, callback: DataFetcher.DataCallback<in InputStream>) {
             this.callback = callback
+            isCancelled = false
             val urlStr = url.toStringUrl()
-            val reqBuilder = Request.Builder().url(urlStr)
+            val reqBuilder = try {
+                Request.Builder().url(urlStr)
+            } catch (e: IllegalArgumentException) {
+                callback.onLoadFailed(e)
+                return
+            }
             var hasUa = false
             var hasReferer = false
             for ((k, v) in url.headers) {
@@ -89,17 +97,35 @@ class GlideOkHttpUrlLoader(private val client: Call.Factory) : ModelLoader<Glide
         }
 
         override fun onResponse(call: Call, response: Response) {
-            responseBody = response.body
+            val body = response.body
+            synchronized(lock) {
+                if (isCancelled) {
+                    runCatching { body?.close() }
+                    runCatching { response.close() }
+                    return
+                }
+                responseBody = body
+            }
             if (response.isSuccessful) {
-                val body = responseBody
                 if (body != null) {
                     val contentLength = body.contentLength()
-                    stream = ContentLengthInputStream.obtain(body.byteStream(), contentLength)
-                    callback?.onDataReady(stream)
+                    val wrapped = ContentLengthInputStream.obtain(body.byteStream(), contentLength)
+                    synchronized(lock) {
+                        if (isCancelled) {
+                            runCatching { wrapped.close() }
+                            runCatching { body.close() }
+                            return
+                        }
+                        stream = wrapped
+                    }
+                    callback?.onDataReady(wrapped)
                 } else {
+                    runCatching { response.close() }
                     callback?.onLoadFailed(HttpException("Empty image body", response.code))
                 }
             } else {
+                runCatching { body?.close() }
+                runCatching { response.close() }
                 if (loggedImageFailures.incrementAndGet() <= 8) {
                     AppDiagnostics.log("Image", "HTTP ${response.code} cho ${url.toStringUrl().take(60)}")
                 }
@@ -108,12 +134,18 @@ class GlideOkHttpUrlLoader(private val client: Call.Factory) : ModelLoader<Glide
         }
 
         override fun cleanup() {
-            runCatching { stream?.close() }
-            runCatching { responseBody?.close() }
-            callback = null
+            synchronized(lock) {
+                isCancelled = true
+                runCatching { stream?.close() }
+                runCatching { responseBody?.close() }
+                stream = null
+                responseBody = null
+                callback = null
+            }
         }
 
         override fun cancel() {
+            isCancelled = true
             call?.cancel()
         }
 

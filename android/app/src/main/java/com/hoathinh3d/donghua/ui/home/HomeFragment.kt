@@ -12,7 +12,9 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -280,17 +282,19 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                 progressPct = st.watchHistory[m.id]?.progressPct
             )
         }
-        catalogAdapter.submitList(filtered)
-        when {
-            themeRenderSig != lastCatalogThemeSig -> {
-                lastCatalogThemeSig = themeRenderSig
-                lastCatalogMetaSig = metaRenderSig
-                catalogAdapter.notifyDataSetChanged()
-            }
-            metaRenderSig != lastCatalogMetaSig -> {
-                lastCatalogMetaSig = metaRenderSig
-                if (catalogAdapter.itemCount > 0) {
-                    catalogAdapter.notifyItemRangeChanged(0, catalogAdapter.itemCount, MovieCardAdapter.PAYLOAD_META)
+        catalogAdapter.submitList(filtered) {
+            if (_binding == null) return@submitList
+            when {
+                themeRenderSig != lastCatalogThemeSig -> {
+                    lastCatalogThemeSig = themeRenderSig
+                    lastCatalogMetaSig = metaRenderSig
+                    catalogAdapter.notifyDataSetChanged()
+                }
+                metaRenderSig != lastCatalogMetaSig -> {
+                    lastCatalogMetaSig = metaRenderSig
+                    if (catalogAdapter.itemCount > 0) {
+                        catalogAdapter.notifyItemRangeChanged(0, catalogAdapter.itemCount, MovieCardAdapter.PAYLOAD_META)
+                    }
                 }
             }
         }
@@ -431,17 +435,19 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                         rankBadge = pos + 1
                     )
                 }
-                ta.submitList(trending)
-                when {
-                    themeRenderSig != lastTrendingThemeSig -> {
-                        lastTrendingThemeSig = themeRenderSig
-                        lastTrendingMetaSig = metaRenderSig
-                        ta.notifyDataSetChanged()
-                    }
-                    metaRenderSig != lastTrendingMetaSig -> {
-                        lastTrendingMetaSig = metaRenderSig
-                        if (ta.itemCount > 0) {
-                            ta.notifyItemRangeChanged(0, ta.itemCount, MovieCardAdapter.PAYLOAD_META)
+                ta.submitList(trending) {
+                    if (_binding == null) return@submitList
+                    when {
+                        themeRenderSig != lastTrendingThemeSig -> {
+                            lastTrendingThemeSig = themeRenderSig
+                            lastTrendingMetaSig = metaRenderSig
+                            ta.notifyDataSetChanged()
+                        }
+                        metaRenderSig != lastTrendingMetaSig -> {
+                            lastTrendingMetaSig = metaRenderSig
+                            if (ta.itemCount > 0) {
+                                ta.notifyItemRangeChanged(0, ta.itemCount, MovieCardAdapter.PAYLOAD_META)
+                            }
                         }
                     }
                 }
@@ -946,8 +952,9 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                     setColor(if (active) Color.parseColor("#22D3EE") else Color.parseColor("#66FFFFFF"))
                 }
                 setOnClickListener {
+                    val target = lastHeroSlides.getOrNull(i) ?: return@setOnClickListener
                     heroIdx = i
-                    renderHeroSlide(lastHeroSlides[i], totalSlides)
+                    renderHeroSlide(target, totalSlides)
                 }
             }
             b.heroDotsContainer.addView(dot)
@@ -957,12 +964,16 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     private fun startHeroAutoRotate() {
         heroTimerJob?.cancel()
         if (lastHeroSlides.size <= 1) return
-        heroTimerJob = viewLifecycleOwner.lifecycleScope.launch {
-            while (true) {
-                delay(7000L)
-                if (lastHeroSlides.size > 1 && headerBinding != null) {
-                    heroIdx = (heroIdx + 1) % lastHeroSlides.size
-                    renderHeroSlide(lastHeroSlides[heroIdx], lastHeroSlides.size)
+        val owner = viewLifecycleOwner
+        heroTimerJob = owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(7000L)
+                    val slides = lastHeroSlides
+                    if (slides.size > 1 && headerBinding != null) {
+                        heroIdx = (heroIdx + 1) % slides.size
+                        renderHeroSlide(slides[heroIdx], slides.size)
+                    }
                 }
             }
         }
