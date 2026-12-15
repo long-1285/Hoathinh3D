@@ -1434,6 +1434,7 @@ object PrefsStore {
         val ts = System.currentTimeMillis()
         val json = exportFullBackup()
         prefs.edit().putString(Keys.CLOUD_BACKUP, json).apply()
+        cachedCloudStats = null
         getUser()?.let { saveUser(it.copy(lastSync = ts)) }
         return ts
     }
@@ -1450,7 +1451,11 @@ object PrefsStore {
         val customSourcesCount: Int
     )
 
+    @Volatile
+    private var cachedCloudStats: CloudSnapshotStats? = null
+
     fun getCloudSnapshotStats(): CloudSnapshotStats? {
+        cachedCloudStats?.let { return it }
         val raw = prefs.getString(Keys.CLOUD_BACKUP, null) ?: return null
         return try {
             val obj = JSONObject(raw)
@@ -1466,7 +1471,7 @@ object PrefsStore {
                     }
                 }
             }
-            CloudSnapshotStats(ts, histCount, favCount, customSrc)
+            CloudSnapshotStats(ts, histCount, favCount, customSrc).also { cachedCloudStats = it }
         } catch (_: Exception) {
             null
         }

@@ -11,7 +11,6 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
@@ -39,7 +38,6 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
-import java.util.Collections
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -224,16 +222,20 @@ object HlsCacheProvider {
     @Volatile
     private var cachedDataSourceFactory: DataSource.Factory? = null
 
-    private val prefetchedStreams: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val prefetchedStreams = com.hoathinh3d.donghua.core.BoundedLruCache<String, Boolean>(64)
     private val hostHeadersMap = com.hoathinh3d.donghua.core.BoundedLruCache<String, Map<String, String>>(64)
+    private val pngTsOffsets = com.hoathinh3d.donghua.core.BoundedLruCache<String, Int>(256)
 
     init {
         com.hoathinh3d.donghua.core.AppCacheRegistry.register { clearAll ->
             if (clearAll) {
                 hostHeadersMap.clear()
                 prefetchedStreams.clear()
+                pngTsOffsets.clear()
             } else {
                 hostHeadersMap.trimToFraction(0.5f)
+                prefetchedStreams.trimToFraction(0.5f)
+                pngTsOffsets.trimToFraction(0.5f)
             }
         }
     }
@@ -263,7 +265,7 @@ object HlsCacheProvider {
         return emptyMap()
     }
 
-    private val streamingOkHttpClient: OkHttpClient by lazy {
+    internal val streamingOkHttpClient: OkHttpClient by lazy {
         val connectSec = if (isUltraLowRamProfile) 8L else 12L
         val readSec = if (isUltraLowRamProfile) 15L else 24L
         HttpClientProvider.okHttpClient.newBuilder()
@@ -386,8 +388,7 @@ object HlsCacheProvider {
             ) {
                 return false
             }
-            val uriStr = uri.toString().lowercase()
-            if (uriStr.contains(".m3u8") || uriStr.contains("/stream-plain")) return true
+            if (pathLow.endsWith(".m3u8") || pathLow.endsWith(".m3u") || pathLow.contains("/stream-plain")) return true
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
                 ?.value?.joinToString(" ")?.lowercase().orEmpty()
             return contentType.contains("mpegurl")
@@ -396,6 +397,8 @@ object HlsCacheProvider {
         private fun shouldInspectSegment(uri: Uri): Boolean {
             val pathLow = uri.path.orEmpty().lowercase()
             if (pathLow.endsWith(".m3u8") ||
+                pathLow.endsWith(".m3u") ||
+                pathLow.contains("/stream-plain") ||
                 pathLow.endsWith(".mp4") ||
                 pathLow.endsWith(".m4s") ||
                 pathLow.endsWith(".aac") ||
@@ -415,7 +418,14 @@ object HlsCacheProvider {
             peekLimit = 0
             filteredPlaylistBytes = null
             filteredPlaylistPos = 0
-            val len = upstream.open(dataSpec)
+            val uriKey = dataSpec.uri.toString()
+            val knownOffset = if (dataSpec.position > 0L) pngTsOffsets.get(uriKey) ?: 0 else 0
+            val upstreamSpec = if (dataSpec.position > 0L && knownOffset > 0) {
+                dataSpec.buildUpon().setPosition(dataSpec.position + knownOffset).build()
+            } else {
+                dataSpec
+            }
+            val len = upstream.open(upstreamSpec)
             if (dataSpec.position == 0L && adBlockEnabled() && isProbablyPlaylist(dataSpec.uri, upstream.responseHeaders)) {
                 val maxPlaylistBytes = 512 * 1024
                 val baos = java.io.ByteArrayOutputStream()
@@ -435,12 +445,12 @@ object HlsCacheProvider {
                 val rawBytes = baos.toByteArray()
                 if (!hitCap && rawBytes.isNotEmpty()) {
                     val text = rawBytes.toString(Charsets.UTF_8)
-                    val trimmedStart = text.trimStart()
+                    val trimmedStart = text.trimStart { it.isWhitespace() || it == '\uFEFF' }
                     if (!trimmedStart.startsWith("#EXTM3U", ignoreCase = true)) {
-                        SourceHealthTracker.recordHostFailure(dataSpec.uri.toString())
+                        SourceHealthTracker.recordHostFailure(uriKey)
                         throw IOException("Invalid HLS playlist response")
                     }
-                    val (cleanText, removedCount) = HlsPlaylistAdFilter.stripAdSegments(text, dataSpec.uri.toString())
+                    val (cleanText, removedCount) = HlsPlaylistAdFilter.stripAdSegments(text, uriKey)
                     val outBytes = if (removedCount > 0) cleanText.toByteArray(Charsets.UTF_8) else rawBytes
                     filteredPlaylistBytes = outBytes
                     filteredPlaylistPos = 0
@@ -468,6 +478,9 @@ object HlsCacheProvider {
                         if (n == C.RESULT_END_OF_INPUT || n <= 0) break
                         filled += n
                         tsOffset = findPngCamouflageTsOffset(buf, filled)
+                    }
+                    if (tsOffset > 0) {
+                        pngTsOffsets.put(uriKey, tsOffset, ttlMs = 30L * 60L * 1000L)
                     }
                     peekPos = tsOffset
                     peekLimit = filled
@@ -594,10 +607,12 @@ object HlsCacheProvider {
      */
     suspend fun prefetchHlsStart(context: Context, streamUrl: String) = withContext(Dispatchers.IO) {
         if (streamUrl.isBlank() || streamUrl.startsWith("file://")) return@withContext
-        if (!streamUrl.contains(".m3u8", ignoreCase = true) && !streamUrl.contains("/stream-plain", ignoreCase = true)) {
+        val pathLow = streamUrl.substringBefore('?').substringBefore('#').lowercase()
+        if (!pathLow.endsWith(".m3u8") && !pathLow.endsWith(".m3u") && !pathLow.contains("/stream-plain")) {
             return@withContext
         }
-        if (!prefetchedStreams.add(streamUrl)) return@withContext
+        if (prefetchedStreams.get(streamUrl) != null) return@withContext
+        prefetchedStreams.put(streamUrl, true, ttlMs = 15L * 60L * 1000L)
 
         runCatching {
             val appCtx = context.applicationContext
@@ -610,7 +625,13 @@ object HlsCacheProvider {
             var mediaText = masterText
             var parsed = HlsOfflineManager.parseM3u8Lines(masterText)
             if (parsed.isMaster && parsed.variants.isNotEmpty()) {
-                mediaUrl = HlsOfflineManager.resolvePlaylistUrl(streamUrl, parsed.variants.last())
+                val presetMaxH = PlayerUtils.maxHeightForQualityPreset(PrefsStore.getSettings().defaultQuality)
+                val maxH = com.hoathinh3d.donghua.core.DeviceProfileResolver.recommendedMaxVideoHeight(
+                    appCtx,
+                    presetMaxH
+                ) ?: 1080
+                val chosenVariant = HlsOfflineManager.pickBestVariant(parsed, maxH) ?: parsed.variants.last()
+                mediaUrl = HlsOfflineManager.resolvePlaylistUrl(streamUrl, chosenVariant)
                 mediaText = readUriTextViaDataSource(dsFactory.createDataSource(), mediaUrl, maxBytes = 512 * 1024)
                 parsed = HlsOfflineManager.parseM3u8Lines(mediaText)
             }
@@ -619,6 +640,8 @@ object HlsCacheProvider {
                 val segUrl = HlsOfflineManager.resolvePlaylistUrl(mediaUrl, segRel)
                 warmSegmentIntoCache(dsFactory.createDataSource(), segUrl, maxBytes = 3 * 1024 * 1024)
             }
+        }.onFailure {
+            prefetchedStreams.remove(streamUrl)
         }
     }
 
@@ -663,7 +686,7 @@ object HlsCacheProvider {
 @OptIn(UnstableApi::class)
 object ExoPlayerStreamHelper {
 
-    fun createHttpDataSourceFactory(videoStream: VideoStream): DefaultHttpDataSource.Factory {
+    fun createHttpDataSourceFactory(videoStream: VideoStream): HttpDataSource.Factory {
         val ua = videoStream.headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
             ?.value?.takeIf { it.isNotBlank() }
@@ -674,12 +697,9 @@ object ExoPlayerStreamHelper {
                 extraProps[k] = v
             }
         }
-        return DefaultHttpDataSource.Factory()
+        return OkHttpDataSource.Factory(HlsCacheProvider.streamingOkHttpClient)
             .setUserAgent(ua)
             .setDefaultRequestProperties(extraProps)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(20_000)
     }
 
     fun buildMediaItem(videoStream: VideoStream): MediaItem {

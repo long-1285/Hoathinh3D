@@ -40,6 +40,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     private var pendingFocusTag: String? = null
     private var lastMobileDetailOpen: Boolean? = null
     private var lastMobileSubtab: SettingsSubtab? = null
+    private var lastSettingsRenderSig: String? = null
 
     private data class MobileSettingsMenuItem(
         val subtab: SettingsSubtab,
@@ -138,7 +139,9 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         b.settingsScroll.setPadding(hPad, topPx, hPad, bottomPx)
     }
 
-    override fun refreshUi() {
+    override fun refreshUi() = renderIfNeeded(force = false)
+
+    private fun renderIfNeeded(force: Boolean) {
         val b = _binding ?: return
         val h = host ?: return
         val st = h.getState()
@@ -155,6 +158,23 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         )
         val (chromeTop, chromeBot) = h.getChromeInsets()
         b.settingsScroll.setPadding(hPad, chromeTop, hPad, chromeBot)
+
+        val renderSig = buildString {
+            append(st.resolvedDevice.name).append('|')
+            append(p.preset.wireValue).append('|').append(p.isDark).append('|')
+            append(st.settingsSubtab.wireValue).append('|').append(st.isSettingsDetailOpen).append('|')
+            append(st.settings).append('|')
+            append(st.sources.joinToString(",") { "${it.id}:${it.enabled}:${it.ping}" }).append('|')
+            append(st.user?.email.orEmpty()).append(':').append(st.user?.name.orEmpty()).append('|')
+            append(st.watchHistory.size).append(':').append(st.favorites.size).append(':').append(st.offlineEpisodes.size)
+        }
+        if (!force && renderSig == lastSettingsRenderSig && b.settingsSubtabContent.childCount > 0) {
+            return
+        }
+        lastSettingsRenderSig = renderSig
+        if (pendingFocusTag == null) {
+            pendingFocusTag = b.root.findFocus()?.tag as? String
+        }
 
         val subtabsRow = b.settingsSubtabsContainer.parent as? View
         val contentLp = b.settingsSubtabContent.layoutParams as? ViewGroup.MarginLayoutParams
@@ -252,7 +272,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             host = h,
             lifecycleScope = viewLifecycleOwner.lifecycleScope,
             container = binding.settingsSubtabContent,
-            onRefreshUi = { refreshUi() },
+            onRefreshUi = { renderIfNeeded(force = true) },
             onSyncCloudNow = { syncCloudNow() },
             onLaunchExportJson = { fileName -> exportJsonLauncher.launch(fileName) },
             onLaunchImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -550,6 +570,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     }
 
     override fun onDestroyView() {
+        lastSettingsRenderSig = null
         _binding = null
         super.onDestroyView()
     }

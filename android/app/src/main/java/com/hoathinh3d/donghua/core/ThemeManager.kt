@@ -533,9 +533,10 @@ object ThemeManager {
                         .scaleY(1.16f)
                         .setDuration(110L)
                         .withEndAction {
+                            val targetScale = (iconView.tag as? Float) ?: 1.0f
                             iconView.animate()
-                                .scaleX(1.0f)
-                                .scaleY(1.0f)
+                                .scaleX(targetScale)
+                                .scaleY(targetScale)
                                 .setDuration(140L)
                                 .start()
                         }
@@ -544,8 +545,9 @@ object ThemeManager {
                 MotionEvent.ACTION_CANCEL -> {
                     v.animate().cancel()
                     iconView.animate().cancel()
+                    val targetScale = (iconView.tag as? Float) ?: 1.0f
                     v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120L).start()
-                    iconView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120L).start()
+                    iconView.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120L).start()
                 }
             }
             false

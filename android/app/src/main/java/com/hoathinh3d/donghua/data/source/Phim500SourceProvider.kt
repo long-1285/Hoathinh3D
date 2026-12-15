@@ -225,7 +225,7 @@ object Phim500SourceProvider : MovieSourceProvider {
         val epCurRaw = o.optString("episode_current")
         val epTotRaw = o.optString("episode_total")
         val epCount = o.optInt("episodes_count", 0)
-        val latestEp = parseEpisodeNumber(epCurRaw, if (epCount > 0) 1 else 1)
+        val latestEp = parseEpisodeNumber(epCurRaw, if (epCount > 0) epCount else 1)
         val totalEp = maxOf(parseEpisodeNumber(epTotRaw, latestEp), latestEp)
 
         val lang = o.optString("language").ifEmpty { o.optString("lang") }.trim()
@@ -613,6 +613,19 @@ object Phim500SourceProvider : MovieSourceProvider {
         val marker = "\"regions\":["
         val idx = nf.indexOf(marker)
         if (idx < 0) return null
+        var brace = idx - 1
+        while (brace >= 0) {
+            if (nf[brace] == '{') {
+                val objStr = extractBalancedJson(nf, brace)
+                if (objStr != null && brace + objStr.length > idx) {
+                    val parsed = runCatching { JSONObject(objStr) }.getOrNull()
+                    if (parsed != null && (parsed.has("regions") || parsed.has("name") || parsed.has("slug"))) {
+                        return parsed
+                    }
+                }
+            }
+            brace--
+        }
         val arrJson = extractBalancedJson(nf, idx + "\"regions\":".length) ?: return null
         return runCatching { JSONObject("{\"regions\":$arrJson}") }.getOrNull()
     }
@@ -890,8 +903,8 @@ object Phim500SourceProvider : MovieSourceProvider {
     suspend fun resolveVideoStream(episode: Episode, context: Context?): VideoStream? {
         val playUrl = episode.playUrl.trim()
         if (playUrl.isBlank()) return null
-        val lower = playUrl.lowercase()
-        if (episode.isDirectStream || lower.contains(".m3u8") || lower.contains(".mp4")) {
+        val pathLow = playUrl.substringBefore('?').substringBefore('#').lowercase()
+        if (episode.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4")) {
             return VideoStream(streamUrl = playUrl, headers = buildStreamHeaders(playUrl))
         }
         val cacheKey = "p500_stream_$playUrl"
@@ -947,8 +960,8 @@ object Phim500SourceProvider : MovieSourceProvider {
             }
         }
 
-        // Fallback cuối: chạy HeadlessWebViewSniffer trực tiếp trên trang xem phim
-        if (context != null && playUrl.startsWith("http", true)) {
+        // Fallback cuối: chỉ sniff trang xem phim nếu chưa trích được iframe embed rõ ràng
+        if (extracted == null && context != null && playUrl.startsWith("http", true)) {
             val sniffed = HeadlessWebViewSniffer.sniffVideoStream(
                 context = context,
                 embedUrl = playUrl,

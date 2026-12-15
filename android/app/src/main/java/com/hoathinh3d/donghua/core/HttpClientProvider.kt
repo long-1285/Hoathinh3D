@@ -109,11 +109,19 @@ object HttpClientProvider {
     }
 
     private val dnsCache = BoundedLruCache<String, List<InetAddress>>(128)
+    private val dohRefreshCooldown = BoundedLruCache<String, Long>(128)
     private val dnsHostLocks = ConcurrentHashMap<String, Any>()
 
     init {
         AppCacheRegistry.register { clearAll ->
-            if (clearAll) dnsCache.clear() else dnsCache.trimToFraction(0.5f)
+            if (clearAll) {
+                dnsCache.clear()
+                dohRefreshCooldown.clear()
+                dnsHostLocks.clear()
+            } else {
+                dnsCache.trimToFraction(0.5f)
+                dohRefreshCooldown.trimToFraction(0.5f)
+            }
         }
     }
 
@@ -139,12 +147,27 @@ object HttpClientProvider {
                 .dns(dohBootstrapDns)
                 .connectTimeout(3500, TimeUnit.MILLISECONDS)
                 .readTimeout(3500, TimeUnit.MILLISECONDS)
+                .callTimeout(4500, TimeUnit.MILLISECONDS)
         ).build()
     }
 
-    private fun isSinkholedOrInvalid(hostname: String, addresses: List<InetAddress>): Boolean {
-        val low = hostname.lowercase(Locale.US)
-        if (low == "localhost" || low == "127.0.0.1" || low == "::1") return false
+    internal fun isNumericIpLiteral(hostname: String): Boolean {
+        val clean = hostname.trim().removePrefix("[").removeSuffix("]")
+        if (clean.isEmpty()) return false
+        if (clean.contains(':')) {
+            return clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+        }
+        val parts = clean.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            val v = part.toIntOrNull() ?: return false
+            v in 0..255
+        }
+    }
+
+    internal fun isSinkholedOrInvalid(hostname: String, addresses: List<InetAddress>): Boolean {
+        val low = hostname.trim().lowercase(Locale.US)
+        if (low == "localhost" || low == "127.0.0.1" || low == "::1" || isNumericIpLiteral(low)) return false
         return addresses.isEmpty() || addresses.all { addr ->
             val raw = addr.address
             val isCgnat = raw.size == 4 && (raw[0].toInt() and 0xFF) == 100 && (raw[1].toInt() and 0xC0) == 64
@@ -219,16 +242,20 @@ object HttpClientProvider {
 
     private val cachedDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            val hostKey = hostname.trim().lowercase(Locale.US)
+            if (isNumericIpLiteral(hostKey)) {
+                return Dns.SYSTEM.lookup(hostname)
+            }
             val now = System.currentTimeMillis()
-            dnsCache.get(hostname, now)?.takeIf { it.isNotEmpty() }?.let { return it }
+            dnsCache.get(hostKey, now)?.takeIf { it.isNotEmpty() }?.let { return it }
 
-            val hostLock = dnsHostLocks.getOrPut(hostname.lowercase(Locale.US)) { Any() }
+            val hostLock = dnsHostLocks.getOrPut(hostKey) { Any() }
             synchronized(hostLock) {
                 val nowLocked = System.currentTimeMillis()
-                dnsCache.get(hostname, nowLocked)?.takeIf { it.isNotEmpty() }?.let { return it }
+                dnsCache.get(hostKey, nowLocked)?.takeIf { it.isNotEmpty() }?.let { return it }
 
                 val sysResolved = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
-                val resolved = if (sysResolved != null && !isSinkholedOrInvalid(hostname, sysResolved)) {
+                val resolved = if (sysResolved != null && !isSinkholedOrInvalid(hostKey, sysResolved)) {
                     sysResolved
                 } else {
                     val doh = resolveViaDoh(hostname)
@@ -240,7 +267,7 @@ object HttpClientProvider {
                     }
                 }
                 if (resolved.isNotEmpty()) {
-                    dnsCache.put(hostname, resolved, ttlMs = 5 * 60_000L, nowMs = nowLocked)
+                    dnsCache.put(hostKey, resolved, ttlMs = 5 * 60_000L, nowMs = nowLocked)
                 }
                 return resolved
             }
@@ -249,6 +276,7 @@ object HttpClientProvider {
 
     internal val dohFirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            if (isNumericIpLiteral(hostname)) return Dns.SYSTEM.lookup(hostname)
             val doh = resolveViaDoh(hostname)
             if (doh.isNotEmpty()) return doh
             return cachedDns.lookup(hostname)
@@ -257,16 +285,24 @@ object HttpClientProvider {
 
     /**
      * Khi kết nối TCP/TLS qua IP của System DNS thất bại (ví dụ ISP trả về IP sinkhole công cộng
-     * hoặc drop gói), xóa cache DNS cũ của host và ép phân giải lại qua DoH.
+     * hoặc drop gói), xóa cache DNS cũ của host và ép phân giải lại qua DoH (cooldown 60s/host).
      */
     fun refreshDnsViaDoh(hostname: String): Boolean {
         val clean = hostname.trim()
-        if (clean.isBlank() || clean.equals("localhost", ignoreCase = true)) return false
-        val hostLock = dnsHostLocks.getOrPut(clean.lowercase(Locale.US)) { Any() }
+        val hostKey = clean.lowercase(Locale.US)
+        if (clean.isBlank() || hostKey == "localhost" || isNumericIpLiteral(hostKey)) return false
+        val now = System.currentTimeMillis()
+        val lastTried = dohRefreshCooldown.get(hostKey, now)
+        if (lastTried != null && now - lastTried < 60_000L) return false
+        val hostLock = dnsHostLocks.getOrPut(hostKey) { Any() }
         return synchronized(hostLock) {
+            val nowLocked = System.currentTimeMillis()
+            val retryLast = dohRefreshCooldown.get(hostKey, nowLocked)
+            if (retryLast != null && nowLocked - retryLast < 60_000L) return false
+            dohRefreshCooldown.put(hostKey, nowLocked, ttlMs = 60_000L, nowMs = nowLocked)
             val doh = resolveViaDoh(clean)
             if (doh.isNotEmpty()) {
-                dnsCache.put(clean, doh, ttlMs = 5 * 60_000L)
+                dnsCache.put(hostKey, doh, ttlMs = 5 * 60_000L, nowMs = nowLocked)
                 true
             } else {
                 false

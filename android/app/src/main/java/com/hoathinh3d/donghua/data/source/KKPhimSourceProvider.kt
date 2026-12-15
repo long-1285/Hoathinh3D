@@ -603,8 +603,8 @@ object KKPhimSourceProvider : MovieSourceProvider {
     suspend fun resolveVideoStream(episode: Episode, context: Context?): VideoStream? {
         val playUrl = episode.playUrl.trim()
         if (playUrl.isBlank()) return null
-        val low = playUrl.lowercase()
-        if (episode.isDirectStream || low.contains(".m3u8") || low.contains(".mp4")) {
+        val pathLow = playUrl.substringBefore('?').substringBefore('#').lowercase()
+        if (episode.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4")) {
             return VideoStream(streamUrl = playUrl, headers = buildStreamHeaders(playUrl, WEB_BASE))
         }
         val cacheKey = "kk_stream_$playUrl"
@@ -645,18 +645,23 @@ object KKPhimSourceProvider : MovieSourceProvider {
     }
 
     private suspend fun fetchPaged(apiUrl: String): PaginatedMovies {
-        return runCatching {
+        return try {
             val json = executeGetWithRetry(apiUrl, accept = "application/json")
-            val parsed = parseMoviesListJson(json)
-            if (parsed.items.isNotEmpty()) parsed
-            else {
+            parseMoviesListJson(json)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            val allowMirrorFallback = apiUrl.contains("phim-moi-cap-nhat") || apiUrl.contains("hoat-hinh")
+            if (!allowMirrorFallback) {
+                PaginatedMovies(emptyList(), 1, 1, 0)
+            } else {
                 val mirrorHtml = runCatching {
                     executeGetWithRetry("$WEB_MIRROR_BASE/danh-sach/hoat-hinh", accept = "text/html", maxAttempts = 1)
                 }.getOrDefault("")
                 val fallback = parseHtmlMovieCards(mirrorHtml, WEB_MIRROR_BASE)
                 PaginatedMovies(fallback, 1, 1, fallback.size)
             }
-        }.getOrDefault(PaginatedMovies(emptyList(), 1, 1, 0))
+        }
     }
 
     // =====================================================================

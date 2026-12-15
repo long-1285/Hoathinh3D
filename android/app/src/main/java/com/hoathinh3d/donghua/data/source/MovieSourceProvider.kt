@@ -128,9 +128,11 @@ data class MovieDetail(
         val mappedGroups = servers.mapNotNull { srv ->
             if (srv.episodes.isEmpty()) return@mapNotNull null
             val eps = srv.episodes.map { ep ->
-                val isDirect = ep.isDirectStream ||
-                    ep.playUrl.contains(".m3u8", ignoreCase = true) ||
-                    ep.playUrl.contains(".mp4", ignoreCase = true)
+                val pathLow = ep.playUrl.substringBefore('?').substringBefore('#').lowercase()
+                val queryLow = ep.playUrl.substringAfter('?', "").lowercase()
+                val isPlayerQueryWrapper = queryLow.contains("url=")
+                val isDirect = !isPlayerQueryWrapper &&
+                    (ep.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4") || pathLow.contains("/stream-plain"))
                 EpisodeItem(
                     name = ep.name,
                     slug = ep.slug,

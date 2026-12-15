@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.URLEncoder
 import java.text.Normalizer
 import kotlin.math.floor
@@ -59,6 +60,18 @@ object YanHh3dNowScraper {
 
     @Volatile
     private var cachedCsrfToken: String = ""
+    private val csrfTokenCache = BoundedLruCache<String, String>(8)
+
+    private val EP_SLUG_PRIORITY_REGEX = Regex("""(?:tap|ep|episode)[-_]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val GENERIC_NUM_REGEX = Regex("""(\d+(?:\.\d+)?)""")
+
+    private fun extractNumericEpisode(epSlug: String, rawTitle: String, fallbackIdx: Int): Double {
+        val candidate = epSlug.ifEmpty { rawTitle }
+        val match = EP_SLUG_PRIORITY_REGEX.find(candidate)
+            ?: GENERIC_NUM_REGEX.find(rawTitle.ifEmpty { epSlug })
+            ?: GENERIC_NUM_REGEX.find(candidate)
+        return match?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: (fallbackIdx + 1).toDouble()
+    }
 
     init {
         AppCacheRegistry.register { clearAll ->
@@ -156,11 +169,12 @@ object YanHh3dNowScraper {
     fun parseDetailMetadata(
         html: String,
         baseUrl: String = YAN_NOW_BASE,
-        fallbackDesc: String = ""
+        fallbackDesc: String = "",
+        preParsedDoc: Document? = null
     ): DetailMetadata {
-        if (html.isBlank()) return DetailMetadata(description = fallbackDesc)
+        if (html.isBlank() && preParsedDoc == null) return DetailMetadata(description = fallbackDesc)
         val cleanBase = baseUrl.trimEnd('/')
-        val doc = Jsoup.parse(html, cleanBase)
+        val doc = preParsedDoc ?: Jsoup.parse(html, cleanBase)
 
         val h1 = doc.selectFirst("h1.film-name, .anisc-detail .film-name")
         val title = h1?.text()?.trim().orEmpty()
@@ -180,7 +194,7 @@ object YanHh3dNowScraper {
         val rawPoster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
             ?.ifBlank { MovieRepository.extractPosterUrl(doc.selectFirst(".film-poster-img"), cleanBase) }
             .orEmpty()
-        val poster = if (rawPoster.startsWith("http", true)) rawPoster else ""
+        val poster = MovieRepository.normalizePosterUrl(rawPoster, cleanBase)
 
         var status = ""
         var year = 0
@@ -585,7 +599,7 @@ object YanHh3dNowScraper {
                     wpSources = listOf(WpSourceRef(cleanBase, 0, rawHref, sourceName)),
                     studio = "$sourceName • $quality",
                     latestEp = tickMeta?.latestEp ?: 1,
-                    totalEp = tickMeta?.totalEp ?: maxOf(tickMeta?.latestEp ?: 1, 1),
+                    totalEp = tickMeta?.totalEp ?: 0,
                     rating = 9.9,
                     views = "BXH #$rank",
                     viewsNum = (1000 - (rank - 1)).toDouble(),
@@ -703,18 +717,21 @@ object YanHh3dNowScraper {
 
         return try {
             for (attempt in 0..1) {
-                if (cachedCsrfToken.isBlank() || attempt > 0) {
+                var csrf = csrfTokenCache.get(cleanBase) ?: cachedCsrfToken
+                if (csrf.isBlank() || attempt > 0) {
                     fetchHtmlAndCaptureSession(cleanBase, bypassCache = attempt > 0)
+                    csrf = csrfTokenCache.get(cleanBase) ?: cachedCsrfToken
                 }
-                if (cachedCsrfToken.isBlank()) return emptyList()
+                if (csrf.isBlank()) return emptyList()
 
                 val (code, raw) = YanHh3dNowSourceProvider.postAjaxForm(
                     url = "$cleanBase/ajax/sever/load-lich-chieu",
                     formParams = mapOf("days" to dayParam),
-                    csrfToken = cachedCsrfToken,
+                    csrfToken = csrf,
                     referer = "$cleanBase/"
                 )
                 if ((code == 419 || code == 403) && attempt == 0) {
+                    csrfTokenCache.remove(cleanBase)
                     cachedCsrfToken = ""
                     continue
                 }
@@ -754,9 +771,16 @@ object YanHh3dNowScraper {
                 bypassCache = bypassCache,
                 timeoutMs = 8500L
             )
-            val csrf = Regex("""<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.getOrNull(1).orEmpty()
-            if (csrf.isNotBlank()) cachedCsrfToken = csrf
+            val csrf = runCatching {
+                Jsoup.parse(html).selectFirst("meta[name=csrf-token]")?.attr("content")?.trim()
+            }.getOrNull().orEmpty().ifBlank {
+                Regex("""<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
+            }
+            if (csrf.isNotBlank()) {
+                cachedCsrfToken = csrf
+                csrfTokenCache.put(cleanBase, csrf, CACHE_TTL_MS)
+            }
             if (html.isNotEmpty()) {
                 homeHtmlCache.put(cleanBase, html, HOME_HTML_SHARED_TTL_MS)
             }
@@ -835,8 +859,7 @@ object YanHh3dNowScraper {
 
             val rawTitle = a.attr("title").ifBlank { a.selectFirst(".ep-name")?.text().orEmpty() }
                 .ifBlank { a.text() }.trim()
-            val numMatch = Regex("""(\d+(?:\.\d+)?)""").find(epSlug.ifEmpty { rawTitle })
-            val epNum = numMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: (list.size + 1).toDouble()
+            val epNum = extractNumericEpisode(epSlug, rawTitle, list.size)
             val displayName = when {
                 epSlug.contains("full", ignoreCase = true) -> "Full"
                 rawTitle.startsWith("Tập", ignoreCase = true) -> rawTitle
@@ -910,14 +933,21 @@ object YanHh3dNowScraper {
         primaryBtns: List<WatchServerBtn>,
         fetchWatchHtml: suspend (String) -> String
     ): List<WatchServerBtn> {
+        val normPrimary = migrateLegacyDomainUrl(primarySampleUrl).trimEnd('/')
+        if (primaryBtns.any { isDirectNativeServer(it) } &&
+            tab.episodes.any { migrateLegacyDomainUrl(it.wpPageUrl.orEmpty()).trimEnd('/') == normPrimary }
+        ) {
+            return primaryBtns
+        }
         val candidates = pickSampleEpisodeUrlsForTab(tab)
         if (candidates.isEmpty()) return primaryBtns
         var firstNonEmpty: List<WatchServerBtn> = emptyList()
         for (sampleEpUrl in candidates) {
-            val btns = if (sampleEpUrl == primarySampleUrl) {
+            val normSample = migrateLegacyDomainUrl(sampleEpUrl).trimEnd('/')
+            val btns = if (normSample == normPrimary) {
                 primaryBtns
             } else {
-                runCatching {
+                watchButtonsCache.get(sampleEpUrl)?.takeIf { it.isNotEmpty() } ?: runCatching {
                     val fetched = parseWatchButtons(fetchWatchHtml(sampleEpUrl)).sortedBy { serverPriorityScore(it) }
                     if (fetched.isNotEmpty()) {
                         watchButtonsCache.put(sampleEpUrl, fetched, WATCH_BTNS_CACHE_TTL_MS)
@@ -1000,7 +1030,7 @@ object YanHh3dNowScraper {
                 YanHh3dNowSourceProvider.fetchPageHtml(targetDetailUrl, referer = "$cleanBase/", timeoutMs = 7500L)
             }
             val doc = Jsoup.parse(detailHtml, cleanBase)
-            val meta = parseDetailMetadata(detailHtml, cleanBase, fallbackDesc)
+            val meta = parseDetailMetadata(detailHtml, cleanBase, fallbackDesc, preParsedDoc = doc)
             val description = meta.description
             val poster = meta.posterUrl.ifBlank { null }
 
@@ -1084,8 +1114,7 @@ object YanHh3dNowScraper {
                                 episodes = tab.episodes.map { ep ->
                                     ep.copy(
                                         wpServerType = "now:${btn.name}",
-                                        wpServerSv = if (isHlsCapable) "hls" else "embed",
-                                        linkEmbed = if (ep.wpPageUrl == tab.episodes.lastOrNull()?.wpPageUrl && !isHlsCapable) btn.dataSrc else ""
+                                        wpServerSv = if (isHlsCapable) "hls" else "embed"
                                     )
                                 }
                             )
@@ -1196,26 +1225,26 @@ object YanHh3dNowScraper {
     ): StreamResult {
         if (watchPageUrl.isBlank()) return StreamResult()
         val normalizedWatchUrl = migrateLegacyDomainUrl(watchPageUrl)
+        val cleanRefBase = migrateLegacyDomainUrl(refererBase).trimEnd('/')
         val btnName = serverKey.removePrefix("now:")
         val cacheKey = "now_stream_${normalizedWatchUrl}_$btnName"
         getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotBlank()) return it }
 
         return try {
             val btns = watchButtonsCache.get(normalizedWatchUrl)?.takeIf { it.isNotEmpty() } ?: run {
-                val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(normalizedWatchUrl, referer = "$refererBase/", timeoutMs = 7500L)
+                val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(normalizedWatchUrl, referer = "$cleanRefBase/", timeoutMs = 7500L)
                 parseWatchButtons(watchHtml).sortedBy { serverPriorityScore(it) }.also { parsed ->
                     if (parsed.isNotEmpty()) {
                         watchButtonsCache.put(normalizedWatchUrl, parsed, WATCH_BTNS_CACHE_TTL_MS)
                     }
                 }
             }
-            val chosen = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) || it.label.equals(btnName, ignoreCase = true) }
-                ?: btns.firstOrNull()
-                ?: return StreamResult()
+            val exactBtn = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) || it.label.equals(btnName, ignoreCase = true) }
+            val chosen = exactBtn ?: btns.firstOrNull() ?: return StreamResult()
 
             var result = resolveDataSrc(chosen.dataSrc, normalizedWatchUrl, context = context)
-            // Chỉ fallback sang nút khác khi đang chọn chế độ AUTO; tránh đánh tráo URL của máy chủ đích danh
-            if (result.linkM3u8.isBlank() && btnName.equals("AUTO", ignoreCase = true)) {
+            // Fallback sang nút native khác khi chọn AUTO hoặc nút yêu cầu không có ở tập này
+            if (result.linkM3u8.isBlank() && (btnName.equals("AUTO", ignoreCase = true) || exactBtn == null)) {
                 for (alt in btns) {
                     if (alt.dataSrc == chosen.dataSrc || !isDirectNativeServer(alt)) continue
                     val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
@@ -1223,26 +1252,6 @@ object YanHh3dNowScraper {
                         result = altRes
                         break
                     }
-                }
-            }
-            if (result.linkM3u8.isBlank() && context != null && !isDirectNativeServer(chosen)) {
-                val sniffed = runCatching {
-                    HeadlessWebViewSniffer.sniffVideoStream(
-                        context = context,
-                        embedUrl = chosen.dataSrc,
-                        refererUrl = normalizedWatchUrl,
-                        adBlock = true,
-                        timeoutMs = 6000L
-                    )
-                }.getOrNull()
-                if (sniffed != null && sniffed.streamUrl.isNotBlank()) {
-                    result = StreamResult(
-                        linkEmbed = chosen.dataSrc,
-                        linkM3u8 = sniffed.streamUrl,
-                        headers = sniffed.headers,
-                        subtitleUrl = sniffed.subtitleUrl,
-                        storyboardUrl = sniffed.storyboardUrl
-                    )
                 }
             }
             if (result.linkM3u8.isNotBlank()) {
@@ -1264,8 +1273,14 @@ object YanHh3dNowScraper {
         context: Context? = null
     ): StreamResult {
         val low = dataSrc.lowercase()
+        val pathLow = low.substringBefore('?').substringBefore('#')
         return when {
-            low.endsWith(".mp4") -> StreamResult(
+            pathLow.endsWith(".mp4") -> StreamResult(
+                linkEmbed = dataSrc,
+                linkM3u8 = dataSrc,
+                headers = YanHh3dNowSourceProvider.buildStreamHeaders(dataSrc, refererUrl)
+            )
+            !isStreamRptHost(low) && pathLow.endsWith(".m3u8") && !HtmlStreamExtractor.isEncryptedEmbedHost(low) -> StreamResult(
                 linkEmbed = dataSrc,
                 linkM3u8 = dataSrc,
                 headers = YanHh3dNowSourceProvider.buildStreamHeaders(dataSrc, refererUrl)
@@ -1282,7 +1297,7 @@ object YanHh3dNowScraper {
                         headers = YanHh3dNowSourceProvider.buildStreamHeaders(mp4, dataSrc)
                     )
                 } else {
-                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
+                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context, preloadedHtml = html)
                 }
             }
             isStreamRptHost(low) || low.contains(".m3u8") -> {
@@ -1303,7 +1318,7 @@ object YanHh3dNowScraper {
                         headers = YanHh3dNowSourceProvider.buildStreamHeaders(directM3u8, dataSrc)
                     )
                 } else {
-                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)
+                    YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context, preloadedHtml = body)
                 }
             }
             else -> YanHh3dNowSourceProvider.resolveEmbedWithFallback(dataSrc, refererUrl, context)

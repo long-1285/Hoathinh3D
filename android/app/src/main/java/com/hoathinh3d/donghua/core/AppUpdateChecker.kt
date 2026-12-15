@@ -10,6 +10,7 @@ import com.hoathinh3d.donghua.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -377,6 +378,7 @@ object AppUpdateChecker {
         }
         val base = HttpClientProvider.okHttpClient.newBuilder()
             .cache(null)
+            .connectionPool(ConnectionPool(2, 1, TimeUnit.MINUTES))
             .dispatcher(otaDispatcher)
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)

@@ -2,6 +2,7 @@ package com.hoathinh3d.donghua
 
 import com.hoathinh3d.donghua.data.source.YanHh3dScraper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +35,18 @@ class YanHh3dScraperTest {
         assertNotNull(trailerMeta)
         assertEquals(0, trailerMeta!!.totalEp)
         assertTrue(trailerMeta.isOngoingHint)
+
+        val completedHoan = YanHh3dScraper.parseTickRateBadge("52/52 HOÀN")
+        assertNotNull(completedHoan)
+        assertEquals(52, completedHoan!!.latestEp)
+        assertEquals(52, completedHoan.totalEp)
+        assertTrue(completedHoan.isCompletedHint)
+
+        val legendOngoing = YanHh3dScraper.parseTickRateBadge("LEGEND 12/24")
+        assertNotNull(legendOngoing)
+        assertEquals(12, legendOngoing!!.latestEp)
+        assertEquals(24, legendOngoing.totalEp)
+        assertFalse(legendOngoing.isCompletedHint)
     }
 
     @Test

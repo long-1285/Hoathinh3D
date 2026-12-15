@@ -272,7 +272,6 @@ object SettingsUiKit {
         val row = cardContainer(ctx, p, 14f, isCard = true).apply {
             orientation = if (stackVertically) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = if (stackVertically) Gravity.START else Gravity.CENTER_VERTICAL
-            isClickable = true
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -350,6 +349,7 @@ object SettingsUiKit {
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             }
         }
+        row.setOnClickListener { spinner.performClick() }
         row.addView(spinner)
         return row
     }
@@ -483,18 +483,26 @@ class SourcesSettingsTabController {
                 isMeasuringPings = true
                 tc.onRefreshUi()
                 tc.lifecycleScope.launch {
+                    var didRefresh = false
                     try {
-                        val updated = st.sources.map { src ->
+                        val measuredPairs = st.sources.map { src ->
                             async {
                                 val ms = HttpClientProvider.measureLatencyMs(src.url)
-                                src.copy(ping = if (ms > 0) "${ms}ms" else "Lỗi")
+                                src.id to (if (ms > 0) "${ms}ms" else "Lỗi")
                             }
-                        }.awaitAll()
+                        }.awaitAll().toMap()
+                        val updated = PrefsStore.getSources().map { src ->
+                            val pingLabel = measuredPairs[src.id]
+                            if (pingLabel != null) src.copy(ping = pingLabel) else src
+                        }
                         PrefsStore.saveSources(updated)
+                        isMeasuringPings = false
                         h.refreshSources()
+                        didRefresh = true
                         h.showToast("Đã cập nhật độ trễ (Ping) cho toàn bộ máy chủ!")
                     } finally {
                         isMeasuringPings = false
+                        if (!didRefresh) tc.onRefreshUi()
                     }
                 }
             }
@@ -686,7 +694,11 @@ class BackupSettingsTabController {
             tc.lifecycleScope.launch {
                 AppCacheCleanupManager.clearRamCaches(ctx)
                 val ok = withContext(Dispatchers.IO) {
-                    AppCacheCleanupManager.clearDiskCachesBlocking(ctx, keepPendingUpdateApk = false)
+                    AppCacheCleanupManager.clearDiskCachesBlocking(
+                        ctx,
+                        keepPendingUpdateApk = false,
+                        excludeLiveCacheDirs = true
+                    )
                 }
                 h.showToast(if (ok) "Đã dọn sạch toàn bộ Cache & bộ nhớ đệm!" else "Không thể dọn cache")
                 tc.onRefreshUi()
@@ -796,6 +808,11 @@ class BackupSettingsTabController {
                         h.showToast("Hãy kết nối Wi-Fi để bật phát đồng bộ LAN!")
                         return@launch
                     }
+                    val hostAct = ctx as? android.app.Activity
+                    if (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed)) {
+                        LanSyncManager.stopLanSyncServer()
+                        return@launch
+                    }
                     AlertDialog.Builder(ctx)
                         .setTitle("Đang phát đồng bộ qua Wi-Fi LAN")
                         .setMessage(
@@ -877,83 +894,87 @@ class BackupSettingsTabController {
                 dialog.setOnDismissListener { scanJob.cancel() }
             },
             SettingsUiKit.styledButton(ctx, "Tạo & Copy Mã", p, false) {
-                val code = PrefsStore.exportCompactSyncCode()
-                val copied = runCatching {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
-                        true
-                    } else false
-                }.getOrDefault(false)
-                if (copied) {
-                    h.showToast("Đã sao chép Mã Đồng Bộ (${code.length} ký tự)!")
-                } else {
-                    h.showToast("Đã tạo Mã Đồng Bộ (${code.length} ký tự)!")
-                }
-                val isTv = st.resolvedDevice == ResolvedDeviceProfile.TV
-                val box = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    val pad = ThemeManager.dp(ctx, 16f)
-                    setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
-                }
-                box.addView(
-                    TextView(ctx).apply {
-                        text = "${if (copied) "Đã tự động sao chép vào bộ nhớ tạm." else "Hãy sao chép hoặc chia sẻ mã dưới đây:"}\n" +
-                            "Gồm ${st.watchHistory.size} lịch sử • ${st.favorites.size} yêu thích • ${code.length} ký tự"
-                        textSize = 12f
-                        setTextColor(Color.parseColor("#475569"))
+                tc.lifecycleScope.launch {
+                    val code = withContext(Dispatchers.IO) { PrefsStore.exportCompactSyncCode() }
+                    val hostAct = ctx as? android.app.Activity
+                    if (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed)) return@launch
+                    val copied = runCatching {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
+                            true
+                        } else false
+                    }.getOrDefault(false)
+                    if (copied) {
+                        h.showToast("Đã sao chép Mã Đồng Bộ (${code.length} ký tự)!")
+                    } else {
+                        h.showToast("Đã tạo Mã Đồng Bộ (${code.length} ký tự)!")
                     }
-                )
-                val dialogBoxBg = GradientDrawable().apply {
-                    cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
-                    setColor(Color.parseColor("#0F172A"))
-                    setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.accentFrom)
-                }
-                val codePreview = EditText(ctx).apply {
-                    setText(code)
-                    minLines = 3
-                    maxLines = 6
-                    textSize = 11.5f
-                    setTextIsSelectable(!isTv)
-                    keyListener = null
-                    isFocusable = !isTv
-                    background = dialogBoxBg
-                    val ep = ThemeManager.dp(ctx, 10f)
-                    setPadding(ep, ep, ep, ep)
-                    setTextColor(Color.parseColor("#F8FAFC"))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
-                }
-                box.addView(codePreview)
-                val dialog = AlertDialog.Builder(ctx)
-                    .setTitle("Mã Đồng Bộ Dữ Liệu")
-                    .setView(box)
-                    .setNegativeButton("Đóng", null)
-                    .setNeutralButton("Chia sẻ mã") { _, _ ->
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu")
-                            putExtra(Intent.EXTRA_TEXT, code)
+                    val isTv = st.resolvedDevice == ResolvedDeviceProfile.TV
+                    val box = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        val pad = ThemeManager.dp(ctx, 16f)
+                        setPadding(pad, pad, pad, ThemeManager.dp(ctx, 8f))
+                    }
+                    box.addView(
+                        TextView(ctx).apply {
+                            text = "${if (copied) "Đã tự động sao chép vào bộ nhớ tạm." else "Hãy sao chép hoặc chia sẻ mã dưới đây:"}\n" +
+                                "Gồm ${st.watchHistory.size} lịch sử • ${st.favorites.size} yêu thích • ${code.length} ký tự"
+                            textSize = 12f
+                            setTextColor(Color.parseColor("#475569"))
                         }
-                        runCatching {
-                            tc.onStartActivity(Intent.createChooser(shareIntent, "Chia sẻ Mã Đồng Bộ"))
-                        }.onFailure {
-                            h.showToast("Không mở được hộp thoại chia sẻ, hãy bấm Copy lại!")
+                    )
+                    val dialogBoxBg = GradientDrawable().apply {
+                        cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
+                        setColor(Color.parseColor("#0F172A"))
+                        setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.accentFrom)
+                    }
+                    val codePreview = EditText(ctx).apply {
+                        setText(code)
+                        minLines = 3
+                        maxLines = 6
+                        textSize = 11.5f
+                        setTextIsSelectable(!isTv)
+                        keyListener = null
+                        isFocusable = !isTv
+                        background = dialogBoxBg
+                        val ep = ThemeManager.dp(ctx, 10f)
+                        setPadding(ep, ep, ep, ep)
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = ThemeManager.dp(ctx, 8f) }
+                    }
+                    box.addView(codePreview)
+                    val dialog = AlertDialog.Builder(ctx)
+                        .setTitle("Mã Đồng Bộ Dữ Liệu")
+                        .setView(box)
+                        .setNegativeButton("Đóng", null)
+                        .setNeutralButton("Chia sẻ mã") { _, _ ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu")
+                                putExtra(Intent.EXTRA_TEXT, code)
+                            }
+                            runCatching {
+                                tc.onStartActivity(Intent.createChooser(shareIntent, "Chia sẻ Mã Đồng Bộ"))
+                            }.onFailure {
+                                h.showToast("Không mở được hộp thoại chia sẻ, hãy bấm Copy lại!")
+                            }
                         }
+                        .setPositiveButton("Copy lại") { _, _ ->
+                            val okCopy = runCatching {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
+                                cm != null
+                            }.getOrDefault(false)
+                            h.showToast(if (okCopy) "Đã copy Mã Đồng Bộ (${code.length} ký tự)!" else "Không truy cập được Clipboard!")
+                        }
+                        .show()
+                    if (isTv) {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
                     }
-                    .setPositiveButton("Copy lại") { _, _ ->
-                        val okCopy = runCatching {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("HH3D Sync Code", code))
-                            cm != null
-                        }.getOrDefault(false)
-                        h.showToast(if (okCopy) "Đã copy Mã Đồng Bộ (${code.length} ký tự)!" else "Không truy cập được Clipboard!")
-                    }
-                    .show()
-                if (isTv) {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
                 }
             },
             SettingsUiKit.styledButton(ctx, "Nhập Mã Đồng Bộ", p, false) {
@@ -1045,13 +1066,15 @@ class BackupSettingsTabController {
                         h.showToast("Vui lòng dán mã đồng bộ HH3D1:...!")
                         return@setOnClickListener
                     }
-                    val ok = PrefsStore.importCompactSyncCode(raw)
-                    if (ok) {
-                        dialog.dismiss()
-                        h.reloadAllPersistedState()
-                        h.showToast("Đã nhập dữ liệu từ Mã Đồng Bộ thành công!")
-                    } else {
-                        h.showToast("Mã đồng bộ không hợp lệ hoặc bị thiếu ký tự!")
+                    tc.lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) { PrefsStore.importCompactSyncCode(raw) }
+                        if (ok) {
+                            if (dialog.isShowing) dialog.dismiss()
+                            h.reloadAllPersistedState()
+                            h.showToast("Đã nhập dữ liệu từ Mã Đồng Bộ thành công!")
+                        } else {
+                            h.showToast("Mã đồng bộ không hợp lệ hoặc bị thiếu ký tự!")
+                        }
                     }
                 }
             }
@@ -1092,33 +1115,37 @@ class BackupSettingsTabController {
                     tc.onSyncCloudNow()
                 },
                 SettingsUiKit.styledButton(ctx, "✉ Gửi mã qua Email", p, false) {
-                    val code = PrefsStore.exportCompactSyncCode()
-                    runCatching {
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("HH3D Email Sync Code", code))
-                    }
-                    val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
-                        data = Uri.parse("mailto:${Uri.encode(user.email)}")
-                        putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu (${user.email})")
-                        putExtra(
-                            Intent.EXTRA_TEXT,
-                            "Tài khoản: ${user.name} (${user.email})\n" +
-                                "Dữ liệu: ${st.watchHistory.size} lịch sử, ${st.favorites.size} yêu thích.\n" +
-                                "Dán mã sau vào HoatHinh3D -> Cài đặt -> 5. Cập nhật & Sao lưu -> Nhập Mã Đồng Bộ:\n\n$code"
-                        )
-                    }
-                    runCatching { tc.onStartActivity(mailIntent) }
-                        .onFailure {
-                            h.showToast("Đã copy mã đồng bộ cho ${user.email} (${code.length} ký tự)!")
+                    tc.lifecycleScope.launch {
+                        val code = withContext(Dispatchers.IO) { PrefsStore.exportCompactSyncCode() }
+                        runCatching {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("HH3D Email Sync Code", code))
                         }
+                        val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                            data = Uri.parse("mailto:${Uri.encode(user.email)}")
+                            putExtra(Intent.EXTRA_SUBJECT, "[HoatHinh3D] Mã đồng bộ dữ liệu (${user.email})")
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Tài khoản: ${user.name} (${user.email})\n" +
+                                    "Dữ liệu: ${st.watchHistory.size} lịch sử, ${st.favorites.size} yêu thích.\n" +
+                                    "Dán mã sau vào HoatHinh3D -> Cài đặt -> 5. Cập nhật & Sao lưu -> Nhập Mã Đồng Bộ:\n\n$code"
+                            )
+                        }
+                        runCatching { tc.onStartActivity(mailIntent) }
+                            .onFailure {
+                                h.showToast("Đã copy mã đồng bộ cho ${user.email} (${code.length} ký tự)!")
+                            }
+                    }
                 },
                 SettingsUiKit.styledButton(ctx, "📥 Khôi phục", p, false) {
-                    val ok = PrefsStore.restoreCloudSnapshot()
-                    if (!ok) {
-                        h.showToast("Chưa có bản sao lưu Email nào trên máy!")
-                    } else {
-                        h.reloadAllPersistedState()
-                        h.showToast("Đã khôi phục dữ liệu đồng bộ cho ${user.email}!")
+                    tc.lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) { PrefsStore.restoreCloudSnapshot() }
+                        if (!ok) {
+                            h.showToast("Chưa có bản sao lưu Email nào trên máy!")
+                        } else {
+                            h.reloadAllPersistedState()
+                            h.showToast("Đã khôi phục dữ liệu đồng bộ cho ${user.email}!")
+                        }
                     }
                 },
                 SettingsUiKit.styledButton(ctx, "✏ Đổi Email", p, false) { h.openGoogleLoginDialog() },
@@ -1133,9 +1160,12 @@ class BackupSettingsTabController {
                 if (snapStats != null) {
                     add(
                         SettingsUiKit.styledButton(ctx, "📥 Khôi phục bản lưu", p, false) {
-                            if (PrefsStore.restoreCloudSnapshot()) {
-                                h.reloadAllPersistedState()
-                                h.showToast("Đã khôi phục bản sao lưu!")
+                            tc.lifecycleScope.launch {
+                                val ok = withContext(Dispatchers.IO) { PrefsStore.restoreCloudSnapshot() }
+                                if (ok) {
+                                    h.reloadAllPersistedState()
+                                    h.showToast("Đã khôi phục bản sao lưu!")
+                                }
                             }
                         }
                     )

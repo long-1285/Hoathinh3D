@@ -1,6 +1,7 @@
 package com.hoathinh3d.donghua.core
 
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
+import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
 import com.hoathinh3d.donghua.data.source.Phim500SourceProvider
 import com.hoathinh3d.donghua.data.source.YanHh3dEeSourceProvider
@@ -146,11 +147,12 @@ object RemoteSourceConfig {
             val prevHost = extractHost(prevUrl)
             val nextHost = extractHost(normUrl)
             if (prevHost.isNotBlank() && nextHost.isNotBlank() && prevHost != nextHost) {
-                mergedAliases[prevHost] = normUrl
-                mergedAliases["www.$prevHost"] = normUrl
+                val barePrevHost = prevHost.removePrefix("www.")
+                mergedAliases[barePrevHost] = normUrl
+                mergedAliases["www.$barePrevHost"] = normUrl
                 // Chuyển tiếp cả các alias cũ đang trỏ tới host cũ sang host mới
                 for ((aliasHost, aliasTarget) in mergedAliases.toMap()) {
-                    if (extractHost(aliasTarget) == prevHost) {
+                    if (extractHost(aliasTarget).removePrefix("www.") == barePrevHost) {
                         mergedAliases[aliasHost] = normUrl
                     }
                 }
@@ -191,6 +193,8 @@ object RemoteSourceConfig {
 
         val kkphim = domains["KKPhim"] ?: DEFAULT_KKPHIM_WEB_BASE
         KKPhimSourceProvider.updateBaseUrl(kkphim)
+
+        MovieRepository.clearCache()
     }
 
     fun currentDomainsSnapshot(): Map<String, String> = activeDomains
@@ -223,27 +227,27 @@ object RemoteSourceConfig {
 
     fun isYanNowUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        val host = extractHost(url)
+        val host = extractHost(url).removePrefix("www.")
         if (host.isBlank()) return false
-        val activeNowHost = extractHost(YanHh3dNowScraper.YAN_NOW_BASE)
+        val activeNowHost = extractHost(YanHh3dNowScraper.YAN_NOW_BASE).removePrefix("www.")
         if (host == activeNowHost || host == "yanhh3d.you" || host == "yanhh3d.now" || host.endsWith(".yanhh3d.now")) {
             return true
         }
-        val mapped = activeAliases[host] ?: return false
-        val mappedHost = extractHost(mapped)
+        val mapped = activeAliases[host] ?: activeAliases["www.$host"] ?: return false
+        val mappedHost = extractHost(mapped).removePrefix("www.")
         return mappedHost == activeNowHost || mappedHost == "yanhh3d.you"
     }
 
     fun isYanEeUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        val host = extractHost(url)
+        val host = extractHost(url).removePrefix("www.")
         if (host.isBlank()) return false
-        val activeEeHost = extractHost(YanHh3dScraper.YAN_BASE)
+        val activeEeHost = extractHost(YanHh3dScraper.YAN_BASE).removePrefix("www.")
         if (host == activeEeHost || host == "yanhh3d.ee" || host == "yanhh3d.tv") {
             return true
         }
-        val mapped = activeAliases[host] ?: return false
-        val mappedHost = extractHost(mapped)
+        val mapped = activeAliases[host] ?: activeAliases["www.$host"] ?: return false
+        val mappedHost = extractHost(mapped).removePrefix("www.")
         return mappedHost == activeEeHost || mappedHost == "yanhh3d.ee"
     }
 }

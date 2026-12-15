@@ -48,16 +48,19 @@ data class EpisodeRangeSlice(
 object PlayerUtils {
     const val EP_PAGE_SIZE = 50
     val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    private val EP_NUM_REGEX = Regex("""(\d+(?:\.\d+)?)""")
+    private val EP_RANGE_REGEX = Regex("""(\d+)\s*[-–]\s*(\d+)""")
 
     fun descendingEpisodeDisplayIndices(episodes: List<EpisodeItem>, fallbackCount: Int): List<Int> {
         if (episodes.isEmpty()) {
             val total = fallbackCount.coerceAtLeast(1)
             return (total - 1 downTo 0).toList()
         }
+        val nums = IntArray(episodes.size) { idx -> extractEpisodeNumber(episodes[idx], idx) }
         return episodes.indices.sortedWith(
             Comparator { a, b ->
-                val epB = extractEpisodeNumber(episodes[b], b)
-                val epA = extractEpisodeNumber(episodes[a], a)
+                val epB = nums[b]
+                val epA = nums[a]
                 if (epB != epA) epB - epA else b - a
             }
         )
@@ -98,27 +101,25 @@ object PlayerUtils {
     fun extractEpisodeNumber(ep: EpisodeItem?, fallbackIdx: Int): Int {
         if (ep == null) return fallbackIdx + 1
         val target = ep.slug.ifEmpty { ep.name }
-        val m = Regex("""(\d+(?:\.\d+)?)""").find(target)
+        val m = EP_NUM_REGEX.find(target)
         val parsed = m?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toInt()
         return if (parsed != null && parsed > 0) parsed else fallbackIdx + 1
     }
 
     fun findEpisodeIdxByNumber(episodes: List<EpisodeItem>, targetEpNum: Int): Int {
         if (episodes.isEmpty()) return (targetEpNum - 1).coerceAtLeast(0)
-        val exactIdx = episodes.indexOfFirst { ep ->
-            val idx = episodes.indexOf(ep)
-            extractEpisodeNumber(ep, idx) == targetEpNum
+        for (idx in episodes.indices) {
+            if (extractEpisodeNumber(episodes[idx], idx) == targetEpNum) return idx
         }
-        if (exactIdx >= 0) return exactIdx
         // Hỗ trợ tập gộp như "Tập 21-25" / "tap-21-25" khi đối chiếu từ nguồn tách lẻ từng tập
-        val rangeIdx = episodes.indexOfFirst { ep ->
+        for (idx in episodes.indices) {
+            val ep = episodes[idx]
             val target = ep.slug.ifEmpty { ep.name }
-            val m = Regex("""(\d+)\s*[-–]\s*(\d+)""").find(target) ?: return@indexOfFirst false
-            val start = m.groupValues[1].toIntOrNull() ?: return@indexOfFirst false
-            val end = m.groupValues[2].toIntOrNull() ?: return@indexOfFirst false
-            targetEpNum in minOf(start, end)..maxOf(start, end)
+            val m = EP_RANGE_REGEX.find(target) ?: continue
+            val start = m.groupValues[1].toIntOrNull() ?: continue
+            val end = m.groupValues[2].toIntOrNull() ?: continue
+            if (targetEpNum in minOf(start, end)..maxOf(start, end)) return idx
         }
-        if (rangeIdx >= 0) return rangeIdx
         return (targetEpNum - 1).coerceIn(0, episodes.size - 1)
     }
 
@@ -464,7 +465,7 @@ class ZeroDelaySeekCoalescer(
         val isRapidRepeat = (now - lastTriggerMs) <= rapidWindowMs || hasPending
         lastTriggerMs = now
 
-        val basePos = if (hasPending) pendingTargetMs else currentPosMs
+        val basePos = if (isRapidRepeat) pendingTargetMs else currentPosMs
         val clampedDuration = if (durationMs > 0L) durationMs else Long.MAX_VALUE
         val target = (basePos + deltaMs).coerceIn(0L, clampedDuration)
 

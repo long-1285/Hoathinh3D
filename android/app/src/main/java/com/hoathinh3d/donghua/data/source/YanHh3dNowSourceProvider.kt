@@ -407,8 +407,8 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         }
         if (detailHtml.isBlank()) return null
 
-        val meta = YanHh3dNowScraper.parseDetailMetadata(detailHtml, YAN_NOW_BASE)
         val doc = Jsoup.parse(detailHtml, YAN_NOW_BASE)
+        val meta = YanHh3dNowScraper.parseDetailMetadata(detailHtml, YAN_NOW_BASE, preParsedDoc = doc)
         val resolvedSlug = targetUrl.trimEnd('/').substringAfterLast('/')
         val watchHref = doc.select("a[href]").mapNotNull { a ->
             val h = a.absUrl("href")
@@ -489,8 +489,8 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
         val raw = episode.playUrl.trim()
         if (raw.isBlank()) return null
 
-        val low = raw.lowercase()
-        if (episode.isDirectStream || low.contains(".m3u8") || low.contains(".mp4")) {
+        val pathLow = raw.substringBefore('?').substringBefore('#').lowercase()
+        if (episode.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4")) {
             return VideoStream(streamUrl = raw, headers = buildStreamHeaders(raw, "$YAN_NOW_BASE/"))
         }
 
@@ -522,12 +522,13 @@ object YanHh3dNowSourceProvider : MovieSourceProvider {
     internal suspend fun resolveEmbedWithFallback(
         embedUrl: String,
         refererUrl: String,
-        context: Context?
+        context: Context?,
+        preloadedHtml: String? = null
     ): StreamResult {
         val cacheKey = "now_embed_stream_${embedUrl}_$refererUrl"
         httpHelper.getCached<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotBlank()) return it }
 
-        val html = runCatching {
+        val html = preloadedHtml?.takeIf { it.isNotBlank() } ?: runCatching {
             fetchPageHtml(embedUrl, referer = refererUrl, timeoutMs = 7000L)
         }.getOrNull().orEmpty()
 

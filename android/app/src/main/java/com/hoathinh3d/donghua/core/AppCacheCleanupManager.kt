@@ -86,7 +86,11 @@ object AppCacheCleanupManager {
         runCatching { HlsCacheProvider.release() }
     }
 
-    fun clearDiskCachesBlocking(context: Context, keepPendingUpdateApk: Boolean = preserveUpdateApk): Boolean {
+    fun clearDiskCachesBlocking(
+        context: Context,
+        keepPendingUpdateApk: Boolean = preserveUpdateApk,
+        excludeLiveCacheDirs: Boolean = false
+    ): Boolean {
         if (!isCleaningDisk.compareAndSet(false, true)) return true
         val appCtx = context.applicationContext
         return try {
@@ -98,7 +102,12 @@ object AppCacheCleanupManager {
             if (!keepPendingUpdateApk) {
                 runCatching { AppUpdateChecker.cleanupOldUpdates(appCtx) }
             }
-            cleanupCacheDirectories(appCtx.cacheDir, appCtx.externalCacheDir, keepPendingUpdateApk)
+            cleanupCacheDirectories(
+                appCtx.cacheDir,
+                appCtx.externalCacheDir,
+                keepPendingUpdateApk,
+                excludeLiveCacheDirs = excludeLiveCacheDirs
+            )
             clearPendingFlag(appCtx)
             true
         } catch (_: Throwable) {
@@ -111,22 +120,32 @@ object AppCacheCleanupManager {
     internal fun cleanupCacheDirectories(
         cacheDir: File?,
         externalCacheDir: File?,
-        keepPendingUpdateApk: Boolean
+        keepPendingUpdateApk: Boolean,
+        excludeLiveCacheDirs: Boolean = false
     ) {
-        purgeDirectoryChildren(cacheDir, preserveUpdatesDir = keepPendingUpdateApk)
+        purgeDirectoryChildren(cacheDir, preserveUpdatesDir = keepPendingUpdateApk, excludeLiveCacheDirs = excludeLiveCacheDirs)
         if (externalCacheDir != null &&
             (cacheDir == null || externalCacheDir.absolutePath != cacheDir.absolutePath)
         ) {
-            purgeDirectoryChildren(externalCacheDir, preserveUpdatesDir = keepPendingUpdateApk)
+            purgeDirectoryChildren(externalCacheDir, preserveUpdatesDir = keepPendingUpdateApk, excludeLiveCacheDirs = excludeLiveCacheDirs)
         }
     }
 
-    private fun purgeDirectoryChildren(dir: File?, preserveUpdatesDir: Boolean) {
+    private fun purgeDirectoryChildren(
+        dir: File?,
+        preserveUpdatesDir: Boolean,
+        excludeLiveCacheDirs: Boolean = false
+    ) {
         if (dir == null || !dir.exists() || !dir.isDirectory) return
         val children = dir.listFiles() ?: return
         for (child in children) {
             val name = child.name
             if (preserveUpdatesDir && name.equals("updates", ignoreCase = true)) {
+                continue
+            }
+            if (excludeLiveCacheDirs &&
+                (name.equals("http_cache", ignoreCase = true) || name.equals("image_manager_disk_cache", ignoreCase = true))
+            ) {
                 continue
             }
             runCatching {

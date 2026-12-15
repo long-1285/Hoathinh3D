@@ -35,10 +35,12 @@ object HtmlStreamExtractor {
         if (url.isBlank()) return false
         // streamfree.vip /hls/... trả về container mã hóa #ENC-AESGCM, KHÔNG phải #EXTM3U thuần cho ExoPlayer
         if (isEncryptedEmbedHost(url)) return false
-        val low = url.lowercase()
-        return low.contains(".m3u8") ||
-            low.contains("playlist.m3u8") ||
-            (low.contains("/hls/") && low.contains("m3u8"))
+        val pathLow = url.substringBefore('?').substringBefore('#').lowercase()
+        val queryLow = url.substringAfter('?', "").lowercase()
+        if (queryLow.contains("url=")) return false
+        return pathLow.endsWith(".m3u8") ||
+            pathLow.endsWith(".m3u") ||
+            pathLow.contains("/stream-plain")
     }
 
     fun resolveBaseReferer(embedUrl: String, refererUrl: String?): String {
@@ -147,8 +149,8 @@ object HtmlStreamExtractor {
             .map { it.groupValues[1] }
             .firstOrNull { !isAdHost(it) }
 
-        val resolvedUrl = signedMaster?.takeIf { it.isNotBlank() }
-            ?: constructedMaster?.takeIf { it.isNotBlank() }
+        val resolvedUrl = signedMaster?.takeIf { it.isNotBlank() && !isAdHost(it) && !isEncryptedEmbedHost(it) }
+            ?: constructedMaster?.takeIf { it.isNotBlank() && !isAdHost(it) && !isEncryptedEmbedHost(it) }
             ?: genericM3u8?.takeIf { it.isNotBlank() }
             ?: genericMp4?.takeIf { it.isNotBlank() }
             ?: return null

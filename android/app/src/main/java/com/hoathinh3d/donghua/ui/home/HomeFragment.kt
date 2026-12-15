@@ -76,6 +76,7 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     private var lastTvMetaSig: String? = null
     private var lastTrendingThemeSig: String? = null
     private var lastTrendingMetaSig: String? = null
+    private var lastContinueThemeSig: String? = null
     private var lastCatalogThemeSig: String? = null
     private var lastCatalogMetaSig: String? = null
     private var lastGenreBarKey: String? = null
@@ -402,15 +403,21 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             b.txtContinueHeading.setTextColor(p.textMain)
             b.btnContinueClear.setTextColor(p.textMuted)
             b.btnContinueClear.background = ThemeManager.navTabDrawable(ctx, p, false, 10f)
-            continueAdapter?.apply {
-                palette = p
-                isTvMode = isTv
-                reducedMotion = DeviceProfileResolver.shouldUseReducedMotion(
+            continueAdapter?.let { ca ->
+                ca.palette = p
+                ca.isTvMode = isTv
+                ca.reducedMotion = DeviceProfileResolver.shouldUseReducedMotion(
                     requireContext(),
                     st.resolvedDevice,
                     st.settings.reducedMotion
                 )
-                submitList(continueList.take(8))
+                ca.submitList(continueList.take(8)) {
+                    if (_binding == null) return@submitList
+                    if (themeRenderSig != lastContinueThemeSig) {
+                        lastContinueThemeSig = themeRenderSig
+                        ca.notifyDataSetChanged()
+                    }
+                }
             }
         } else {
             b.continuePanel.visibility = View.GONE
@@ -504,7 +511,7 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                     header.addView(hintTv)
 
                     val rowAdapter = MovieCardAdapter(
-                        fixedWidthDp = 176,
+                        fixedWidthDp = 172,
                         onSelect = { h.openMovieDetail(it) },
                         onToggleFavorite = { h.toggleFavorite(it.id) }
                     ).apply {
@@ -743,17 +750,7 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             audioFilter = st.catalogAudioFilter,
             statusFilter = st.catalogStatusFilter
         )
-        val totalAll = CatalogQueryEngine.filterAndSort(
-            allMovies = st.allMovies,
-            activeGenreMovies = null,
-            remoteSearchResults = st.remoteSearchResults,
-            selectedGenre = st.selectedGenre,
-            searchQuery = st.searchQuery,
-            audioFilter = st.catalogAudioFilter,
-            sortMode = st.catalogSortMode,
-            statusFilter = st.catalogStatusFilter,
-            searchSourceFilter = null
-        ).size
+        val totalAll = hits.sumOf { it.second }.takeIf { it > 0 } ?: lastFilteredCount
 
         val twoCol = st.resolvedDevice != ResolvedDeviceProfile.MOBILE
         val sig = "${p.preset.wireValue}_${p.isDark}_${p.glassOpacityPct}_${twoCol}_${st.searchSourceFilter}_${totalAll}_${hits.joinToString(",") { "${it.first}:${it.second}" }}"
@@ -1122,7 +1119,9 @@ class HomeFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         lastSkeletonKey = null
         lastTvCarouselsKey = null
         lastHeroSlidesKey = null
+        sharedTvCardPool.clear()
         lastHeroImgUrl = null
+        lastContinueThemeSig = null
         lastTrendingThemeSig = null
         lastTrendingMetaSig = null
         lastCatalogThemeSig = null

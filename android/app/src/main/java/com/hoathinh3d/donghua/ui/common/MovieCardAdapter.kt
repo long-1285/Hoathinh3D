@@ -85,7 +85,10 @@ class MovieCardAdapter(
                     setColor(rankColor)
                 }
             }
-            b.txtRankBadge.background = bg.constantState?.newDrawable()?.mutate() ?: bg
+            if (b.txtRankBadge.tag != rankBucket) {
+                b.txtRankBadge.tag = rankBucket
+                b.txtRankBadge.background = bg.constantState?.newDrawable()?.mutate() ?: bg
+            }
         } else {
             b.txtRankBadge.visibility = View.GONE
         }
@@ -266,15 +269,21 @@ class MovieCardAdapter(
         b.txtMovieViews.text = "👁 ${movie.views}"
         b.txtMovieStudio.text = movie.studio
         b.txtQualityBadge.text = movie.quality
-        b.txtQualityBadge.background = cachedQualityBg?.constantState?.newDrawable()?.mutate() ?: cachedQualityBg
+        if (b.txtQualityBadge.background == null) {
+            b.txtQualityBadge.background = cachedQualityBg?.constantState?.newDrawable()?.mutate() ?: cachedQualityBg
+        }
         b.txtEpBadge.text = if (movie.totalEp > 0) {
             "Tập ${movie.latestEp}/${movie.totalEp}"
         } else {
             "Tập ${movie.latestEp}"
         }
-        b.txtEpBadge.background = cachedEpBg?.constantState?.newDrawable()?.mutate() ?: cachedEpBg
+        if (b.txtEpBadge.background == null) {
+            b.txtEpBadge.background = cachedEpBg?.constantState?.newDrawable()?.mutate() ?: cachedEpBg
+        }
         b.txtRatingBadge.text = "★ ${movie.rating}"
-        b.txtRatingBadge.background = cachedRatingBg?.constantState?.newDrawable()?.mutate() ?: cachedRatingBg
+        if (b.txtRatingBadge.background == null) {
+            b.txtRatingBadge.background = cachedRatingBg?.constantState?.newDrawable()?.mutate() ?: cachedRatingBg
+        }
 
         b.btnFavHeart.setBackgroundColor(Color.TRANSPARENT)
         bindMetaOnly(b, movie, position)

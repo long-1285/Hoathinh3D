@@ -183,7 +183,7 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
             return@coroutineScope feed
         }
 
-        val homeHtmlTask = async { runCatching { fetchPageHtml("$YAN_EE_BASE/") }.getOrDefault("") }
+        val homeHtmlTask = async { YanHh3dScraper.fetchHomePageHtmlCached(YAN_EE_BASE) }
         val latestTask = async { YanHh3dScraper.fetchMovies(YAN_EE_BASE, SOURCE_NAME, page = 1, perPage = 24) }
         val completedTask = async { YanHh3dScraper.fetchMovies(YAN_EE_BASE, SOURCE_NAME, page = 1, perPage = 18, statusId = 12) }
 
@@ -483,8 +483,8 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
     suspend fun resolveVideoStream(episode: Episode, context: Context?): VideoStream? {
         val raw = episode.playUrl.trim()
         if (raw.isBlank()) return null
-        val low = raw.lowercase()
-        if (episode.isDirectStream || low.contains(".m3u8") || low.contains(".mp4")) {
+        val pathLow = raw.substringBefore('?').substringBefore('#').lowercase()
+        if (episode.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4")) {
             return VideoStream(streamUrl = raw, headers = buildStreamHeaders(raw, "$YAN_EE_BASE/"))
         }
 

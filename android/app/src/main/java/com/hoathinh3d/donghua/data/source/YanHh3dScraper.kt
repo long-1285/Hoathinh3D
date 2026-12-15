@@ -13,6 +13,8 @@ import com.hoathinh3d.donghua.data.model.WpSourceRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.jsoup.Jsoup
 import java.net.URLEncoder
@@ -26,6 +28,11 @@ object YanHh3dScraper {
         categoryMaps.clear()
     }
     private const val CACHE_TTL_MS = 2L * 60L * 60L * 1000L
+    private const val STREAM_CACHE_TTL_MS = 6L * 60L * 1000L
+    private const val HOME_PAGE_CACHE_TTL_MS = 60_000L
+    private val homeMetaMutex = Mutex()
+    private val END_WORD_REGEX = Regex("""\bEND\b""", RegexOption.IGNORE_CASE)
+    private val EP_SLUG_PRIORITY_REGEX = Regex("""(?:tap|ep|episode)[-_]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
 
     private val wpCache = BoundedLruCache<String, Any>(48)
     private val categoryMaps = BoundedLruCache<String, Map<Int, String>>(12)
@@ -46,8 +53,8 @@ object YanHh3dScraper {
         return wpCache.get(key) as? T
     }
 
-    private fun setCache(key: String, value: Any) {
-        wpCache.put(key, value, CACHE_TTL_MS)
+    private fun setCache(key: String, value: Any, ttlMs: Long = CACHE_TTL_MS) {
+        wpCache.put(key, value, ttlMs)
     }
 
     fun decodeHtmlEntities(str: String?): String {
@@ -128,36 +135,38 @@ object YanHh3dScraper {
                 isOngoingHint = true
             )
         }
-        if (stripped.contains("FULL", ignoreCase = true) ||
+        val hasCompletedWord = stripped.contains("FULL", ignoreCase = true) ||
             stripped.contains("HOÀN", ignoreCase = true) ||
-            stripped.contains("END", ignoreCase = true)
-        ) {
-            return YanHomeEpisodeMeta(
-                latestEp = 1,
-                totalEp = 1,
-                quality = quality ?: "Full HD",
-                isCompletedHint = true,
-                isOngoingHint = false
-            )
-        }
+            END_WORD_REGEX.containsMatchIn(stripped)
         val ratioMatch = Regex("""(\d+)\s*/\s*(\d+)""").find(stripped)
         if (ratioMatch != null) {
             val latestEp = ratioMatch.groupValues[1].toIntOrNull() ?: 0
             val rawTotal = ratioMatch.groupValues[2].toIntOrNull() ?: 0
             if (latestEp > 0) {
                 val totalEp = maxOf(latestEp, rawTotal)
-                val completed = rawTotal > 0 && latestEp >= totalEp
+                val completed = hasCompletedWord || (rawTotal > 0 && latestEp >= totalEp)
                 return YanHomeEpisodeMeta(
                     latestEp = latestEp,
                     totalEp = totalEp,
-                    quality = quality,
+                    quality = quality ?: if (hasCompletedWord) "Full HD" else null,
                     isCompletedHint = completed,
                     isOngoingHint = !completed
                 )
             }
         }
         val nums = Regex("\\d+").findAll(stripped).mapNotNull { it.value.toIntOrNull() }.toList()
-        if (nums.isEmpty()) return null
+        if (nums.isEmpty()) {
+            if (hasCompletedWord) {
+                return YanHomeEpisodeMeta(
+                    latestEp = 1,
+                    totalEp = 1,
+                    quality = quality ?: "Full HD",
+                    isCompletedHint = true,
+                    isOngoingHint = false
+                )
+            }
+            return null
+        }
         val latestEp = nums[0]
         if (latestEp <= 0) return null
         val hasUnknownTotalMarker = stripped.contains("/...") ||
@@ -217,38 +226,53 @@ object YanHh3dScraper {
         return metaMap
     }
 
+    suspend fun fetchHomePageHtmlCached(baseUrl: String = YAN_BASE): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        val key = "wp_home_html_$cleanBase"
+        getCache<String>(key)?.takeIf { it.isNotBlank() }?.let { return it }
+        return runCatching {
+            YanHh3dEeSourceProvider.fetchPageHtml("$cleanBase/", referer = "$cleanBase/", timeoutMs = 7500L).also {
+                if (it.isNotBlank()) setCache(key, it, HOME_PAGE_CACHE_TTL_MS)
+            }
+        }.getOrDefault("")
+    }
+
     suspend fun fetchHomeEpisodeMeta(baseUrl: String = YAN_BASE): Map<String, YanHomeEpisodeMeta> {
-        val cacheKey = "wp_home_ep_meta_v2_$baseUrl"
+        val cleanBase = baseUrl.trimEnd('/')
+        val cacheKey = "wp_home_ep_meta_v2_$cleanBase"
         getCache<Map<String, YanHomeEpisodeMeta>>(cacheKey)?.let { return it }
-        return try {
-            coroutineScope {
-                val homeDeferred = async {
-                    runCatching {
-                        YanHh3dEeSourceProvider.fetchPageHtml("$baseUrl/", referer = "$baseUrl/", timeoutMs = 7500L)
-                    }.getOrDefault("")
-                }
-                val latestDeferred = async {
-                    runCatching {
-                        YanHh3dEeSourceProvider.fetchPageHtml("$baseUrl/yanhh3d-moi-cap-nhat", referer = "$baseUrl/", timeoutMs = 7500L)
-                    }.getOrDefault("")
-                }
-                val merged = LinkedHashMap<String, YanHomeEpisodeMeta>()
-                for (html in listOf(homeDeferred.await(), latestDeferred.await())) {
-                    if (html.isBlank()) continue
-                    parseHomeEpisodeMetaHtml(html).forEach { (slug, meta) ->
-                        val prev = merged[slug]
-                        if (prev == null || meta.latestEp > prev.latestEp) {
-                            merged[slug] = meta
+        return homeMetaMutex.withLock {
+            getCache<Map<String, YanHomeEpisodeMeta>>(cacheKey)?.let { return@withLock it }
+            try {
+                coroutineScope {
+                    val homeDeferred = async { fetchHomePageHtmlCached(cleanBase) }
+                    val latestDeferred = async {
+                        runCatching {
+                            YanHh3dEeSourceProvider.fetchPageHtml("$cleanBase/yanhh3d-moi-cap-nhat", referer = "$cleanBase/", timeoutMs = 7500L)
+                        }.getOrDefault("")
+                    }
+                    val merged = LinkedHashMap<String, YanHomeEpisodeMeta>()
+                    for (html in listOf(homeDeferred.await(), latestDeferred.await())) {
+                        if (html.isBlank()) continue
+                        parseHomeEpisodeMetaHtml(html).forEach { (slug, meta) ->
+                            val prev = merged[slug]
+                            if (prev == null || meta.latestEp > prev.latestEp) {
+                                merged[slug] = meta
+                            }
                         }
                     }
+                    if (merged.isNotEmpty()) {
+                        setCache(cacheKey, merged, HOME_PAGE_CACHE_TTL_MS)
+                    } else {
+                        setCache(cacheKey, emptyMap<String, YanHomeEpisodeMeta>(), 15_000L)
+                    }
+                    merged
                 }
-                if (merged.isNotEmpty()) setCache(cacheKey, merged)
-                merged
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                emptyMap()
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            emptyMap()
         }
     }
 
@@ -441,8 +465,12 @@ object YanHh3dScraper {
                         )
                     }.getOrNull()
                 }
-                val catsJson = catsDeferred.await()?.let { JSONArray(it) }
-                val statusJson = statusDeferred.await()?.let { JSONArray(it) }
+                val catsJson = catsDeferred.await()?.let { raw ->
+                    if (raw.trimStart().startsWith("[")) runCatching { JSONArray(raw) }.getOrNull() else null
+                }
+                val statusJson = statusDeferred.await()?.let { raw ->
+                    if (raw.trimStart().startsWith("[")) runCatching { JSONArray(raw) }.getOrNull() else null
+                }
 
                 var totalMovies = 0
                 val statusItems = mutableListOf<GenreItem>()
@@ -718,7 +746,7 @@ object YanHh3dScraper {
                 )
             }
             val epMetaDeferred = async {
-                if (isYan) fetchHomeEpisodeMeta(baseUrl) else emptyMap()
+                if (isYan && search.isNullOrBlank()) fetchHomeEpisodeMeta(baseUrl) else emptyMap()
             }
 
             val resp = postsDeferred.await()
@@ -751,7 +779,7 @@ object YanHh3dScraper {
                     ?.optString("source_url")
                 val poster = medLarge?.takeIf { it.isNotBlank() }
                     ?: featured?.optString("source_url")?.takeIf { it.isNotBlank() }
-                    ?: "https://yanhh3d.ee/wp-content/uploads/2025/04/Tien-Nghich-300x450.webp"
+                    ?: ""
 
                 val genres = mutableListOf<String>()
                 val catsArr = p.optJSONArray("categories")
@@ -894,7 +922,10 @@ object YanHh3dScraper {
                     val key = "${svAttr}_${normalizedEpSlug.ifEmpty { href }}"
                     if (!seen.add(key)) continue
 
-                    val numMatch = Regex("""(\d+(?:\.\d+)?)""").find(normalizedEpSlug.ifEmpty { rawText })
+                    val epNumCandidate = normalizedEpSlug.ifEmpty { rawText }
+                    val numMatch = EP_SLUG_PRIORITY_REGEX.find(epNumCandidate)
+                        ?: Regex("""(\d+(?:\.\d+)?)""").find(rawText.ifEmpty { normalizedEpSlug })
+                        ?: Regex("""(\d+(?:\.\d+)?)""").find(epNumCandidate)
                     val epNum = numMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: (eps.size + 1).toDouble()
                     eps.add(
                         ParsedEpEntry(
@@ -1048,6 +1079,9 @@ object YanHh3dScraper {
             ).find(detailHtml)?.groupValues?.getOrNull(1)
         val latest = maxOf(highestEp, tickParsed?.latestEp ?: 0)
         val total = maxOf(highestEp, tickParsed?.totalEp ?: 0)
+        val sampleEpHref = parsedEps
+            .lastOrNull { !YanHh3dNowScraper.isTrailerLabelOrSlug(it.name, it.epSlug) }
+            ?.href ?: parsedEps.last().href
         return MovieDetailResult(
             serverGroups = serverGroups,
             description = description,
@@ -1056,7 +1090,7 @@ object YanHh3dScraper {
             latestEp = latest,
             title = parsedTitle,
             genres = parsedGenres
-        ) to parsedEps.last().href
+        ) to sampleEpHref
     }
 
     suspend fun fetchMovieDetail(
@@ -1078,19 +1112,20 @@ object YanHh3dScraper {
             // Fetch real server variants from latest episode page (and fallback to first episode if incomplete)
             val servers = try {
                 fun parseServersFromEpHtml(epHtml: String): List<Pair<String, String>> {
-                    val btnRegex = Regex(
-                        """<span[^>]+class=["'][^"']*btn3dsv[^"']*["'][^>]*data-type=["']([^"']+)["'][^>]*>([\s\S]*?)</span>""",
-                        RegexOption.IGNORE_CASE
-                    )
-                    val foundBtn = btnRegex.findAll(epHtml).map {
-                        it.groupValues[1] to decodeHtmlEntities(it.groupValues[2])
-                    }.distinctBy { it.first }.toList()
-                    if (foundBtn.isNotEmpty()) return foundBtn
-                    return Regex("""<span[^>]+data-type=["']([^"']+)["'][^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
-                        .findAll(epHtml)
-                        .map { it.groupValues[1] to decodeHtmlEntities(it.groupValues[2]) }
+                    val doc = Jsoup.parse(epHtml)
+                    val foundBtn = doc.select(".btn3dsv[data-type], span[data-type].btn3dsv")
+                        .mapNotNull { el ->
+                            val type = el.attr("data-type").trim()
+                            if (type.isBlank()) null else type to decodeHtmlEntities(el.text())
+                        }
                         .distinctBy { it.first }
-                        .toList()
+                    if (foundBtn.isNotEmpty()) return foundBtn
+                    return doc.select("span[data-type]")
+                        .mapNotNull { el ->
+                            val type = el.attr("data-type").trim()
+                            if (type.isBlank()) null else type to decodeHtmlEntities(el.text())
+                        }
+                        .distinctBy { it.first }
                 }
 
                 val epHtml = YanHh3dEeSourceProvider.fetchPageHtml(sampleEpHref, referer = targetUrl)
@@ -1147,8 +1182,11 @@ object YanHh3dScraper {
         } else if (iframeSrc.startsWith("/")) {
             iframeSrc = "$cleanBase$iframeSrc"
         }
-        val directM3u8 = Regex("""(https?://[^"'\s]+\.m3u8[^"'\s]*)""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.getOrNull(1) ?: ""
+        val directM3u8 = HtmlStreamExtractor.extractM3u8FromHtml(html)
+            ?: Regex("""(https?://[^"'\s]+\.m3u8[^"'\s]*)""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)
+                ?.takeIf { !HtmlStreamExtractor.isAdHost(it) && !HtmlStreamExtractor.isEncryptedEmbedHost(it) }
+            ?: ""
         return StreamResult(linkEmbed = iframeSrc, linkM3u8 = directM3u8)
     }
 
@@ -1199,8 +1237,8 @@ object YanHh3dScraper {
                 )
             }
         }
-        if (out.linkEmbed.isNotEmpty() || out.linkM3u8.isNotEmpty()) {
-            setCache(cacheKey, out)
+        if (out.linkM3u8.isNotBlank()) {
+            setCache(cacheKey, out, STREAM_CACHE_TTL_MS)
         }
         return out
     }

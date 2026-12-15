@@ -100,6 +100,7 @@ class MainViewModel : ViewModel() {
     private var loadMoreJob: Job? = null
     private var prefetchJob: Job? = null
     private var realtimeTrendingJob: Job? = null
+    private var favCheckJob: Job? = null
     var lastRealtimeSyncMs: Long = 0L
 
     fun initIfNeeded(deviceResolver: (String?) -> ResolvedDeviceProfile): Boolean {
@@ -270,6 +271,7 @@ class MainViewModel : ViewModel() {
             }
             val nowMs = System.currentTimeMillis()
             _state.update { st ->
+                if (st.activeSourceId != sourceId) return@update st
                 var next = st
                 if (freshTop10.isNotEmpty() && freshTop10 != st.trendingTop10) {
                     next = next.copy(trendingTop10 = freshTop10)
@@ -288,7 +290,9 @@ class MainViewModel : ViewModel() {
                 }
                 next
             }
-            onGenresRefreshed?.invoke()
+            if (_state.value.activeSourceId == sourceId) {
+                onGenresRefreshed?.invoke()
+            }
         }
     }
 
@@ -411,8 +415,12 @@ class MainViewModel : ViewModel() {
             val freshCats = runCatching {
                 MovieRepository.fetchCategoriesForSource(srcId, forceRefresh = true)
             }.getOrDefault(emptyList())
+            if (_state.value.activeSourceId != srcId) return@launch
             if (freshCats.isNotEmpty()) {
-                _state.update { it.copy(genres = freshCats, genresLastSyncAtMs = System.currentTimeMillis()) }
+                _state.update { st ->
+                    if (st.activeSourceId != srcId) st
+                    else st.copy(genres = freshCats, genresLastSyncAtMs = System.currentTimeMillis())
+                }
             }
             val nowState = _state.value
             val selectedObj = nowState.genres.firstOrNull { it.id == nowState.selectedGenre }
@@ -420,9 +428,10 @@ class MainViewModel : ViewModel() {
                 val freshPage = runCatching {
                     MovieRepository.fetchGenrePage(srcId, selectedObj, 1, 30, forceRefresh = true)
                 }.getOrNull()
-                if (freshPage != null && freshPage.movies.isNotEmpty()) {
-                    _state.update {
-                        it.copy(
+                if (freshPage != null && freshPage.movies.isNotEmpty() && _state.value.activeSourceId == srcId) {
+                    _state.update { st ->
+                        if (st.activeSourceId != srcId || st.selectedGenre != nowState.selectedGenre) st
+                        else st.copy(
                             activeGenreMovies = freshPage.movies,
                             genrePage = freshPage.page,
                             genreTotalPages = freshPage.totalPages
@@ -430,7 +439,9 @@ class MainViewModel : ViewModel() {
                     }
                 }
             }
-            onDone(srcName)
+            if (_state.value.activeSourceId == srcId) {
+                onDone(srcName)
+            }
         }
     }
 
@@ -438,6 +449,7 @@ class MainViewModel : ViewModel() {
         val cur = _state.value
         if (cur.catalogStatusFilter == filter) return
         statusFilterJob?.cancel()
+        loadMoreJob?.cancel()
         if (filter == CatalogStatusFilter.ALL) {
             _state.update {
                 it.copy(
@@ -445,7 +457,8 @@ class MainViewModel : ViewModel() {
                     statusCatalogMovies = null,
                     statusPage = 1,
                     statusTotalPages = 1,
-                    isLoadingGenre = false
+                    isLoadingGenre = false,
+                    isLoadingMore = false
                 )
             }
             return
@@ -456,7 +469,8 @@ class MainViewModel : ViewModel() {
                 statusCatalogMovies = null,
                 statusPage = 1,
                 statusTotalPages = 1,
-                isLoadingGenre = it.selectedGenre == "Tất cả"
+                isLoadingGenre = it.selectedGenre == "Tất cả",
+                isLoadingMore = false
             )
         }
         if (cur.selectedGenre != "Tất cả") return
@@ -572,7 +586,7 @@ class MainViewModel : ViewModel() {
                             st.selectedGenre != snapshotGenre ||
                             st.catalogStatusFilter != snapshotStatus
                         ) {
-                            st
+                            st.copy(isLoadingMore = false)
                         } else {
                             val merged = MovieRepository.mergeCatalogPages(st.statusCatalogMovies.orEmpty(), pageRes.movies)
                             val newTotalPages = if (pageRes.movies.isNotEmpty()) {
@@ -589,8 +603,9 @@ class MainViewModel : ViewModel() {
                 } else if (snapshotGenre == "Tất cả") {
                     val pageRes = MovieRepository.fetchDonghuaPage(nextPage, 30, snapshotSourceId)
                     _state.update { st ->
-                        if (st.activeSourceId != snapshotSourceId || st.selectedGenre != snapshotGenre) st
-                        else {
+                        if (st.activeSourceId != snapshotSourceId || st.selectedGenre != snapshotGenre) {
+                            st.copy(isLoadingMore = false)
+                        } else {
                             val merged = MovieRepository.mergeCatalogPages(st.allMovies, pageRes.movies)
                             val newTotalPages = if (pageRes.movies.isNotEmpty()) {
                                 maxOf(st.catalogTotalPages, pageRes.totalPages)
@@ -611,8 +626,9 @@ class MainViewModel : ViewModel() {
                     }
                     val pageRes = MovieRepository.fetchGenrePage(snapshotSourceId, genreObj, nextPage, 30)
                     _state.update { st ->
-                        if (st.activeSourceId != snapshotSourceId || st.selectedGenre != snapshotGenre) st
-                        else {
+                        if (st.activeSourceId != snapshotSourceId || st.selectedGenre != snapshotGenre) {
+                            st.copy(isLoadingMore = false)
+                        } else {
                             val merged = MovieRepository.mergeCatalogPages(st.activeGenreMovies.orEmpty(), pageRes.movies)
                             val newTotalPages = if (pageRes.movies.isNotEmpty()) {
                                 maxOf(st.genreTotalPages, pageRes.totalPages)
@@ -637,6 +653,7 @@ class MainViewModel : ViewModel() {
         val sourceChanged = _state.value.activeSourceId != sourceId
         feedJob?.cancel()
         prefetchJob?.cancel()
+        realtimeTrendingJob?.cancel()
         genreJob?.cancel()
         loadMoreJob?.cancel()
         statusFilterJob?.cancel()
@@ -730,9 +747,9 @@ class MainViewModel : ViewModel() {
 
     fun checkFavoritesNewEpisodes(onToast: (String) -> Unit) {
         val cur = _state.value
-        if (cur.favorites.isEmpty()) return
+        if (cur.favorites.isEmpty() || cur.isCheckingFavUpdates || favCheckJob?.isActive == true) return
         _state.update { it.copy(isCheckingFavUpdates = true) }
-        viewModelScope.launch {
+        favCheckJob = viewModelScope.launch {
             try {
                 val knownPool = cur.allMovies +
                     cur.trendingTop10 +

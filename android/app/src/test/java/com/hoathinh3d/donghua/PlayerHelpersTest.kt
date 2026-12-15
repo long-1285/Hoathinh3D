@@ -72,6 +72,28 @@ class PlayerHelpersTest {
     }
 
     @Test
+    fun zeroDelaySeekCoalescer_rapidSecondPressAccumulatesEvenIfCurrentPosNotAdvancedYet() {
+        var clock = 1000L
+        val committed = mutableListOf<Long>()
+        val previews = mutableListOf<Pair<Long, Long>>()
+        val coalescer = ZeroDelaySeekCoalescer(
+            rapidWindowMs = 150L,
+            coalesceDelayMs = 100L,
+            clockMs = { clock },
+            onPreview = { target, delta -> previews.add(target to delta) },
+            onCommitSeek = { target -> committed.add(target) }
+        )
+
+        coalescer.seekBy(10_000L, 20_000L, 120_000L)
+        clock = 1080L
+        // Even if ExoPlayer still reports currentPosMs = 20_000L before frame settles, rapid second tap must advance to 40_000L
+        coalescer.seekBy(10_000L, 20_000L, 120_000L)
+        assertEquals(1, committed.size)
+        assertEquals(40_000L to 20_000L, previews.last())
+        coalescer.release()
+    }
+
+    @Test
     fun subtitleOffsetHelper_shiftsSrtAndVttAndClampsAtZero() {
         val srt = """
             1

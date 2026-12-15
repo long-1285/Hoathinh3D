@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity(), AppHost {
     private var lastSourceTriggerView: View? = null
     private var pendingInstallManifest: com.hoathinh3d.donghua.core.UpdateManifest? = null
     private var activeUpdateProgressDialog: AlertDialog? = null
+    private var otaDownloadJob: kotlinx.coroutines.Job? = null
 
     private val voiceSearchLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -786,6 +787,7 @@ class MainActivity : AppCompatActivity(), AppHost {
             icon.background = ThemeManager.navFeatureIconDrawable(this, p, featCol, active = active, radiusDp = 12f)
             icon.imageTintList = ThemeManager.tintColorState(if (active) Color.WHITE else featCol)
             val restScale = if (active) 1.04f else 1.0f
+            icon.tag = restScale
             icon.scaleX = restScale
             icon.scaleY = restScale
             lbl.setTextColor(if (active) featCol else p.textMain)
@@ -1905,7 +1907,6 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun toggleFavorite(movieId: String) {
         val isFav = viewModel.toggleFavorite(movieId)
-        updateBottomNavUi()
         showToast(getString(if (isFav) R.string.detail_added_favorite_toast else R.string.detail_removed_favorite_toast))
     }
 
@@ -2318,6 +2319,10 @@ class MainActivity : AppCompatActivity(), AppHost {
             return
         }
 
+        if (otaDownloadJob?.isActive == true) {
+            showToast("Đang tải bản cập nhật, vui lòng chờ...")
+            return
+        }
         pendingInstallManifest = null
         val statusTv = android.widget.TextView(this).apply {
             text = "Đang tải v${manifest.versionName} từ GitHub..."
@@ -2328,12 +2333,16 @@ class MainActivity : AppCompatActivity(), AppHost {
             .setTitle("Đang tải bản cập nhật")
             .setView(statusTv)
             .setCancelable(false)
+            .setNegativeButton("Hủy") { _, _ ->
+                otaDownloadJob?.cancel()
+                otaDownloadJob = null
+            }
             .create()
         activeUpdateProgressDialog?.let { if (it.isShowing) runCatching { it.dismiss() } }
         activeUpdateProgressDialog = progressDialog
         progressDialog.show()
 
-        lifecycleScope.launch {
+        otaDownloadJob = lifecycleScope.launch {
             val dlResult = withContext(Dispatchers.IO) {
                 com.hoathinh3d.donghua.core.AppUpdateChecker.downloadApkDetailed(
                     this@MainActivity,
@@ -2493,7 +2502,6 @@ class MainActivity : AppCompatActivity(), AppHost {
         }
         viewModel.navigateTab(tab)
         setChromeCollapsed(false)
-        updateBottomNavUi()
         showTabFragment(tab)
     }
 
@@ -2519,6 +2527,9 @@ class MainActivity : AppCompatActivity(), AppHost {
         binding.bottomNavContainer.animate().cancel()
         binding.btnCollapsedSearch.animate().cancel()
         searchOverlayBinding?.floatingSearchContainer?.animate()?.cancel()
+        sourcePickerBinding?.floatingSourcePickerOverlay?.animate()?.cancel()
+        genrePickerBinding?.floatingGenrePickerOverlay?.animate()?.cancel()
+        otaDownloadJob?.cancel()
         activeUpdateProgressDialog?.let { if (it.isShowing) runCatching { it.dismiss() } }
         activeUpdateProgressDialog = null
         PrefsStore.flushPendingWrites()

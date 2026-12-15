@@ -5,9 +5,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -16,6 +16,7 @@ import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.core.ThemePalette
 import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.databinding.FragmentFavoritesBinding
+import com.hoathinh3d.donghua.databinding.ItemFavoritesHeaderBinding
 import com.hoathinh3d.donghua.databinding.ItemOfflineEpisodeBinding
 import com.hoathinh3d.donghua.ui.AppHost
 import com.hoathinh3d.donghua.ui.ChromeInsetsListener
@@ -29,11 +30,19 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     private val binding get() = _binding!!
     private val host: AppHost? get() = activity as? AppHost
 
+    private lateinit var headerAdapter: FavoritesHeaderAdapter
     private lateinit var offlineAdapter: OfflineEpisodeAdapter
     private lateinit var favAdapter: MovieCardAdapter
+    private var headerBinding: ItemFavoritesHeaderBinding? = null
     private var currentSpan = 2
+    private var lastFavThemeSig: String? = null
     private var lastFavMetaSig: String? = null
     private var lastOfflineMetaSig: String? = null
+    private var latestFavCount = 0
+    private var latestOfflineList: List<OfflineEpisodeRecord> = emptyList()
+    private var latestTotalNew = 0
+    private var latestIsChecking = false
+    private var latestPalette: ThemePalette? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -52,10 +61,7 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             onPlay = { h.playOfflineRecord(it) },
             onDelete = { h.removeOfflineRecord(it.key) }
         )
-        val offlineCols = if (h.getState().resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE) 1 else 2
-        binding.rvOfflineEpisodes.layoutManager = GridLayoutManager(requireContext(), offlineCols)
-        binding.rvOfflineEpisodes.adapter = offlineAdapter
-
+        headerAdapter = FavoritesHeaderAdapter()
         favAdapter = MovieCardAdapter(
             fixedWidthDp = null,
             onSelect = { h.openMovieDetail(it) },
@@ -63,16 +69,23 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             onLongSelect = { movie -> showFavoriteActions(h, movie) }
         )
         currentSpan = DeviceProfileResolver.gridSpanCount(h.getState().resolvedDevice)
-        binding.rvFavorites.layoutManager = GridLayoutManager(requireContext(), currentSpan)
-        binding.rvFavorites.adapter = favAdapter
+        val glm = GridLayoutManager(requireContext(), currentSpan).apply {
+            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int = if (position == 0) currentSpan else 1
+            }
+        }
+        binding.rvFavorites.layoutManager = glm
+        binding.rvFavorites.adapter = ConcatAdapter(headerAdapter, favAdapter)
+        binding.rvFavorites.setItemViewCacheSize(if (DeviceProfileResolver.isUltraLowRamDevice(requireContext())) 6 else 10)
         if (DeviceProfileResolver.shouldUseReducedMotion(requireContext(), h.getState().resolvedDevice, h.getState().settings.reducedMotion)) {
             binding.rvFavorites.itemAnimator = null
         }
 
-        binding.btnCheckFavUpdates.setOnClickListener { h.checkFavoritesNewEpisodes() }
-        binding.favoritesScroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            host?.onMainContentScroll(scrollY - oldScrollY, scrollY)
-        }
+        binding.rvFavorites.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                host?.onMainContentScroll(dy, recyclerView.computeVerticalScrollOffset())
+            }
+        })
         refreshUi()
     }
 
@@ -87,7 +100,7 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
                 com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE -> 14f
             }
         )
-        b.favoritesScroll.setPadding(hPad, topPx, hPad, bottomPx)
+        b.rvFavorites.setPadding(hPad, topPx, hPad, bottomPx)
     }
 
     private fun showFavoriteActions(h: AppHost, movie: com.hoathinh3d.donghua.data.model.DonghuaMovie) {
@@ -116,12 +129,77 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             .show()
     }
 
+    private fun bindHeaderViews(
+        hb: ItemFavoritesHeaderBinding,
+        p: ThemePalette,
+        favCount: Int,
+        offlineList: List<OfflineEpisodeRecord>,
+        totalNew: Int,
+        isChecking: Boolean,
+        isMobile: Boolean
+    ) {
+        val ctx = hb.root.context
+        hb.favHeaderPanel.background = ThemeManager.glassPanelDrawable(ctx, p, 22f)
+        hb.txtFavTitle.setTextColor(p.textMain)
+        hb.txtFavSub.text = if (offlineList.isNotEmpty()) {
+            "$favCount phim đang theo dõi • ${offlineList.size} tập đã lưu offline"
+        } else {
+            "$favCount phim đang theo dõi"
+        }
+        hb.txtFavSub.setTextColor(p.textMuted)
+        hb.txtFavNewBadge.visibility = if (totalNew > 0) View.VISIBLE else View.GONE
+        hb.txtFavNewBadge.text = "+$totalNew tập mới"
+        hb.txtFavNewBadge.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = ThemeManager.dp(ctx, 10f).toFloat()
+            setColor(android.graphics.Color.parseColor("#10B981"))
+        }
+
+        hb.btnCheckFavUpdates.isEnabled = !isChecking && favCount > 0
+        hb.btnCheckFavUpdates.text = if (isChecking) "⏳ Đang kiểm tra..." else "🔔 Kiểm tra tập mới"
+        hb.btnCheckFavUpdates.background = ThemeManager.pillDrawable(ctx, p, false, 14f)
+        hb.btnCheckFavUpdates.setTextColor(p.accentFrom)
+
+        val offlineCols = if (isMobile) 1 else 2
+        (hb.rvOfflineEpisodes.layoutManager as? GridLayoutManager)?.spanCount = offlineCols
+
+        if (offlineList.isNotEmpty()) {
+            hb.offlineSectionPanel.visibility = View.VISIBLE
+            hb.offlineSectionPanel.background = ThemeManager.glassPanelDrawable(ctx, p, 22f)
+            hb.txtOfflineSectionTitle.text = "⬇ Tập Phim Đã Lưu Offline (${offlineList.size})"
+            hb.txtOfflineSectionTitle.setTextColor(p.textMain)
+            hb.txtOfflineSectionSub.setTextColor(p.textMuted)
+            offlineAdapter.palette = p
+            offlineAdapter.submitList(offlineList) {
+                if (_binding == null) return@submitList
+                val offSig = "${p.preset.wireValue}_${p.isDark}_${p.glassOpacityPct}"
+                if (offSig != lastOfflineMetaSig) {
+                    lastOfflineMetaSig = offSig
+                    offlineAdapter.notifyDataSetChanged()
+                }
+            }
+        } else {
+            hb.offlineSectionPanel.visibility = View.GONE
+        }
+
+        if (favCount == 0) {
+            hb.txtEmptyFavorites.visibility = View.VISIBLE
+            hb.txtEmptyFavorites.setTextColor(p.textMuted)
+        } else {
+            hb.txtEmptyFavorites.visibility = View.GONE
+        }
+    }
+
     override fun refreshUi() {
         val b = _binding ?: return
         val h = host ?: return
         val st = h.getState()
         val p = h.getPalette()
         val isTv = st.resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.TV
+        val isLite = DeviceProfileResolver.shouldUseReducedMotion(
+            requireContext(),
+            st.resolvedDevice,
+            st.settings.reducedMotion
+        )
         val hPad = ThemeManager.dp(
             requireContext(),
             when (st.resolvedDevice) {
@@ -131,7 +209,7 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             }
         )
         val (chromeTop, chromeBot) = h.getChromeInsets()
-        b.favoritesScroll.setPadding(hPad, chromeTop, hPad, chromeBot)
+        b.rvFavorites.setPadding(hPad, chromeTop, hPad, chromeBot)
 
         val livePool = st.allMovies + st.trendingTop10 + st.activeGenreMovies.orEmpty() + st.remoteSearchResults
         val favMovies = st.favorites.distinct().map { favId ->
@@ -166,98 +244,94 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         val offlineCountByMovie = offlineList.groupingBy { it.donghuaId }.eachCount()
         val totalNew = favMovies.sumOf { st.favoriteMetaMap[it.id]?.newEpCount ?: 0 }
 
-        b.favHeaderPanel.background = ThemeManager.glassPanelDrawable(requireContext(), p, 22f)
-        b.txtFavTitle.setTextColor(p.textMain)
-        b.txtFavSub.text = if (offlineList.isNotEmpty()) {
-            "${favMovies.size} phim đang theo dõi • ${offlineList.size} tập đã lưu offline"
-        } else {
-            "${favMovies.size} phim đang theo dõi"
-        }
-        b.txtFavSub.setTextColor(p.textMuted)
-        b.txtFavNewBadge.visibility = if (totalNew > 0) View.VISIBLE else View.GONE
-        b.txtFavNewBadge.text = "+$totalNew tập mới"
-        b.txtFavNewBadge.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = ThemeManager.dp(requireContext(), 10f).toFloat()
-            setColor(android.graphics.Color.parseColor("#10B981"))
-        }
+        latestFavCount = favMovies.size
+        latestOfflineList = offlineList
+        latestTotalNew = totalNew
+        latestIsChecking = st.isCheckingFavUpdates
+        latestPalette = p
 
-        b.btnCheckFavUpdates.isEnabled = !st.isCheckingFavUpdates && favMovies.isNotEmpty()
-        b.btnCheckFavUpdates.text = if (st.isCheckingFavUpdates) "⏳ Đang kiểm tra..." else "🔔 Kiểm tra tập mới"
-        b.btnCheckFavUpdates.background = ThemeManager.pillDrawable(requireContext(), p, false, 14f)
-        b.btnCheckFavUpdates.setTextColor(p.accentFrom)
-
-        if (offlineList.isNotEmpty()) {
-            b.offlineSectionPanel.visibility = View.VISIBLE
-            b.offlineSectionPanel.background = ThemeManager.glassPanelDrawable(requireContext(), p, 22f)
-            b.txtOfflineSectionTitle.text = "⬇ Tập Phim Đã Lưu Offline (${offlineList.size})"
-            b.txtOfflineSectionTitle.setTextColor(p.textMain)
-            b.txtOfflineSectionSub.setTextColor(p.textMuted)
-            offlineAdapter.palette = p
-            offlineAdapter.submitList(offlineList) {
-                if (_binding == null) return@submitList
-                val offSig = "${p.preset.wireValue}_${p.isDark}_${p.glassOpacityPct}"
-                if (offSig != lastOfflineMetaSig) {
-                    lastOfflineMetaSig = offSig
-                    offlineAdapter.notifyDataSetChanged()
-                }
-            }
-        } else {
-            b.offlineSectionPanel.visibility = View.GONE
-        }
-
-        val offlineCols = if (st.resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE) 1 else 2
-        (b.rvOfflineEpisodes.layoutManager as? GridLayoutManager)?.spanCount = offlineCols
         val desiredSpan = DeviceProfileResolver.gridSpanCount(st.resolvedDevice)
         if (desiredSpan != currentSpan) {
             currentSpan = desiredSpan
             (b.rvFavorites.layoutManager as? GridLayoutManager)?.spanCount = desiredSpan
         }
 
-        if (favMovies.isEmpty()) {
-            b.txtEmptyFavorites.visibility = View.VISIBLE
-            b.txtEmptyFavorites.setTextColor(p.textMuted)
-            b.rvFavorites.visibility = View.GONE
-        } else {
-            b.txtEmptyFavorites.visibility = View.GONE
-            b.rvFavorites.visibility = View.VISIBLE
-            favAdapter.palette = p
-            favAdapter.isTvMode = isTv
-            favAdapter.reducedMotion = DeviceProfileResolver.shouldUseReducedMotion(
-                requireContext(),
-                st.resolvedDevice,
-                st.settings.reducedMotion
+        headerBinding?.let {
+            bindHeaderViews(
+                it,
+                p,
+                latestFavCount,
+                latestOfflineList,
+                latestTotalNew,
+                latestIsChecking,
+                st.resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE
             )
-            favAdapter.metaProvider = { m, _ ->
-                MovieCardUiMeta(
-                    isFavorite = true,
-                    progressPct = st.watchHistory[m.id]?.progressPct,
-                    newEpBadge = st.favoriteMetaMap[m.id]?.newEpCount,
-                    offlineCount = offlineCountByMovie[m.id]
-                )
-            }
-            val favIdSet = st.favorites.toSet()
-            favAdapter.submitList(favMovies) {
-                if (_binding == null) return@submitList
-                val favSig = buildString {
-                    append(p.preset.wireValue).append('|')
-                    append(p.isDark).append('|')
-                    append(p.glassOpacityPct).append('|')
-                    append(isTv).append('|')
-                    append(favIdSet.joinToString(",") { id -> "$id:${st.watchHistory[id]?.progressPct ?: -1}" }).append('|')
-                    append(st.favoriteMetaMap.entries.filter { favIdSet.contains(it.key) }.joinToString(",") { "${it.key}:${it.value.newEpCount}" }).append('|')
-                    append(offlineCountByMovie.entries.joinToString(",") { "${it.key}:${it.value}" })
-                }
-                if (favSig != lastFavMetaSig) {
-                    lastFavMetaSig = favSig
+        }
+
+        favAdapter.palette = p
+        favAdapter.isTvMode = isTv
+        favAdapter.reducedMotion = isLite
+        favAdapter.metaProvider = { m, _ ->
+            MovieCardUiMeta(
+                isFavorite = true,
+                progressPct = st.watchHistory[m.id]?.progressPct,
+                newEpBadge = st.favoriteMetaMap[m.id]?.newEpCount,
+                offlineCount = offlineCountByMovie[m.id]
+            )
+        }
+        val favIdSet = st.favorites.toSet()
+        val themeSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|$isLite"
+        val metaSig = buildString {
+            append(favIdSet.joinToString(",") { id -> "$id:${st.watchHistory[id]?.progressPct ?: -1}" }).append('|')
+            append(st.favoriteMetaMap.entries.filter { favIdSet.contains(it.key) }.joinToString(",") { "${it.key}:${it.value.newEpCount}" }).append('|')
+            append(offlineCountByMovie.entries.joinToString(",") { "${it.key}:${it.value}" })
+        }
+        favAdapter.submitList(favMovies) {
+            if (_binding == null) return@submitList
+            when {
+                themeSig != lastFavThemeSig -> {
+                    lastFavThemeSig = themeSig
+                    lastFavMetaSig = metaSig
                     favAdapter.notifyDataSetChanged()
+                }
+                metaSig != lastFavMetaSig -> {
+                    lastFavMetaSig = metaSig
+                    if (favAdapter.itemCount > 0) {
+                        favAdapter.notifyItemRangeChanged(0, favAdapter.itemCount, MovieCardAdapter.PAYLOAD_META)
+                    }
                 }
             }
         }
     }
 
+    private inner class FavoritesHeaderAdapter : RecyclerView.Adapter<FavoritesHeaderAdapter.VH>() {
+        inner class VH(val hb: ItemFavoritesHeaderBinding) : RecyclerView.ViewHolder(hb.root)
+
+        override fun getItemCount(): Int = 1
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val hb = ItemFavoritesHeaderBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            headerBinding = hb
+            val isMobile = host?.getState()?.resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE
+            hb.rvOfflineEpisodes.layoutManager = GridLayoutManager(parent.context, if (isMobile) 1 else 2)
+            hb.rvOfflineEpisodes.adapter = offlineAdapter
+            hb.btnCheckFavUpdates.setOnClickListener { host?.checkFavoritesNewEpisodes() }
+            return VH(hb)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val h = host ?: return
+            val p = latestPalette ?: h.getPalette()
+            val isMobile = h.getState().resolvedDevice == com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile.MOBILE
+            bindHeaderViews(holder.hb, p, latestFavCount, latestOfflineList, latestTotalNew, latestIsChecking, isMobile)
+        }
+    }
+
     override fun onDestroyView() {
+        lastFavThemeSig = null
         lastFavMetaSig = null
         lastOfflineMetaSig = null
+        headerBinding = null
         _binding = null
         super.onDestroyView()
     }

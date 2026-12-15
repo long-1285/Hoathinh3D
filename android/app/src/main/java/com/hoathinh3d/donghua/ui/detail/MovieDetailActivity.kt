@@ -194,12 +194,17 @@ class MovieDetailActivity : AppCompatActivity() {
         if (poolIndices.isNotEmpty()) {
             activeServerIdx = pickPreferredServerInPool(poolIndices, selectedAudioIsDub)
         }
-        epRangeIdx = 0
+        epRangeIdx = epRangeIdx.coerceAtLeast(0)
     }
 
     override fun onResume() {
         super.onResume()
         renderUi()
+    }
+
+    override fun onPause() {
+        prewarmJob?.cancel()
+        super.onPause()
     }
 
     private fun loadFullDetail() {
@@ -285,7 +290,7 @@ class MovieDetailActivity : AppCompatActivity() {
         val srv = serverGroups.getOrNull(resolvedIdx) ?: return
         val epIdx = PlayerUtils.findEpisodeIdxByNumber(srv.episodes, targetEpNum)
         val ep = srv.episodes.getOrNull(epIdx) ?: return
-        val snifferCtx = if (DeviceProfileResolver.isUltraLowRamDevice(this)) null else this
+        val snifferCtx = if (DeviceProfileResolver.isUltraLowRamDevice(this)) null else applicationContext
         prewarmJob = lifecycleScope.launch {
             runCatching {
                 val streamRes = when {
@@ -315,7 +320,7 @@ class MovieDetailActivity : AppCompatActivity() {
                         YanHh3dScraper.resolveStream(
                             baseUrl = ep.wpBaseUrl ?: YanHh3dScraper.YAN_BASE,
                             postId = ep.wpPostId,
-                            epSlug = ep.slug,
+                            epSlug = ep.wpEpSlug ?: ep.yanEpSlug ?: ep.slug,
                             serverType = ep.wpServerType,
                             sv = ep.wpServerSv ?: "1",
                             refererUrl = ep.wpPageUrl,
@@ -336,6 +341,9 @@ class MovieDetailActivity : AppCompatActivity() {
     }
 
     private fun renderUi() {
+        if (pendingFocusTag == null) {
+            pendingFocusTag = currentFocus?.tag as? String
+        }
         val settings = PrefsStore.getSettings()
         val resolvedDev = DeviceProfileResolver.resolve(this, settings.deviceMode)
         val useLite = DeviceProfileResolver.shouldUseReducedMotion(this, resolvedDev, settings.reducedMotion)
@@ -481,11 +489,13 @@ class MovieDetailActivity : AppCompatActivity() {
         }
 
         val allMarkedWatched = serverEpNums.isNotEmpty() && serverEpNums.all { watchedEps.contains(it) }
+        binding.btnToggleMarkAllWatched.tag = "detail_mark_all"
         binding.btnToggleMarkAllWatched.visibility = if (serverEpNums.isNotEmpty()) View.VISIBLE else View.GONE
         binding.btnToggleMarkAllWatched.text = if (allMarkedWatched) "↺ Bỏ đánh dấu" else "✓ Đã xem hết"
         binding.btnToggleMarkAllWatched.background = ThemeManager.pillDrawable(this, p, active = false, 10f)
         binding.btnToggleMarkAllWatched.setTextColor(if (allMarkedWatched) p.textMuted else p.accentFrom)
         binding.btnToggleMarkAllWatched.setOnClickListener {
+            pendingFocusTag = "detail_mark_all"
             if (allMarkedWatched) {
                 PrefsStore.clearWatchedEpisodes(movie.id)
                 Toast.makeText(this, "Đã bỏ đánh dấu tất cả tập của bộ này", Toast.LENGTH_SHORT).show()
@@ -684,6 +694,7 @@ class MovieDetailActivity : AppCompatActivity() {
             }
             val label = if (isWatched && !isWatching) "$baseLabel ✓" else baseLabel
             val btn = Button(this).apply {
+                tag = "detail_ep_$epNum"
                 text = label
                 isAllCaps = false
                 textSize = 11f

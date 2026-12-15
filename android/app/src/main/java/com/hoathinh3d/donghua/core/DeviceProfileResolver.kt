@@ -102,11 +102,15 @@ object DeviceProfileResolver {
         }
     }
 
+    @Volatile
+    private var cachedTotalMemMb: Long? = null
+
     fun totalMemoryMb(context: Context): Long {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 2048L
+        cachedTotalMemMb?.let { return it }
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 2048L
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        return info.totalMem / (1024L * 1024L)
+        return (info.totalMem / (1024L * 1024L)).also { cachedTotalMemMb = it }
     }
 
     fun isLowRamDevice(context: Context): Boolean = totalMemoryMb(context) <= 2560L

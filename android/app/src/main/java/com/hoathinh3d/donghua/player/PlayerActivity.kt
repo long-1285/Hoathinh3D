@@ -4,14 +4,21 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
@@ -223,14 +230,17 @@ class PlayerActivity : AppCompatActivity() {
         get() = if (PlayerUtils.isLightColor(themeAccent)) Color.parseColor("#090D16") else Color.WHITE
     private var baseExternalSubtitleUri: Uri? = null
     private var subtitleOffsetMs = 0L
+    @Volatile
     private var externalSubtitleRawText: String? = null
     private var externalSubtitleIsVtt = false
     private val audioDrc = AudioDrcController()
     private var builtInSubtitleEnabled = false
+    private var isPickingSubtitle = false
 
     private val openSubtitleLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        isPickingSubtitle = false
         if (uri == null) return@registerForActivityResult
         runCatching {
             contentResolver.takePersistableUriPermission(
@@ -265,12 +275,15 @@ class PlayerActivity : AppCompatActivity() {
     private var sleepTimerRunnable: Runnable? = null
     private var storyboardCues: List<StoryboardCue> = emptyList()
     private val storyboardSprites = android.util.LruCache<String, android.graphics.Bitmap>(2)
-    private val storyboardRequestedUrls = HashSet<String>()
+    private val storyboardRequestedUrls = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
     private var seekBarDragOriginMs = 0L
-    private var lastSeekPosterLoaded = ""
     private var autoNextJob: Job? = null
     private var loadEpisodeJob: Job? = null
     private var preResolveJob: Job? = null
+    private var retryStreamJob: Job? = null
+    private var decoderRetryRunnable: Runnable? = null
     private var lastFocusedBeforeDrawer: View? = null
     private var lastTopHudFocusId: Int = R.id.btnActionSources
     private var lastBottomHudFocusId: Int = R.id.btnPlayPause
@@ -356,6 +369,45 @@ class PlayerActivity : AppCompatActivity() {
         setupControls()
         setupGestures()
 
+        startPlaybackFromCurrentIntent()
+        wakeHud()
+        binding.btnPlayPause.post { focusDefaultPlayPause() }
+        mainHandler.post(progressTicker)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        @Suppress("DEPRECATION")
+        val newMovie = intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        val newEp = intent.getIntExtra(EXTRA_EPISODE, 1).coerceAtLeast(1)
+        val newSrvIdx = intent.getIntExtra(EXTRA_SERVER_IDX, -1)
+        val newResume = intent.getDoubleExtra(EXTRA_RESUME_SEC, -1.0)
+        if (newMovie != null && newMovie.id == movie.id && newEp == currentEpisodeNum() && newSrvIdx < 0 && newResume <= 0.0) {
+            return
+        }
+        persistWatchProgressNow()
+        if (newMovie != null) movie = newMovie
+        initialEpisode = newEp
+        initialServerIdx = newSrvIdx
+        initialResumeSec = newResume
+        skipIntroSec = PrefsStore.getMovieSkipIntroSec(movie.id)
+        skipOutroSec = PrefsStore.getMovieSkipOutroSec(movie.id, settings)
+        resetEpisodeTransientMediaState(preserveExternalSubtitle = false)
+        intent.getStringExtra(EXTRA_STORYBOARD_URL)?.trim()?.takeIf { it.isNotEmpty() }?.let { sbUrl ->
+            loadStoryboardVtt(sbUrl)
+        }
+        failedServerKeys.clear()
+        failedStreamUrls.clear()
+        resolvedStreams.clear()
+        autoFailoverHops = 0
+        retriedCurrentStreamOnce = false
+        lastWatchedMarkedEp = -1
+        startPlaybackFromCurrentIntent()
+        wakeHud()
+    }
+
+    private fun startPlaybackFromCurrentIntent() {
         serverGroups = movie.serverGroups.orEmpty()
         if (serverGroups.isNotEmpty()) {
             val baseServerIdx = if (initialServerIdx in serverGroups.indices) {
@@ -376,10 +428,28 @@ class PlayerActivity : AppCompatActivity() {
             currentEpIdx = (initialEpisode - 1).coerceAtLeast(0)
             fetchMovieServersAndStart()
         }
+    }
 
-        wakeHud()
-        binding.btnPlayPause.post { focusDefaultPlayPause() }
-        mainHandler.post(progressTicker)
+    private fun resetEpisodeTransientMediaState(preserveExternalSubtitle: Boolean = false) {
+        if (!preserveExternalSubtitle) {
+            baseExternalSubtitleUri = null
+            externalSubtitleUri = null
+            externalSubtitleMime = null
+            externalSubtitleRawText = null
+            externalSubtitleIsVtt = false
+            subtitleOffsetMs = 0L
+        }
+        storyboardCues = emptyList()
+        storyboardSprites.evictAll()
+        storyboardRequestedUrls.clear()
+        binding.imgSeekThumb.tag = null
+        binding.imgSeekThumb.setTag(R.id.seekThumbCard, null)
+        binding.imgSeekPreviewCenter.tag = null
+        binding.imgSeekPreviewCenter.setTag(R.id.seekThumbCard, null)
+        if (steppedDownCodecOnError) {
+            steppedDownCodecOnError = false
+            applyVideoTrackConstraintsForCurrentPreset()
+        }
     }
 
     private fun enterImmersiveMode() {
@@ -768,11 +838,13 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onOpenExternalSubtitlePicker() {
+                    isPickingSubtitle = true
                     val ok = runCatching {
                         openSubtitleLauncher.launch(arrayOf("*/*"))
                         true
                     }.getOrDefault(false)
                     if (!ok) {
+                        isPickingSubtitle = false
                         showToast("Thiết bị này không hỗ trợ trình chọn tệp phụ đề")
                     }
                 }
@@ -1190,12 +1262,15 @@ class PlayerActivity : AppCompatActivity() {
                         ts.setParameters(ts.buildUponParameters().setMaxVideoSize(1280, 720))
                     }
                     val resumePosMs = (exoPlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
-                    mainHandler.postDelayed({
-                        val p = exoPlayer ?: return@postDelayed
+                    decoderRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val r = Runnable {
+                        val p = exoPlayer ?: return@Runnable
                         p.prepare()
                         if (resumePosMs > 1000L) p.seekTo(resumePosMs)
                         p.playWhenReady = true
-                    }, 300L)
+                    }
+                    decoderRetryRunnable = r
+                    mainHandler.postDelayed(r, 300L)
                     showToast("TV đang hạ về 720p để giải mã mượt hơn...")
                     return
                 }
@@ -1209,7 +1284,8 @@ class PlayerActivity : AppCompatActivity() {
                     retriedCurrentStreamOnce = true
                     val resumePosMs = (exoPlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
                     val retryUrl = currentActiveM3u8
-                    lifecycleScope.launch {
+                    retryStreamJob?.cancel()
+                    retryStreamJob = lifecycleScope.launch {
                         withContext(Dispatchers.IO) {
                             val host = SourceHealthTracker.extractHostKey(retryUrl)
                             if (host.isNotBlank()) {
@@ -1633,7 +1709,11 @@ class PlayerActivity : AppCompatActivity() {
                             if (keptEps.isNotEmpty()) {
                                 currentEpIdx = PlayerUtils.findEpisodeIdxByNumber(keptEps, currentEpNum)
                             }
+                        } else if (activeServerIdx !in serverGroups.indices) {
+                            activeServerIdx = 0
                         }
+                    } else if (activeServerIdx !in serverGroups.indices) {
+                        activeServerIdx = 0
                     }
                     // Nếu fastStarted đã fail hết trước khi detail trả về thêm máy chủ mới có tập đang xem, thử ngay máy chủ mới
                     if (errorOverlayBinding?.errorOverlay?.visibility == View.VISIBLE) {
@@ -1677,6 +1757,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun loadCurrentEpisodeStream() {
         loadEpisodeJob?.cancel()
         preResolveJob?.cancel()
+        retryStreamJob?.cancel()
+        decoderRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        decoderRetryRunnable = null
         cancelAutoNextCountdown()
 
         val epItem = currentEpisodeItem()
@@ -1768,7 +1851,9 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     if (externalSubtitleUri == null && !res.subtitleUrl.isNullOrBlank()) {
                         val subUrl = res.subtitleUrl
-                        externalSubtitleUri = Uri.parse(subUrl)
+                        val parsedSubUri = Uri.parse(subUrl)
+                        baseExternalSubtitleUri = parsedSubUri
+                        externalSubtitleUri = parsedSubUri
                         externalSubtitleMime = if (subUrl.contains(".srt", true)) {
                             MimeTypes.APPLICATION_SUBRIP
                         } else {
@@ -1780,7 +1865,11 @@ class PlayerActivity : AppCompatActivity() {
                                     HttpClientProvider.getTextWithHeaders(subUrl, res.headers).body
                                 }.getOrNull()
                                 if (!rawSub.isNullOrBlank()) {
-                                    externalSubtitleRawText = rawSub
+                                    withContext(Dispatchers.Main) {
+                                        externalSubtitleRawText = rawSub
+                                        externalSubtitleIsVtt = rawSub.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
+                                            externalSubtitleMime == MimeTypes.TEXT_VTT
+                                    }
                                 }
                             }
                         }
@@ -1789,7 +1878,7 @@ class PlayerActivity : AppCompatActivity() {
                         loadStoryboardVtt(res.storyboardUrl)
                     }
                 }
-            } else if (m3u8.isBlank() && embed.isBlank() && wpKey.isNotEmpty()) {
+            } else if (m3u8.isBlank() && wpKey.isNotEmpty()) {
                 val cachedResolved = resolvedStreams[wpKey]
                 if (cachedResolved != null) {
                     m3u8 = cachedResolved.linkM3u8
@@ -1866,8 +1955,10 @@ class PlayerActivity : AppCompatActivity() {
             activeQualityIdx == -1 -> "Auto"
             else -> PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
         }
+        val badgeText = "Trình phát Tích hợp • $qualityTag"
+        lastHudBadgeText = badgeText
         binding.txtPlayerBadge.visibility = View.VISIBLE
-        binding.txtPlayerBadge.text = "Trình phát Tích hợp • $qualityTag"
+        binding.txtPlayerBadge.text = badgeText
 
         // Tự động phát tiếp từ đúng phút/giây khi mở từ Tiếp tục xem / Lịch sử (không hiện popup Xem dở)
         val targetSeekMs = when {
@@ -2111,6 +2202,7 @@ class PlayerActivity : AppCompatActivity() {
         autoFailoverHops = 0
         retriedCurrentStreamOnce = false
         lastWatchedMarkedEp = -1
+        resetEpisodeTransientMediaState(preserveExternalSubtitle = false)
         currentEpIdx = nextIdx
         loadCurrentEpisodeStream()
         showToast("Đang phát ${currentEpisodeItem()?.name ?: "Tập ${nextIdx + 1}"}")
@@ -2482,25 +2574,61 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
-        val activeLabel = qualityOptions.firstOrNull { it.index == activeQualityIdx }
-            ?.label
-            ?.replace("Nguồn tốt nhất", "Tốt nhất")
-            ?.replace("Tự động (ABR)", "Auto")
-            ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
-        binding.txtPlayerBadge.text = "Trình phát Tích hợp • $activeLabel"
+        val badgeText = if (isCurrentStreamOffline) {
+            "Trình phát Tích hợp • Offline HLS"
+        } else {
+            val activeLabel = qualityOptions.firstOrNull { it.index == activeQualityIdx }
+                ?.label
+                ?.replace("Nguồn tốt nhất", "Tốt nhất")
+                ?.replace("Tự động (ABR)", "Auto")
+                ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
+            "Trình phát Tích hợp • $activeLabel"
+        }
+        lastHudBadgeText = badgeText
+        binding.txtPlayerBadge.text = badgeText
+    }
+
+    private fun applyVideoTrackConstraintsForCurrentPreset() {
+        val ts = trackSelector ?: return
+        val opt = qualityOptions.firstOrNull { it.index == activeQualityIdx }
+        val builder = ts.buildUponParameters()
+        val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this)
+        if (opt == null || opt.index < 0 || opt.height <= 0) {
+            val isBest = opt?.index == -2 || (opt == null && PlayerUtils.isBestQualityPreset(settings.defaultQuality))
+            val presetMaxH = if (opt?.index == -2) null else PlayerUtils.maxHeightForQualityPreset(settings.defaultQuality)
+            val deviceCapH = DeviceProfileResolver.recommendedMaxVideoHeight(this, presetMaxH)
+            builder.setForceHighestSupportedBitrate(isBest && !(isUltraLow && presetMaxH == null))
+            if (deviceCapH != null) {
+                builder.setMaxVideoSize(Int.MAX_VALUE, deviceCapH).setMinVideoSize(0, 0)
+            } else {
+                builder.clearVideoSizeConstraints()
+            }
+            if (isUltraLow && presetMaxH == null) {
+                builder.setMaxVideoBitrate(10_000_000)
+            }
+        } else {
+            builder.setForceHighestSupportedBitrate(false)
+            builder.setMaxVideoSize(Int.MAX_VALUE, opt.height)
+            builder.setMinVideoSize(0, opt.height)
+        }
+        ts.setParameters(builder)
     }
 
     private fun selectQuality(opt: QualityTrackOption) {
         val ts = trackSelector ?: return
         activeQualityIdx = opt.index
+        val isUltraLow = DeviceProfileResolver.isUltraLowRamDevice(this)
         val builder = ts.buildUponParameters()
         if (opt.index == -2) {
-            builder.setForceHighestSupportedBitrate(true)
+            builder.setForceHighestSupportedBitrate(!isUltraLow)
             val deviceCapH = DeviceProfileResolver.recommendedMaxVideoHeight(this, null)
             if (deviceCapH != null) {
                 builder.setMaxVideoSize(Int.MAX_VALUE, deviceCapH).setMinVideoSize(0, 0)
             } else {
                 builder.clearVideoSizeConstraints()
+            }
+            if (isUltraLow) {
+                builder.setMaxVideoBitrate(10_000_000)
             }
         } else if (opt.index < 0 || opt.height <= 0) {
             builder.setForceHighestSupportedBitrate(false)
@@ -2508,6 +2636,9 @@ class PlayerActivity : AppCompatActivity() {
                 builder.setMaxVideoSize(1920, 1080).setMinVideoSize(0, 0)
             } else {
                 builder.clearVideoSizeConstraints()
+            }
+            if (isUltraLow) {
+                builder.setMaxVideoBitrate(10_000_000)
             }
         } else {
             builder.setForceHighestSupportedBitrate(false)
@@ -2518,7 +2649,9 @@ class PlayerActivity : AppCompatActivity() {
         val cleanLabel = opt.label
             .replace("Nguồn tốt nhất", "Tốt nhất")
             .replace("Tự động (ABR)", "Auto")
-        binding.txtPlayerBadge.text = "Trình phát Tích hợp • $cleanLabel"
+        val badgeText = "Trình phát Tích hợp • $cleanLabel"
+        lastHudBadgeText = badgeText
+        binding.txtPlayerBadge.text = badgeText
         closeDrawer()
         showToast("Chất lượng: ${opt.label}")
     }
@@ -3221,6 +3354,34 @@ class PlayerActivity : AppCompatActivity() {
         binding.seekThumbCard.visibility = View.GONE
     }
 
+    private class SpriteSliceDrawable(
+        private val bitmap: android.graphics.Bitmap,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int
+    ) : Drawable() {
+        private val srcRect = Rect(left, top, right, bottom)
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+        override fun draw(canvas: Canvas) {
+            if (!bitmap.isRecycled) {
+                canvas.drawBitmap(bitmap, srcRect, bounds, paint)
+            }
+        }
+
+        override fun getIntrinsicWidth(): Int = srcRect.width()
+        override fun getIntrinsicHeight(): Int = srcRect.height()
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     private fun bindStoryboardFrameTo(
         imageView: android.widget.ImageView,
         targetMs: Long,
@@ -3233,16 +3394,15 @@ class PlayerActivity : AppCompatActivity() {
                 return true
             }
             val sheet = storyboardSprites.get(cue.imageUrl)
-            if (sheet != null) {
+            if (sheet != null && !sheet.isRecycled) {
                 imageView.tag = cue
+                imageView.setTag(R.id.seekThumbCard, null)
                 if (cue.hasCrop && sheet.width > 0 && sheet.height > 0) {
                     val cx = cue.x.coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
                     val cy = cue.y.coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
                     val cw = cue.w.coerceIn(1, (sheet.width - cx).coerceAtLeast(1))
                     val ch = cue.h.coerceIn(1, (sheet.height - cy).coerceAtLeast(1))
-                    runCatching {
-                        imageView.setImageBitmap(android.graphics.Bitmap.createBitmap(sheet, cx, cy, cw, ch))
-                    }
+                    imageView.setImageDrawable(SpriteSliceDrawable(sheet, cx, cy, cx + cw, cy + ch))
                 } else {
                     imageView.setImageBitmap(sheet)
                 }
@@ -3266,6 +3426,15 @@ class PlayerActivity : AppCompatActivity() {
                     }.getOrNull()
                     if (bmp != null) {
                         storyboardSprites.put(cue.imageUrl, bmp)
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed &&
+                                (binding.seekThumbCard.visibility == View.VISIBLE || binding.seekPreviewPill.visibility == View.VISIBLE)
+                            ) {
+                                bindStoryboardFrameTo(imageView, targetMs, showFallbackPoster)
+                            }
+                        }
+                    } else {
+                        storyboardRequestedUrls.remove(cue.imageUrl)
                     }
                 }
             }
@@ -3278,8 +3447,9 @@ class PlayerActivity : AppCompatActivity() {
         val thumbUrl = movie.thumb?.takeIf { it.isNotBlank() } ?: movie.poster
         if (thumbUrl.isNotBlank()) {
             imageView.visibility = View.VISIBLE
-            if (lastSeekPosterLoaded != thumbUrl) {
-                lastSeekPosterLoaded = thumbUrl
+            if (imageView.getTag(R.id.seekThumbCard) != thumbUrl || imageView.drawable == null) {
+                imageView.setTag(R.id.seekThumbCard, thumbUrl)
+                imageView.tag = null
                 com.bumptech.glide.Glide.with(this)
                     .load(thumbUrl)
                     .override(160, 90)
@@ -3294,11 +3464,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun enterPipSafe() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+        if (isTvProfile || isFinishing || isDestroyed) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
         }
     }
 
@@ -3318,7 +3493,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (exoPlayer?.isPlaying == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (!isTvProfile && !isPickingSubtitle && exoPlayer?.isPlaying == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enterPipSafe()
         }
     }
@@ -3330,6 +3505,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isPickingSubtitle = false
         mainHandler.removeCallbacks(progressTicker)
         mainHandler.post(progressTicker)
     }
@@ -3360,6 +3536,8 @@ class PlayerActivity : AppCompatActivity() {
         audioDrc.release()
         loadEpisodeJob?.cancel()
         preResolveJob?.cancel()
+        retryStreamJob?.cancel()
+        decoderRetryRunnable = null
         autoNextJob?.cancel()
         hlsMediaSourceFactory = null
         exoPlayer?.release()

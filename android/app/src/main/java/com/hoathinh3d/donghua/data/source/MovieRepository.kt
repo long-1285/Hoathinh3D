@@ -114,8 +114,18 @@ object MovieRepository {
         return "https://wsrv.nl/?url=${URLEncoder.encode(migrated, "UTF-8")}&w=$width&output=webp&q=82"
     }
 
+    fun clearCache() {
+        memoryCache.clear()
+    }
+
     fun isDirectStreamServer(server: ServerGroup): Boolean =
-        server.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" }
+        server.episodes.any { ep ->
+            ep.linkM3u8.isNotBlank() ||
+                ep.wpServerSv.equals("hls", ignoreCase = true) ||
+                ((ep.wpPostId ?: ep.yanPostId ?: 0) > 0 &&
+                    !(ep.wpServerType ?: ep.yanServerType).isNullOrBlank() &&
+                    !ep.wpServerSv.equals("embed", ignoreCase = true))
+        }
 
     /**
      * Phương án 2: Chỉ hiển thị và phát các máy chủ có luồng trực tiếp HLS/MP4
@@ -161,6 +171,14 @@ object MovieRepository {
         }
     }
 
+    private fun combinedServerPenalty(server: ServerGroup): Int {
+        val serverFail = SourceHealthTracker.failurePenalty(server.serverName)
+        val sampleUrl = server.episodes.firstOrNull { it.linkM3u8.isNotBlank() }?.linkM3u8
+            ?: server.episodes.firstOrNull { !it.wpPageUrl.isNullOrBlank() }?.wpPageUrl
+        val hostFail = SourceHealthTracker.hostFailurePenalty(sampleUrl)
+        return serverFail + (hostFail / 2)
+    }
+
     fun selectPreferredServerIdx(
         serverGroups: List<ServerGroup>,
         preferredAudio: String = "Thuyết Minh",
@@ -191,8 +209,8 @@ object MovieRepository {
             RankedServer(
                 idx = idx,
                 epCount = g.episodes.size,
-                hasDirectHls = g.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" },
-                failurePenalty = SourceHealthTracker.failurePenalty(name),
+                hasDirectHls = isDirectStreamServer(g),
+                failurePenalty = combinedServerPenalty(g),
                 latencyPenalty = SourceHealthTracker.latencyPenalty(name),
                 sourceTier = tier,
                 qualityScore = serverQualityScore(name, prefer1080p),
@@ -240,11 +258,11 @@ object MovieRepository {
             Comparator { a, b ->
                 val ga = a.value
                 val gb = b.value
-                val penA = SourceHealthTracker.failurePenalty(ga.serverName)
-                val penB = SourceHealthTracker.failurePenalty(gb.serverName)
+                val penA = combinedServerPenalty(ga)
+                val penB = combinedServerPenalty(gb)
                 if (penA != penB) return@Comparator penA - penB
-                val hlsA = ga.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" }
-                val hlsB = gb.episodes.any { it.linkM3u8.isNotBlank() || it.wpServerSv == "hls" }
+                val hlsA = isDirectStreamServer(ga)
+                val hlsB = isDirectStreamServer(gb)
                 if (hlsB != hlsA) return@Comparator if (hlsB) 1 else -1
                 val dubA = isDubbedServerName(ga.serverName)
                 val dubB = isDubbedServerName(gb.serverName)
@@ -309,14 +327,14 @@ object MovieRepository {
             .filter { isDubbedServerName(serverGroups[it].serverName) == wantDub }
             .sortedWith(
                 compareBy<Int>(
-                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { combinedServerPenalty(serverGroups[it]) },
                     { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
                 )
             )
         return sameAudioSorted.firstOrNull()
             ?: candidates.minWithOrNull(
                 compareBy<Int>(
-                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { combinedServerPenalty(serverGroups[it]) },
                     { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
                 )
             )
@@ -350,7 +368,7 @@ object MovieRepository {
             }
             .sortedWith(
                 compareBy<Int>(
-                    { SourceHealthTracker.failurePenalty(serverGroups[it].serverName) },
+                    { combinedServerPenalty(serverGroups[it]) },
                     { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
                 )
             )
@@ -769,7 +787,7 @@ object MovieRepository {
         }
         val wpMap = LinkedHashMap<String, WpSourceRef>()
         (existing.wpSources.orEmpty() + incoming.wpSources.orEmpty()).forEach { ws ->
-            wpMap["${ws.baseUrl}_${ws.postId}"] = ws
+            wpMap["${ws.baseUrl}_${ws.postId}_${ws.url}"] = ws
         }
         return existing.copy(
             id = if (preferIncomingIdentity) incoming.id else existing.id,
@@ -1426,6 +1444,33 @@ object MovieRepository {
             var totalEp = 0
             var latestEp = 0
             var fastEmitted = false
+            val willQueryYanNow = (isYanNowMovie || isYanNowEnabled) && (isYanNowMovie || isExpectedAnim)
+            var yanNowDone = !willQueryYanNow
+            val prefAudio = runCatching { PrefsStore.getSettings().defaultAudio }.getOrDefault("Thuyết Minh")
+
+            suspend fun maybeEmitFastReady(force: Boolean = false) {
+                if (onFastReady == null || fastEmitted) return
+                val snapshot: MovieDetailResult? = mergeMutex.withLock {
+                    if (fastEmitted || !serverGroups.any { isDirectStreamServer(it) }) return@withLock null
+                    val wantDubbed = prefAudio == "Thuyết Minh"
+                    val hasPreferredAudio = serverGroups.any {
+                        isDirectStreamServer(it) && isDubbedServerName(it.serverName) == wantDubbed
+                    }
+                    if (force || yanNowDone || hasPreferredAudio) {
+                        fastEmitted = true
+                        MovieDetailResult(
+                            serverGroups = rankServerGroups(serverGroups, prefAudio),
+                            description = description.ifBlank { null },
+                            poster = poster.ifBlank { null },
+                            totalEp = if (totalEp > 0) totalEp else null,
+                            latestEp = if (latestEp > 0) latestEp else null
+                        )
+                    } else null
+                }
+                if (snapshot != null) {
+                    onFastReady.invoke(snapshot)
+                }
+            }
 
             suspend fun onProviderPart(
                 part: MovieDetailResult,
@@ -1449,7 +1494,7 @@ object MovieRepository {
                 } else {
                     part.serverGroups
                 }
-                val snapshot: MovieDetailResult? = mergeMutex.withLock {
+                mergeMutex.withLock {
                     serverGroups.addAll(groupsToAdd)
                     if (description.isBlank() && !part.description.isNullOrBlank()) description = part.description
                     if (isDeadOrBlankPoster(poster) && !isDeadOrBlankPoster(part.poster)) {
@@ -1457,23 +1502,16 @@ object MovieRepository {
                     }
                     part.latestEp?.let { latestEp = maxOf(latestEp, it) }
                     part.totalEp?.let { totalEp = maxOf(totalEp, it) }
-
-                    if (!fastEmitted && onFastReady != null && serverGroups.any { isDirectStreamServer(it) }) {
-                        fastEmitted = true
-                        val prefAudio = runCatching { PrefsStore.getSettings().defaultAudio }.getOrDefault("Thuyết Minh")
-                        MovieDetailResult(
-                            serverGroups = rankServerGroups(serverGroups, prefAudio),
-                            description = description.ifBlank { null },
-                            poster = poster.ifBlank { null },
-                            totalEp = if (totalEp > 0) totalEp else null,
-                            latestEp = if (latestEp > 0) latestEp else null
-                        )
-                    } else null
                 }
-                if (snapshot != null) {
-                    onFastReady?.invoke(snapshot)
-                }
+                maybeEmitFastReady(force = false)
             }
+
+            val fastWindowJob = if (onFastReady != null && willQueryYanNow) {
+                async {
+                    kotlinx.coroutines.delay(1_200L)
+                    maybeEmitFastReady(force = true)
+                }
+            } else null
 
             val tasks = listOf(
                 async {
@@ -1517,6 +1555,8 @@ object MovieRepository {
                         } ?: MovieDetailResult()
                         onProviderPart(res, "YanHH3DNow")
                     }
+                    mergeMutex.withLock { yanNowDone = true }
+                    maybeEmitFastReady(force = true)
                 },
                 async {
                     if ((isYanMovie || isYanEnabled) && (isYanMovie || isExpectedAnim)) {
@@ -1576,8 +1616,8 @@ object MovieRepository {
                 }
             )
             tasks.awaitAll()
+            fastWindowJob?.cancel()
 
-            val prefAudio = runCatching { PrefsStore.getSettings().defaultAudio }.getOrDefault("Thuyết Minh")
             val dedupedServers = rankServerGroups(serverGroups, prefAudio)
             val maxGroupEps = dedupedServers.maxOfOrNull { it.episodes.size } ?: 0
             latestEp = maxOf(latestEp, maxGroupEps, movie?.latestEp ?: 0)
@@ -1608,7 +1648,7 @@ object MovieRepository {
         val cacheKey = "search_v6_${primaryKw.lowercase()}_${enabledIds.hashCode()}"
         getCached<List<DonghuaMovie>>(cacheKey)?.let { return it }
 
-        val queries = exp.apiKeywords.take(2)
+        val queries = exp.apiKeywords.distinct().take(2)
         val isYanNowEnabled = allSources.any { it.id == "YanHH3DNow" && it.enabled }
         val isYanEnabled = allSources.any { it.id == "YanHH3D" && it.enabled }
         val isPhim500Enabled = allSources.any { it.id == Phim500SourceProvider.SOURCE_ID && it.enabled }
@@ -1619,42 +1659,52 @@ object MovieRepository {
                 listOf(
                     async {
                         if (isYanNowEnabled) {
-                            runCatching {
-                                YanHh3dNowScraper.searchMovies(kw, YanHh3dNowScraper.YAN_NOW_BASE, "YanHH3D Now")
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(4_500L) {
+                                runCatching {
+                                    YanHh3dNowScraper.searchMovies(kw, YanHh3dNowScraper.YAN_NOW_BASE, "YanHH3D Now")
+                                }.getOrDefault(emptyList())
+                            } ?: emptyList()
                         } else emptyList()
                     },
                     async {
                         if (isYanEnabled) {
-                            runCatching {
-                                YanHh3dScraper.fetchMovies(
-                                    baseUrl = YanHh3dScraper.YAN_BASE,
-                                    sourceName = "YanHH3D",
-                                    perPage = 20,
-                                    search = kw
-                                ).movies
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(4_500L) {
+                                runCatching {
+                                    YanHh3dScraper.fetchMovies(
+                                        baseUrl = YanHh3dScraper.YAN_BASE,
+                                        sourceName = "YanHH3D",
+                                        perPage = 20,
+                                        search = kw
+                                    ).movies
+                                }.getOrDefault(emptyList())
+                            } ?: emptyList()
                         } else emptyList()
                     },
                     async {
                         if (isPhim500Enabled) {
-                            runCatching {
-                                Phim500SourceProvider.searchAsDonghuaMovies(kw, limit = 20)
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(4_500L) {
+                                runCatching {
+                                    Phim500SourceProvider.searchAsDonghuaMovies(kw, limit = 20)
+                                }.getOrDefault(emptyList())
+                            } ?: emptyList()
                         } else emptyList()
                     },
                     async {
                         if (isNguonCEnabled) {
-                            runCatching {
-                                NguonCSourceProvider.searchAsDonghuaMovies(kw, limit = 20)
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(4_500L) {
+                                runCatching {
+                                    NguonCSourceProvider.searchAsDonghuaMovies(kw, limit = 20)
+                                }.getOrDefault(emptyList())
+                            } ?: emptyList()
                         } else emptyList()
                     },
                     async {
                         if (isKkPhimEnabled) {
-                            runCatching {
-                                KKPhimSourceProvider.searchAsDonghuaMovies(kw, limit = 20)
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(4_500L) {
+                                runCatching {
+                                    KKPhimSourceProvider.searchAsDonghuaMovies(kw, limit = 20)
+                                }.getOrDefault(emptyList())
+                            } ?: emptyList()
                         } else emptyList()
                     }
                 )

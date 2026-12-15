@@ -52,7 +52,7 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
     }
 
     private var activeDay: String = "Thứ 2"
-    private var yanDayMovies: List<DonghuaMovie> = emptyList()
+    private val yanMoviesByDay = LinkedHashMap<String, List<DonghuaMovie>>()
     private var fetchJob: Job? = null
     private var lastDayTabsKey: String? = null
     private var lastSchedThemeSig: String? = null
@@ -104,10 +104,10 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         fetchJob = viewLifecycleOwner.lifecycleScope.launch {
             val nowTask = async { runCatching { YanHh3dNowScraper.fetchScheduleByDay(day) }.getOrDefault(emptyList()) }
             val yanTask = async { runCatching { YanHh3dScraper.fetchMovies(showtimeId = showtimeId, perPage = 30).movies }.getOrDefault(emptyList()) }
-            yanDayMovies = MovieRepository.mergeMovieLists(listOf(nowTask.await(), yanTask.await()))
+            yanMoviesByDay[day] = MovieRepository.mergeMovieLists(listOf(nowTask.await(), yanTask.await()))
             _binding?.txtLoadingSchedule?.visibility = View.GONE
             _binding?.swipeRefreshSchedule?.isRefreshing = false
-            refreshUi()
+            if (activeDay == day) refreshUi()
         }
     }
 
@@ -208,7 +208,7 @@ class ScheduleFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         }
 
         val list = MovieRepository.mergeCatalogPages(
-            yanDayMovies,
+            yanMoviesByDay[activeDay].orEmpty(),
             st.allMovies.filter { it.scheduleDay == activeDay }
         )
 

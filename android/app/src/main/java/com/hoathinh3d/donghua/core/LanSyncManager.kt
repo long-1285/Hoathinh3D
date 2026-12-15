@@ -267,6 +267,10 @@ object LanSyncManager {
                 }
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
                 val requestLine = reader.readLine().orEmpty()
+                while (true) {
+                    val hdrLine = reader.readLine() ?: break
+                    if (hdrLine.isEmpty()) break
+                }
                 val providedPin = extractPinParam(requestLine)
                 if (providedPin != expectedPin) {
                     val fails = failedPinAttempts.incrementAndGet()
@@ -279,6 +283,7 @@ object LanSyncManager {
                     out.write(resp.toByteArray(Charsets.UTF_8))
                     out.write(body)
                     out.flush()
+                    runCatching { sock.shutdownOutput() }
                     return
                 }
                 failedPinAttempts.set(0)
@@ -286,6 +291,7 @@ object LanSyncManager {
                 out.write(headers.toByteArray(Charsets.UTF_8))
                 out.write(payloadBytes)
                 out.flush()
+                runCatching { sock.shutdownOutput() }
             }
         }
     }

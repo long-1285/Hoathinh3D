@@ -16,6 +16,7 @@ object SourceHealthTracker {
         val lastLatencyMs: Long
     )
 
+    private val healthLock = Any()
     private val cache = BoundedLruCache<String, HealthSnapshot>(64)
     private val hostCache = BoundedLruCache<String, HealthSnapshot>(64)
 
@@ -54,18 +55,20 @@ object SourceHealthTracker {
     ) {
         if (key.isEmpty()) return
         val clamped = latencyMs.coerceAtLeast(0L)
-        val prev = targetCache.get(key, nowMs)?.lastLatencyMs
-        val ewmaLatency = if (prev != null && prev > 0L && prev < Long.MAX_VALUE && clamped > 0L) {
-            (prev * 7L + clamped * 3L) / 10L
-        } else {
-            clamped
+        synchronized(healthLock) {
+            val prev = targetCache.get(key, nowMs)?.lastLatencyMs
+            val ewmaLatency = if (prev != null && prev > 0L && prev < Long.MAX_VALUE && clamped > 0L) {
+                (prev * 7L + clamped * 3L) / 10L
+            } else {
+                clamped
+            }
+            targetCache.put(
+                key,
+                HealthSnapshot(consecutiveFailures = 0, lastLatencyMs = ewmaLatency),
+                ttlMs = HEALTH_TTL_MS,
+                nowMs = nowMs
+            )
         }
-        targetCache.put(
-            key,
-            HealthSnapshot(consecutiveFailures = 0, lastLatencyMs = ewmaLatency),
-            ttlMs = HEALTH_TTL_MS,
-            nowMs = nowMs
-        )
     }
 
     private fun recordSnapshotFailure(
@@ -74,13 +77,15 @@ object SourceHealthTracker {
         nowMs: Long
     ) {
         if (key.isEmpty()) return
-        val prev = targetCache.get(key, nowMs)?.consecutiveFailures ?: 0
-        targetCache.put(
-            key,
-            HealthSnapshot(consecutiveFailures = (prev + 1).coerceAtMost(10), lastLatencyMs = Long.MAX_VALUE),
-            ttlMs = HEALTH_TTL_MS,
-            nowMs = nowMs
-        )
+        synchronized(healthLock) {
+            val prev = targetCache.get(key, nowMs)?.consecutiveFailures ?: 0
+            targetCache.put(
+                key,
+                HealthSnapshot(consecutiveFailures = (prev + 1).coerceAtMost(10), lastLatencyMs = Long.MAX_VALUE),
+                ttlMs = HEALTH_TTL_MS,
+                nowMs = nowMs
+            )
+        }
     }
 
     fun recordSuccess(serverName: String?, latencyMs: Long = 0L, nowMs: Long = System.currentTimeMillis()) {

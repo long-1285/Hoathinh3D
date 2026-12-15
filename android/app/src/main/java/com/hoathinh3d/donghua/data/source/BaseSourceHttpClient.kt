@@ -14,7 +14,10 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+class HttpStatusException(val code: Int, message: String) : IOException(message)
 
 /**
  * Helper dùng chung CookieJar giới hạn host, OkHttpClient, Retry backoff và BoundedLruCache
@@ -52,20 +55,17 @@ class BaseSourceHttpClient(
         }
     }
 
-    private fun rootDomainKey(host: String): String {
-        val parts = host.lowercase().split('.').filter { it.isNotBlank() }
-        return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host.lowercase()
-    }
+    private fun hostCacheKey(host: String): String = host.lowercase(Locale.US)
 
     private val sessionCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (cookies.isEmpty()) return
-            val hostKey = rootDomainKey(url.host)
+            val hostKey = hostCacheKey(url.host)
             val now = System.currentTimeMillis()
             synchronized(cookieLock) {
                 val list = cookieStore.getOrPut(hostKey) { mutableListOf() }
                 list.removeAll { old ->
-                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name }
+                    old.expiresAt <= now || cookies.any { nc -> nc.name == old.name && nc.domain == old.domain && nc.path == old.path }
                 }
                 list.addAll(cookies.filter { it.expiresAt > now })
                 if (list.isEmpty()) cookieStore.remove(hostKey)
@@ -73,16 +73,24 @@ class BaseSourceHttpClient(
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val hostKey = rootDomainKey(url.host)
+            val hostKey = hostCacheKey(url.host)
             val now = System.currentTimeMillis()
             synchronized(cookieLock) {
-                val list = cookieStore[hostKey] ?: return emptyList()
-                list.removeAll { it.expiresAt <= now }
-                if (list.isEmpty()) {
-                    cookieStore.remove(hostKey)
-                    return emptyList()
+                val matched = ArrayList<Cookie>()
+                val it = cookieStore.entries.iterator()
+                while (it.hasNext()) {
+                    val entry = it.next()
+                    val list = entry.value
+                    list.removeAll { c -> c.expiresAt <= now }
+                    if (list.isEmpty()) {
+                        it.remove()
+                    } else if (entry.key == hostKey || hostKey.endsWith(".${entry.key}")) {
+                        for (c in list) {
+                            if (c.matches(url)) matched.add(c)
+                        }
+                    }
                 }
-                return list.toList()
+                return matched
             }
         }
     }
@@ -152,13 +160,43 @@ class BaseSourceHttpClient(
                     if (v.isNotBlank()) reqBuilder.header(k, v)
                 }
                 activeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.code == 404) {
-                        throw IOException("HTTP 404 for $url")
-                    }
                     if (!resp.isSuccessful) {
-                        throw IOException("HTTP ${resp.code} for $url")
+                        throw HttpStatusException(resp.code, "HTTP ${resp.code} for $url")
                     }
-                    val bodyStr = resp.body?.string().orEmpty()
+                    val contentType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
+                    if (contentType.startsWith("video/") ||
+                        contentType.startsWith("audio/") ||
+                        contentType.startsWith("image/") ||
+                        contentType.contains("application/octet-stream")
+                    ) {
+                        throw IOException("Unsupported binary Content-Type ($contentType) for $url")
+                    }
+                    val maxBytes = if (com.hoathinh3d.donghua.player.HlsCacheProvider.isUltraLowRamProfile) {
+                        4 * 1024 * 1024
+                    } else {
+                        8 * 1024 * 1024
+                    }
+                    val bodyStr = resp.body?.let { body ->
+                        val declaredLen = body.contentLength()
+                        if (declaredLen > maxBytes.toLong()) {
+                            throw IOException("Response too large ($declaredLen bytes) for $url")
+                        }
+                        val source = body.source()
+                        val baos = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = source.read(buf, 0, buf.size)
+                            if (n == -1) break
+                            total += n
+                            if (total > maxBytes) {
+                                throw IOException("Response exceeded $maxBytes bytes for $url")
+                            }
+                            baos.write(buf, 0, n)
+                        }
+                        val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                        String(baos.toByteArray(), charset)
+                    }.orEmpty()
                     val respHeaders = LinkedHashMap<String, String>()
                     for (name in resp.headers.names()) {
                         respHeaders[name.lowercase()] = resp.header(name) ?: ""
@@ -169,8 +207,8 @@ class BaseSourceHttpClient(
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
-                val isNotFound = t.message?.contains("404") == true
-                if (attempt >= maxAttempts || isNotFound) break
+                val nonRetryable = (t as? HttpStatusException)?.code in setOf(400, 401, 403, 404, 405, 410, 422, 451)
+                if (attempt >= maxAttempts || nonRetryable) break
                 val isNetworkOrTls = t is java.net.ConnectException ||
                     t is java.net.SocketTimeoutException ||
                     t is java.net.UnknownHostException ||

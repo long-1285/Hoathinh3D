@@ -1,5 +1,6 @@
 package com.hoathinh3d.donghua
 
+import com.hoathinh3d.donghua.core.HttpClientProvider
 import com.hoathinh3d.donghua.data.model.CatalogAudioFilter
 import com.hoathinh3d.donghua.data.model.CatalogPageResult
 import com.hoathinh3d.donghua.data.model.CatalogSortMode
@@ -1011,6 +1012,46 @@ class NguonCApiAndRepoTest {
             failedServerKeys = setOf("KKPhim • Thuyết Minh V2")
         )
         assertEquals(2, failoverIdx)
+        SourceHealthTracker.clear()
+    }
+
+    @Test
+    fun yanHh3dLazyServer_isRecognizedAsDirectStreamAndWrapperM3u8Rejected() {
+        val yanLazyHls = ServerGroup(
+            "YanHH3D • Thuyết Minh 1080 V1",
+            listOf(EpisodeItem("Tập 1", "tap-1", wpPostId = 1234, wpServerType = "thuyetminh", wpServerSv = "1"))
+        )
+        val yanEmbedOnly = ServerGroup(
+            "YanHH3D • Vietsub Embed",
+            listOf(EpisodeItem("Tập 1", "tap-1", wpPostId = 1234, wpServerType = "vietsub", wpServerSv = "embed", linkEmbed = "https://streamfree.vip/embed/1"))
+        )
+        assertTrue(MovieRepository.isDirectStreamServer(yanLazyHls))
+        assertFalse(MovieRepository.isDirectStreamServer(yanEmbedOnly))
+        assertFalse(HtmlStreamExtractor.isM3u8StreamUrl("https://player.phimapi.com/player/?url=https://cdn.test/1.m3u8"))
+    }
+
+    @Test
+    fun hostFailurePenalty_demotesUnhealthyFailoverTarget_andLanIpNotSinkholed() {
+        SourceHealthTracker.clear()
+        val now = System.currentTimeMillis()
+        val groups = listOf(
+            ServerGroup("KKPhim • V1", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn-current.test/1.m3u8"))),
+            ServerGroup("KKPhim • V2", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn-flaky.test/1.m3u8"))),
+            ServerGroup("KKPhim • V3", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://cdn-ok.test/1.m3u8")))
+        )
+        SourceHealthTracker.recordHostFailure("https://cdn-flaky.test/1.m3u8", nowMs = now)
+        SourceHealthTracker.recordHostFailure("https://cdn-flaky.test/1.m3u8", nowMs = now + 10L)
+
+        val failoverIdx = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 0,
+            targetEpNum = 1,
+            failedServerKeys = setOf("KKPhim • V1")
+        )
+        assertEquals(2, failoverIdx)
+
+        val lanAddr = java.net.InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 50))
+        assertFalse(HttpClientProvider.isSinkholedOrInvalid("192.168.1.50", listOf(lanAddr)))
         SourceHealthTracker.clear()
     }
 }

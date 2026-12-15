@@ -570,8 +570,8 @@ object NguonCSourceProvider : MovieSourceProvider {
     suspend fun resolveVideoStream(episode: Episode, context: Context?): VideoStream? {
         val playUrl = episode.playUrl.trim()
         if (playUrl.isBlank()) return null
-        val low = playUrl.lowercase()
-        if (episode.isDirectStream || low.contains(".m3u8") || low.contains(".mp4")) {
+        val pathLow = playUrl.substringBefore('?').substringBefore('#').lowercase()
+        if (episode.isDirectStream || pathLow.endsWith(".m3u8") || pathLow.endsWith(".mp4")) {
             return VideoStream(streamUrl = playUrl, headers = buildStreamHeaders(playUrl, BASE_URL))
         }
         val cacheKey = "nc_stream_$playUrl"
@@ -615,17 +615,23 @@ object NguonCSourceProvider : MovieSourceProvider {
     }
 
     private suspend fun fetchPaged(apiUrl: String): PaginatedMovies {
-        return runCatching {
+        return try {
             val json = executeGetWithRetry(apiUrl, accept = "application/json")
-            val parsed = parseMoviesListJson(json)
-            if (parsed.items.isNotEmpty()) parsed
-            else {
-                val htmlUrl = apiUrl.replace("/api/films/", "/").substringBefore("?")
-                val html = executeGetWithRetry(htmlUrl, accept = "text/html")
-                val fallback = parseHtmlMovieCards(html, BASE_URL)
-                PaginatedMovies(fallback, 1, 1, fallback.size)
+            parseMoviesListJson(json)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            if (apiUrl.contains("/search?")) {
+                PaginatedMovies(emptyList(), 1, 1, 0)
+            } else {
+                runCatching {
+                    val htmlUrl = apiUrl.replace("/api/films/", "/").substringBefore("?")
+                    val html = executeGetWithRetry(htmlUrl, accept = "text/html", maxAttempts = 1)
+                    val fallback = parseHtmlMovieCards(html, BASE_URL)
+                    PaginatedMovies(fallback, 1, 1, fallback.size)
+                }.getOrDefault(PaginatedMovies(emptyList(), 1, 1, 0))
             }
-        }.getOrDefault(PaginatedMovies(emptyList(), 1, 1, 0))
+        }
     }
 
     // =====================================================================
@@ -636,16 +642,14 @@ object NguonCSourceProvider : MovieSourceProvider {
         val safePage = page.coerceAtLeast(1)
         val firstApiPage = (safePage - 1) * 2 + 1
         val secondApiPage = firstApiPage + 1
-        val p1Deferred = async {
-            fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
-                if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
-            }
+        val p1 = fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
+            if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
         }
-        val p2Deferred = async {
+        val p2 = if (p1.totalPages >= secondApiPage) {
             fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$secondApiPage")
+        } else {
+            PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         }
-        val p1 = p1Deferred.await()
-        val p2 = if (p1.totalPages >= secondApiPage) p2Deferred.await() else PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         val combined = LinkedHashMap<String, MovieItem>()
         (p1.items + p2.items).forEach { if (!combined.containsKey(it.slug)) combined[it.slug] = it }
         val movies = combined.values.mapIndexed { idx, item ->
