@@ -15,7 +15,6 @@ import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.data.model.AppSettings
 import com.hoathinh3d.donghua.data.model.EpisodeItem
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
-import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.databinding.LayoutPlayerDrawerBinding
 import java.util.Locale
@@ -227,7 +226,6 @@ class PlayerDrawerController(
         val rEnd = slice?.endExclusive ?: displayIndices.size
         val cols = if (callbacks.isTvProfile() || callbacks.deviceProfile() == ResolvedDeviceProfile.TABLET) 5 else 4
         val grid = GridLayout(context).apply { columnCount = cols }
-        val offlineMap = PrefsStore.getOfflineEpisodes()
         val watchedEps = PrefsStore.getWatchedEpisodes(st.movie.id)
         var focusTarget: View? = null
         var firstBtn: View? = null
@@ -239,7 +237,6 @@ class PlayerDrawerController(
             val epNum = PlayerUtils.extractEpisodeNumber(ep, realIdx)
             val isCurrent = realIdx == callbacks.safeEpIdx()
             val isWatched = watchedEps.contains(epNum)
-            val isOffline = offlineMap.containsKey(HlsOfflineManager.buildEpisodeKey(st.movie.id, epNum))
             val baseName = ep?.name?.ifBlank { "Tập ${realIdx + 1}" } ?: "Tập ${realIdx + 1}"
             val btn = Button(context).apply {
                 id = View.generateViewId()
@@ -250,18 +247,13 @@ class PlayerDrawerController(
                 setTextColor(
                     when {
                         isCurrent -> textOnFill
-                        isOffline -> accent
                         isWatched -> Color.parseColor("#94A3B8")
                         else -> Color.WHITE
                     }
                 )
                 background = callbacks.drawerItemBackground(
-                    bgColor = when {
-                        isCurrent -> accent
-                        isOffline -> accentFill
-                        else -> Color.parseColor("#151B26")
-                    },
-                    normalStrokeColor = if (isOffline) accent else null,
+                    bgColor = if (isCurrent) accent else Color.parseColor("#151B26"),
+                    normalStrokeColor = null,
                     radiusDp = 12f
                 )
                 isFocusable = true

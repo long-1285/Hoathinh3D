@@ -1,11 +1,13 @@
 ﻿# Script tự động build APK HoatHinh3D Universal Native (Kotlin + XML + Media3 ExoPlayer)
 param(
-    [switch]$AllowLocalDebugSigning
+    [switch]$AllowLocalDebugSigning,
+    [switch]$DebugBuild
 )
 $ErrorActionPreference = "Stop"
 
+$buildModeLabel = if ($DebugBuild) { "DEBUG" } else { "RELEASE R8" }
 Write-Host "=========================================================" -ForegroundColor Cyan
-Write-Host "  BẮT ĐẦU BUILD HOATHINH3D NATIVE ANDROID APK (KOTLIN)  " -ForegroundColor Cyan
+Write-Host "  BẮT ĐẦU BUILD HOATHINH3D NATIVE ANDROID APK ($buildModeLabel)  " -ForegroundColor Cyan
 Write-Host "=========================================================" -ForegroundColor Cyan
 
 # 1. Tự động dò OpenJDK 21 / 17 & Android SDK (tương thích mọi máy tính mới sau git clone)
@@ -113,12 +115,17 @@ Write-Host "`n[1/2] Đang chạy Unit Tests (testDebugUnitTest)..." -ForegroundC
 & .\gradlew.bat testDebugUnitTest
 if ($LASTEXITCODE -ne 0) { throw "Gradle unit tests failed!" }
 
-Write-Host "`n[2/2] Đang biên dịch Android APK (assembleDebug)..." -ForegroundColor Yellow
-& .\gradlew.bat assembleDebug
+$gradleBuildTask = if ($DebugBuild) { "assembleDebug" } else { "assembleRelease" }
+Write-Host "`n[2/2] Đang biên dịch Android APK ($gradleBuildTask)..." -ForegroundColor Yellow
+& .\gradlew.bat $gradleBuildTask
 if ($LASTEXITCODE -ne 0) { throw "Gradle APK build failed!" }
 
 # 3. Sao chép APK ra thư mục gốc với tên gói chính thức HoatHinh3d.apk
-$sourceApk = "$projectRoot\android\app\build\outputs\apk\debug\app-debug.apk"
+$sourceApk = if ($DebugBuild) {
+    "$projectRoot\android\app\build\outputs\apk\debug\app-debug.apk"
+} else {
+    "$projectRoot\android\app\build\outputs\apk\release\app-release.apk"
+}
 $destApk = "$projectRoot\HoatHinh3d.apk"
 
 if (Test-Path $sourceApk) {
@@ -147,7 +154,7 @@ if (Test-Path $sourceApk) {
     }
     $sizeMb = [math]::Round((Get-Item $destApk).Length / 1MB, 2)
     Write-Host "`n=========================================================" -ForegroundColor Green
-    Write-Host "  BUILD NATIVE APK THÀNH CÔNG!" -ForegroundColor Green
+    Write-Host "  BUILD NATIVE $buildModeLabel APK THÀNH CÔNG!" -ForegroundColor Green
     Write-Host "  File APK    : $destApk ($sizeMb MB)" -ForegroundColor Green
     if ($certSha256) {
         Write-Host "  Cert SHA-256: $certSha256" -ForegroundColor Cyan

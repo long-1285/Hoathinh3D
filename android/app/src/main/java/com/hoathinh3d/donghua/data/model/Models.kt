@@ -201,22 +201,6 @@ data class FavoriteEpisodeMeta(
     val lastCheckedAt: Long
 ) : Serializable
 
-data class OfflineEpisodeRecord(
-    val key: String,
-    val donghuaId: String,
-    val title: String,
-    val poster: String,
-    val episodeNum: Int,
-    val episodeName: String,
-    val serverName: String,
-    val streamUrl: String,
-    val localM3u8Path: String = "",
-    val cachedUrls: List<String> = emptyList(),
-    val segmentCount: Int = 0,
-    val approxBytes: Long = 0L,
-    val savedAt: Long = 0L
-) : Serializable
-
 data class StreamResult(
     val linkEmbed: String = "",
     val linkM3u8: String = "",

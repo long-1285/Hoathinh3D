@@ -83,7 +83,6 @@ import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.model.WatchProgress
-import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
@@ -218,7 +217,6 @@ class PlayerActivity : AppCompatActivity() {
     private var streamLoadStartedAtMs = 0L
     private var externalSubtitleUri: Uri? = null
     private var externalSubtitleMime: String? = null
-    private var isCurrentStreamOffline = false
     private lateinit var palette: ThemePalette
     private val themeAccent: Int get() = palette.accentFrom
     private val themeAccentAlt: Int get() = palette.accentTo
@@ -857,7 +855,7 @@ class PlayerActivity : AppCompatActivity() {
                     subtitleOffsetMs = 0L
                     val pos = exoPlayer?.currentPosition ?: -1L
                     if (currentActiveM3u8.isNotBlank()) {
-                        playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = pos)
+                        playHlsWithExoPlayer(currentActiveM3u8, seekRestoreMs = pos)
                     }
                     closeDrawer()
                     showToast("Đã gỡ phụ đề rời")
@@ -1183,7 +1181,7 @@ class PlayerActivity : AppCompatActivity() {
                         retriedCurrentStreamOnce = false
                         steppedDownCodecOnError = false
                         autoFailoverHops = 0
-                        if (!isCurrentStreamOffline && streamLoadStartedAtMs > 0L) {
+                        if (streamLoadStartedAtMs > 0L) {
                             val latencyMs = (System.currentTimeMillis() - streamLoadStartedAtMs).coerceAtLeast(0L)
                             SourceHealthTracker.recordSuccess(currentServer()?.serverName, latencyMs)
                             SourceHealthTracker.recordHostSuccess(currentActiveM3u8, latencyMs)
@@ -1790,16 +1788,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.imgSeekPreviewCenter.tag = null
         epRangeIdx = -1
 
-        // Check offline file first!
-        val offlineKey = HlsOfflineManager.buildEpisodeKey(movie.id, epNum)
-        val offlineRec = PrefsStore.getOfflineEpisodes()[offlineKey]
-        val localFile = offlineRec?.localM3u8Path?.takeIf { it.isNotBlank() }?.let { File(it) }
-        if (localFile != null && localFile.exists()) {
-            currentActiveM3u8 = Uri.fromFile(localFile).toString()
-            playHlsWithExoPlayer(currentActiveM3u8, isOffline = true)
-            return
-        }
-
         val wpPostId = epItem?.wpPostId ?: epItem?.yanPostId
         val wpEpSlug = epItem?.wpEpSlug ?: epItem?.yanEpSlug
         val wpServerType = epItem?.wpServerType ?: epItem?.yanServerType
@@ -1918,7 +1906,7 @@ class PlayerActivity : AppCompatActivity() {
             currentActiveM3u8 = m3u8
             retriedCurrentStreamOnce = false
             if (m3u8.isNotBlank() && !failedStreamUrls.contains(m3u8)) {
-                playHlsWithExoPlayer(m3u8, isOffline = false)
+                playHlsWithExoPlayer(m3u8)
             } else if (!tryAutoFailover()) {
                 val targetEpNum = currentEpisodeNum()
                 val embedHost = runCatching { Uri.parse(embed).host }.getOrNull()
@@ -1941,8 +1929,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun playHlsWithExoPlayer(streamUrl: String, isOffline: Boolean, seekRestoreMs: Long = -1L) {
-        isCurrentStreamOffline = isOffline
+    private fun playHlsWithExoPlayer(streamUrl: String, seekRestoreMs: Long = -1L) {
         binding.playerView.visibility = View.VISIBLE
         binding.gestureStage.visibility = View.VISIBLE
         binding.timelineRow.visibility = View.VISIBLE
@@ -1950,7 +1937,6 @@ class PlayerActivity : AppCompatActivity() {
         wakeHud()
 
         val qualityTag = when {
-            isOffline -> "Offline HLS"
             activeQualityIdx == -2 -> "Tốt nhất"
             activeQualityIdx == -1 -> "Auto"
             else -> PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
@@ -2028,7 +2014,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         val resumePos = exoPlayer?.currentPosition ?: -1L
         if (currentActiveM3u8.isNotBlank()) {
-            playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = resumePos)
+            playHlsWithExoPlayer(currentActiveM3u8, seekRestoreMs = resumePos)
         }
         if (mime != MimeTypes.TEXT_SSA) {
             lifecycleScope.launch {
@@ -2061,7 +2047,7 @@ class PlayerActivity : AppCompatActivity() {
             externalSubtitleUri = baseExternalSubtitleUri
             val pos = exoPlayer?.currentPosition ?: -1L
             if (currentActiveM3u8.isNotBlank()) {
-                playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = pos)
+                playHlsWithExoPlayer(currentActiveM3u8, seekRestoreMs = pos)
             }
             renderDrawer(preserveFocus = true)
             showToast("Đồng bộ phụ đề: $label")
@@ -2082,7 +2068,7 @@ class PlayerActivity : AppCompatActivity() {
                 externalSubtitleUri = Uri.fromFile(outFile)
                 val pos = exoPlayer?.currentPosition ?: -1L
                 if (currentActiveM3u8.isNotBlank()) {
-                    playHlsWithExoPlayer(currentActiveM3u8, isOffline = isCurrentStreamOffline, seekRestoreMs = pos)
+                    playHlsWithExoPlayer(currentActiveM3u8, seekRestoreMs = pos)
                 }
                 renderDrawer(preserveFocus = true)
                 showToast("Đồng bộ phụ đề: $label")
@@ -2514,7 +2500,7 @@ class PlayerActivity : AppCompatActivity() {
             val bufferedAheadSec = PlayerUtils.computeBufferedAheadSec(posMs, bufMs)
             if (forceHudRefresh || bufferedAheadSec != lastHudBufferedAheadSec) {
                 lastHudBufferedAheadSec = bufferedAheadSec
-                if (!isCurrentStreamOffline && bufferedAheadSec >= 2L) {
+                if (bufferedAheadSec >= 2L) {
                     binding.txtBufferedAhead.visibility = View.VISIBLE
                     binding.txtBufferedAhead.text = "+${bufferedAheadSec}s đệm"
                 } else {
@@ -2528,11 +2514,7 @@ class PlayerActivity : AppCompatActivity() {
                 fmtH > 0 -> "${fmtH}p"
                 else -> movie.quality.ifBlank { "Auto" }
             }
-            val nextBadge = if (isCurrentStreamOffline) {
-                "$resLabel • Offline HLS"
-            } else {
-                "Trình phát Tích hợp • $resLabel"
-            }
+            val nextBadge = "Trình phát Tích hợp • $resLabel"
             if (forceHudRefresh || nextBadge != lastHudBadgeText) {
                 lastHudBadgeText = nextBadge
                 binding.txtPlayerBadge.text = nextBadge
@@ -2574,16 +2556,12 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
-        val badgeText = if (isCurrentStreamOffline) {
-            "Trình phát Tích hợp • Offline HLS"
-        } else {
-            val activeLabel = qualityOptions.firstOrNull { it.index == activeQualityIdx }
-                ?.label
-                ?.replace("Nguồn tốt nhất", "Tốt nhất")
-                ?.replace("Tự động (ABR)", "Auto")
-                ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
-            "Trình phát Tích hợp • $activeLabel"
-        }
+        val activeLabel = qualityOptions.firstOrNull { it.index == activeQualityIdx }
+            ?.label
+            ?.replace("Nguồn tốt nhất", "Tốt nhất")
+            ?.replace("Tự động (ABR)", "Auto")
+            ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
+        val badgeText = "Trình phát Tích hợp • $activeLabel"
         lastHudBadgeText = badgeText
         binding.txtPlayerBadge.text = badgeText
     }

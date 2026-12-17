@@ -672,8 +672,6 @@ class BackupSettingsTabController {
         val ctx = tc.context
         val h = tc.host
         val st = h.getState()
-        val offlineBytes = st.offlineEpisodes.values.sumOf { it.approxBytes }
-        val offlineMb = String.format(Locale.US, "%.1f MB", offlineBytes / (1024.0 * 1024.0))
 
         val isWide = st.resolvedDevice != ResolvedDeviceProfile.MOBILE
         val infoBox = SettingsUiKit.cardContainer(ctx, p)
@@ -682,7 +680,7 @@ class BackupSettingsTabController {
             ctx,
             "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
                 "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: Đang kiểm tra...\n" +
-                "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): Đang đo... • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)",
+                "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): Đang đo...",
             p,
             12f
         )
@@ -714,7 +712,7 @@ class BackupSettingsTabController {
             infoSummaryTv.text =
                 "• Package: ${BuildConfig.APPLICATION_ID} (build ${BuildConfig.VERSION_CODE}) • Min SDK 23 → Target SDK 35\n" +
                     "• Media3 ExoPlayer 1.5.1 (ClosestSync + SimpleCache) • Giải mã video: ${hwCap.summaryLabel}\n" +
-                    "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): $cacheMb • Offline: ${st.offlineEpisodes.size} tập ($offlineMb)"
+                    "• Bộ nhớ đệm tạm (HLS/HTTP/Ảnh): $cacheMb"
             clearCacheBtn.text = "Dọn Cache ($cacheMb)"
         }
         val diagButtons = listOf(
@@ -1248,26 +1246,26 @@ class ExtensionsSettingsTabController {
         val box = SettingsUiKit.cardContainer(ctx, p)
         box.addView(SettingsUiKit.headingText(ctx, "Kho Tiện Ích Mở Rộng (Plugins)", p, 15f))
 
-        val hdrSub = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            "Tăng cường tương phản & bão hòa màu RenderEffect trên ExoPlayer (Android 12+)"
-        } else {
-            "Tăng cường độ nét rạp phim qua tương phản viền (RenderEffect đầy đủ từ Android 12+)"
-        }
-        SettingsUiKit.addResponsiveRows(
-            ctx,
-            box,
-            listOf(
-                SettingsUiKit.switchRow(ctx, "AdBlock Shield Pro (Chặn Popup)", "Lọc sạch banner, tracker & chuyển hướng khi trích xuất luồng", ext.adblock, p, tc.onSetPendingFocusTag) { c ->
-                    h.updateSettings { it.copy(extensions = it.extensions.copy(adblock = c)) }
-                    h.showToast(if (c) "Đã kích hoạt AdBlock Shield Pro" else "Đã tắt AdBlock Shield Pro")
-                },
-                SettingsUiKit.switchRow(ctx, "AI HDR Upscale (Tăng Nét 3D)", hdrSub, ext.aiUpscale, p, tc.onSetPendingFocusTag) { c ->
-                    h.updateSettings { it.copy(extensions = it.extensions.copy(aiUpscale = c)) }
-                    h.showToast(if (c) "Đã kích hoạt AI HDR Upscale trên trình phát" else "Đã tắt AI HDR Upscale")
-                }
-            ),
-            isWide
+        val rows = mutableListOf(
+            SettingsUiKit.switchRow(ctx, "AdBlock Shield Pro (Chặn Popup)", "Lọc sạch banner, tracker & chuyển hướng khi trích xuất luồng", ext.adblock, p, tc.onSetPendingFocusTag) { c ->
+                h.updateSettings { it.copy(extensions = it.extensions.copy(adblock = c)) }
+                h.showToast(if (c) "Đã kích hoạt AdBlock Shield Pro" else "Đã tắt AdBlock Shield Pro")
+            }
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            rows += SettingsUiKit.switchRow(
+                ctx,
+                "AI HDR Upscale (Tăng Nét 3D)",
+                "Tăng cường tương phản & bão hòa màu RenderEffect trên ExoPlayer (Android 12+)",
+                ext.aiUpscale,
+                p,
+                tc.onSetPendingFocusTag
+            ) { c ->
+                h.updateSettings { it.copy(extensions = it.extensions.copy(aiUpscale = c)) }
+                h.showToast(if (c) "Đã kích hoạt AI HDR Upscale trên trình phát" else "Đã tắt AI HDR Upscale")
+            }
+        }
+        SettingsUiKit.addResponsiveRows(ctx, box, rows, isWide)
         tc.container.addView(box)
     }
 }

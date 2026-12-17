@@ -184,7 +184,6 @@ class HistoryFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
 
         val sortedProg = st.watchHistory.values.sortedByDescending { it.updatedAt }
         progressByMovieId = sortedProg.associateBy { it.donghuaId }
-        val offlineCountByMovie = st.offlineEpisodes.values.groupingBy { it.donghuaId }.eachCount()
 
         val historyMovies = sortedProg.map { prog ->
             val base = h.resolveMovieForProgress(prog)
@@ -206,15 +205,13 @@ class HistoryFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             val prog = progressByMovieId[m.id]
             MovieCardUiMeta(
                 isFavorite = st.favorites.contains(m.id),
-                progressPct = prog?.progressPct,
-                offlineCount = offlineCountByMovie[m.id]
+                progressPct = prog?.progressPct
             )
         }
         val themeSig = "${p.preset.wireValue}|${p.isDark}|${p.glassOpacityPct}|$isTv|$isLite"
         val metaSig = buildString {
             append(st.favorites.joinToString(",")).append('|')
-            append(sortedProg.joinToString(",") { "${it.donghuaId}:${it.episode}:${it.progressPct}" }).append('|')
-            append(offlineCountByMovie.entries.joinToString(",") { "${it.key}:${it.value}" })
+            append(sortedProg.joinToString(",") { "${it.donghuaId}:${it.episode}:${it.progressPct}" })
         }
         historyAdapter.submitList(historyMovies) {
             if (_binding == null) return@submitList

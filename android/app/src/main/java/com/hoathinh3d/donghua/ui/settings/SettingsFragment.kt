@@ -166,7 +166,7 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             append(st.settings).append('|')
             append(st.sources.joinToString(",") { "${it.id}:${it.enabled}:${it.ping}" }).append('|')
             append(st.user?.email.orEmpty()).append(':').append(st.user?.name.orEmpty()).append('|')
-            append(st.watchHistory.size).append(':').append(st.favorites.size).append(':').append(st.offlineEpisodes.size)
+            append(st.watchHistory.size).append(':').append(st.favorites.size)
         }
         if (!force && renderSig == lastSettingsRenderSig && b.settingsSubtabContent.childCount > 0) {
             return

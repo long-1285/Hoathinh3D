@@ -41,13 +41,11 @@ import com.hoathinh3d.donghua.data.model.AppSettings
 import com.hoathinh3d.donghua.data.model.CatalogSortMode
 import com.hoathinh3d.donghua.data.model.CatalogStatusFilter
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
-import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.SettingsSubtab
 import com.hoathinh3d.donghua.data.model.UserProfile
 import com.hoathinh3d.donghua.data.model.WatchProgress
-import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.databinding.ActivityMainBinding
 import com.hoathinh3d.donghua.databinding.LayoutMainGenrePickerBinding
@@ -88,8 +86,6 @@ interface AppHost {
     fun resolveMovieForProgress(progress: WatchProgress): DonghuaMovie
     fun toggleFavorite(movieId: String)
     fun checkFavoritesNewEpisodes()
-    fun playOfflineRecord(record: OfflineEpisodeRecord)
-    fun removeOfflineRecord(key: String)
     fun removeHistoryItem(donghuaId: String)
     fun removeHistoryItems(donghuaIds: Collection<String>, toastMessage: String = "Đã xóa phim khỏi lịch sử xem")
     fun clearHistory()
@@ -1912,51 +1908,6 @@ class MainActivity : AppCompatActivity(), AppHost {
 
     override fun checkFavoritesNewEpisodes() {
         viewModel.checkFavoritesNewEpisodes { msg -> showToast(msg) }
-    }
-
-    override fun playOfflineRecord(record: OfflineEpisodeRecord) {
-        val existing = state.allMovies.firstOrNull { it.id == record.donghuaId }
-        val offlineServer = ServerGroup(
-            serverName = "${record.serverName} (Offline)",
-            episodes = listOf(
-                com.hoathinh3d.donghua.data.model.EpisodeItem(
-                    name = record.episodeName,
-                    slug = "tap-${record.episodeNum}",
-                    linkM3u8 = record.streamUrl
-                )
-            )
-        )
-        val movieToPlay = existing?.copy(serverGroups = listOf(offlineServer)) ?: DonghuaMovie(
-            id = record.donghuaId,
-            title = record.title,
-            originalTitle = "Phát từ bộ nhớ đệm Offline",
-            studio = "Offline Cache",
-            latestEp = record.episodeNum,
-            totalEp = record.episodeNum,
-            rating = 9.8,
-            views = "Offline",
-            viewsNum = 0.0,
-            quality = "Offline HLS",
-            audioModes = listOf("Thuyết Minh"),
-            sources = listOf("Offline"),
-            genres = listOf("Tu Tiên"),
-            scheduleDay = "Chủ Nhật",
-            scheduleTime = "00:00",
-            poster = record.poster,
-            streamIndex = 0,
-            serverGroups = listOf(offlineServer)
-        )
-        quickPlayMovie(movieToPlay, record.episodeNum, 0)
-    }
-
-    override fun removeOfflineRecord(key: String) {
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                HlsOfflineManager.removeOfflineEpisode(this@MainActivity, key)
-            }
-            viewModel.updateState { it.copy(offlineEpisodes = PrefsStore.getOfflineEpisodes()) }
-            showToast("Đã xóa bản lưu offline")
-        }
     }
 
     override fun removeHistoryItem(donghuaId: String) {

@@ -25,7 +25,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaMovie
 import com.hoathinh3d.donghua.data.model.InitialData
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
-import com.hoathinh3d.donghua.data.offline.HlsOfflineManager
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
@@ -422,7 +421,6 @@ class MovieDetailActivity : AppCompatActivity() {
         binding.btnDetailFavorite.background = ThemeManager.pillDrawable(this, p, active = false, 14f)
         binding.btnDetailFavorite.setTextColor(if (isFav) Color.parseColor("#F43F5E") else p.textMain)
 
-        val offlineMap = PrefsStore.getOfflineEpisodes()
         binding.detailInfoGlassPanel.background = ThemeManager.glassPanelDrawable(this, p, 20f, isCard = true)
         binding.detailEpisodesGlassPanel.background = ThemeManager.glassPanelDrawable(this, p, 20f, isCard = true)
         if (isDetailLoading && serverGroups.isEmpty()) {
@@ -675,7 +673,7 @@ class MovieDetailActivity : AppCompatActivity() {
             binding.epRangeScroll.visibility = View.GONE
         }
 
-        // Episode grid (mới nhất trước; đánh dấu tập đang xem, đã lưu offline & đã xem qua)
+        // Episode grid (mới nhất trước; đánh dấu tập đang xem & đã xem qua)
         val slice = ranges.getOrNull(epRangeIdx)
         val rStart = slice?.startPos ?: 0
         val rEnd = slice?.endExclusive ?: displayIndices.size
@@ -686,7 +684,6 @@ class MovieDetailActivity : AppCompatActivity() {
             val epNum = PlayerUtils.extractEpisodeNumber(ep, idx)
             val isWatching = prog?.episode == epNum
             val isWatched = watchedEps.contains(epNum)
-            val isOffline = offlineMap.containsKey(HlsOfflineManager.buildEpisodeKey(movie.id, epNum))
             val baseLabel = when {
                 ep == null || ep.name.isBlank() -> "Tập $epNum"
                 ep.name.trim().all { it.isDigit() } -> "Tập ${ep.name.trim()}"
@@ -703,13 +700,6 @@ class MovieDetailActivity : AppCompatActivity() {
                 minimumHeight = ThemeManager.dp(context, 38f)
                 background = when {
                     isWatching -> ThemeManager.accentGradientDrawable(context, p, 12f)
-                    isOffline -> focusableEpisodeDrawable(
-                        radiusPx = ThemeManager.dp(context, 12f).toFloat(),
-                        fillColor = Color.argb(40, 16, 185, 129),
-                        normalStrokeColor = Color.parseColor("#10B981"),
-                        normalStrokeWidth = 2,
-                        focusStrokeColor = p.accentFrom
-                    )
                     isWatched -> focusableEpisodeDrawable(
                         radiusPx = ThemeManager.dp(context, 12f).toFloat(),
                         fillColor = if (p.isDark) Color.argb(38, 148, 163, 184) else Color.argb(36, 100, 116, 139),
@@ -722,7 +712,6 @@ class MovieDetailActivity : AppCompatActivity() {
                 setTextColor(
                     when {
                         isWatching -> Color.WHITE
-                        isOffline -> Color.parseColor("#10B981")
                         isWatched -> p.textMuted
                         else -> p.textMain
                     }

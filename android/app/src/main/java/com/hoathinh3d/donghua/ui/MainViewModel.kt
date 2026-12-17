@@ -13,7 +13,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.FavoriteEpisodeMeta
 import com.hoathinh3d.donghua.data.model.GenreItem
 import com.hoathinh3d.donghua.data.model.InitialData
-import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.SettingsSubtab
 import com.hoathinh3d.donghua.data.model.UserProfile
@@ -44,7 +43,6 @@ data class MainState(
     val favorites: List<String> = emptyList(),
     val favoriteMoviesMap: Map<String, DonghuaMovie> = emptyMap(),
     val favoriteMetaMap: Map<String, FavoriteEpisodeMeta> = emptyMap(),
-    val offlineEpisodes: Map<String, OfflineEpisodeRecord> = emptyMap(),
     val watchHistory: Map<String, WatchProgress> = emptyMap(),
     val allMovies: List<DonghuaMovie> = emptyList(),
     val trendingTop10: List<DonghuaMovie> = emptyList(),
@@ -121,7 +119,6 @@ class MainViewModel : ViewModel() {
             favorites = PrefsStore.getFavorites(),
             favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
             favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-            offlineEpisodes = PrefsStore.getOfflineEpisodes(),
             watchHistory = PrefsStore.getHistory(),
             allMovies = PrefsStore.getAllMovies(),
             user = PrefsStore.getUser(),
@@ -139,7 +136,6 @@ class MainViewModel : ViewModel() {
                 favorites = PrefsStore.getFavorites(),
                 favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
                 favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-                offlineEpisodes = PrefsStore.getOfflineEpisodes(),
                 sources = PrefsStore.getSources()
             )
         }
@@ -859,7 +855,6 @@ class MainViewModel : ViewModel() {
                 favorites = PrefsStore.getFavorites(),
                 favoriteMoviesMap = PrefsStore.getFavoriteMoviesMap(),
                 favoriteMetaMap = PrefsStore.getFavoriteMetaMap(),
-                offlineEpisodes = PrefsStore.getOfflineEpisodes(),
                 watchHistory = PrefsStore.getHistory(),
                 allMovies = st.allMovies,
                 user = PrefsStore.getUser(),

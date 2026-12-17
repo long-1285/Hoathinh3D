@@ -18,8 +18,13 @@
 -dontwarn org.jsoup.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
 
-# Keep Serializable models passed through Intents
+# Keep Serializable models passed through Intents and Enum reflection safety
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;
     private static final java.io.ObjectStreamField[] serialPersistentFields;
@@ -29,6 +34,15 @@
     java.lang.Object readResolve();
 }
 -keep class com.hoathinh3d.donghua.data.model.** { *; }
+-keep class com.hoathinh3d.donghua.data.source.** implements java.io.Serializable { *; }
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Keep Manifest-referenced service and Glide custom OkHttp fetcher
+-keep class com.hoathinh3d.donghua.core.AppExitCleanupService { *; }
+-keep class com.hoathinh3d.donghua.core.GlideOkHttpUrlLoader** { *; }
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

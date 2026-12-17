@@ -27,8 +27,7 @@ data class MovieCardUiMeta(
     val isFavorite: Boolean = false,
     val progressPct: Int? = null,
     val rankBadge: Int? = null,
-    val newEpBadge: Int? = null,
-    val offlineCount: Int? = null
+    val newEpBadge: Int? = null
 )
 
 class MovieCardAdapter(
@@ -100,13 +99,6 @@ class MovieCardAdapter(
             b.txtNewEpBadge.visibility = View.GONE
         }
 
-        if (meta.offlineCount != null && meta.offlineCount > 0) {
-            b.txtOfflineBadge.visibility = View.VISIBLE
-            b.txtOfflineBadge.text = "⬇ ${meta.offlineCount} offline"
-        } else {
-            b.txtOfflineBadge.visibility = View.GONE
-        }
-
         b.btnFavHeart.setImageResource(
             if (meta.isFavorite) R.drawable.ic_fav_heart_filled else R.drawable.ic_fav_heart_outline
         )
@@ -175,7 +167,6 @@ class MovieCardAdapter(
             b.txtEpBadge.textSize = badgeSp
             b.txtRatingBadge.textSize = badgeSp
             b.txtNewEpBadge.textSize = badgeSp
-            b.txtOfflineBadge.textSize = badgeSp
             val heartSize = ThemeManager.dp(ctx, if (isCompactPhoneGrid) 28f else 34f)
             b.btnFavHeart.layoutParams = b.btnFavHeart.layoutParams.apply {
                 width = heartSize

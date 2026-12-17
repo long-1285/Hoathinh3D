@@ -1,13 +1,8 @@
 package com.hoathinh3d.donghua.data.offline
 
-import android.content.Context
-import com.hoathinh3d.donghua.core.PrefsStore
-import java.io.File
 import java.net.URI
 
 object HlsOfflineManager {
-
-    fun buildEpisodeKey(donghuaId: String, episodeNum: Int): String = "${donghuaId}__ep_$episodeNum"
 
     data class MasterVariant(
         val url: String,
@@ -72,16 +67,5 @@ object HlsOfflineManager {
         } catch (_: Exception) {
             entry
         }
-    }
-
-    fun removeOfflineEpisode(context: Context, key: String) {
-        val records = PrefsStore.getOfflineEpisodes()
-        val target = records[key]
-        if (target != null && target.localM3u8Path.isNotBlank()) {
-            File(target.localM3u8Path).parentFile?.deleteRecursively()
-        } else {
-            File(context.filesDir, "offline_hls/$key").deleteRecursively()
-        }
-        PrefsStore.deleteOfflineEpisode(key)
     }
 }

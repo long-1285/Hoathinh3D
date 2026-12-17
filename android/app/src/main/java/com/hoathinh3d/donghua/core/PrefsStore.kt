@@ -8,7 +8,6 @@ import com.hoathinh3d.donghua.data.model.DonghuaSource
 import com.hoathinh3d.donghua.data.model.ExtensionSettings
 import com.hoathinh3d.donghua.data.model.FavoriteEpisodeMeta
 import com.hoathinh3d.donghua.data.model.InitialData
-import com.hoathinh3d.donghua.data.model.OfflineEpisodeRecord
 import com.hoathinh3d.donghua.data.model.ThemePreset
 import com.hoathinh3d.donghua.data.model.UserProfile
 import com.hoathinh3d.donghua.data.model.WatchProgress
@@ -40,7 +39,6 @@ object PrefsStore {
         const val FAVORITES = "hh3d_favorites_v2"
         const val FAVORITE_MOVIES = "hh3d_favorite_movies_v1"
         const val FAVORITES_EP_META = "hh3d_favorites_ep_meta_v1"
-        const val OFFLINE_EPISODES = "hh3d_offline_episodes_v1"
         const val WATCHED_EPISODES = "hh3d_watched_episodes_v1"
         const val SKIP_INTRO_MAP = "hh3d_skip_intro_sec_v1"
         const val SKIP_OUTRO_MAP = "hh3d_skip_outro_sec_v1"
@@ -83,7 +81,6 @@ object PrefsStore {
     @Volatile private var cachedSkipOutroMap: Map<String, Int>? = null
     @Volatile private var cachedFavorites: List<String>? = null
     @Volatile private var cachedFavoriteMeta: Map<String, FavoriteEpisodeMeta>? = null
-    @Volatile private var cachedOfflineEpisodes: Map<String, OfflineEpisodeRecord>? = null
     @Volatile private var cachedSources: List<DonghuaSource>? = null
     @Volatile private var cachedSettings: AppSettings? = null
     @Volatile private var cachedUser: UserProfile? = null
@@ -107,7 +104,6 @@ object PrefsStore {
             cachedSkipOutroMap = null
             cachedFavorites = null
             cachedFavoriteMeta = null
-            cachedOfflineEpisodes = null
             cachedSources = null
             cachedSettings = null
             cachedUser = null
@@ -699,95 +695,6 @@ object PrefsStore {
             )
             saveFavoriteMetaMap(map)
             return java.util.Collections.unmodifiableMap(map)
-        }
-    }
-
-    // =====================================================
-    // Offline HLS Episodes Index
-    // =====================================================
-    fun getOfflineEpisodes(): Map<String, OfflineEpisodeRecord> {
-        cachedOfflineEpisodes?.let { return it }
-        synchronized(writeLock) {
-            cachedOfflineEpisodes?.let { return it }
-            val raw = prefs.getString(Keys.OFFLINE_EPISODES, null)
-            val parsed = if (raw == null) {
-                emptyMap()
-            } else {
-                try {
-                    val obj = JSONObject(raw)
-                    val map = LinkedHashMap<String, OfflineEpisodeRecord>()
-                    for (k in obj.keys()) {
-                        val o = obj.optJSONObject(k) ?: continue
-                        val urlsArr = o.optJSONArray("cachedUrls")
-                        val urls = if (urlsArr != null) {
-                            List(urlsArr.length()) { i -> urlsArr.optString(i) }
-                        } else emptyList()
-                        map[k] = OfflineEpisodeRecord(
-                            key = o.optString("key", k),
-                            donghuaId = o.optString("donghuaId", ""),
-                            title = o.optString("title", ""),
-                            poster = o.optString("poster", ""),
-                            episodeNum = o.optInt("episodeNum", 1),
-                            episodeName = o.optString("episodeName", ""),
-                            serverName = o.optString("serverName", ""),
-                            streamUrl = o.optString("streamUrl", ""),
-                            localM3u8Path = o.optString("localM3u8Path", ""),
-                            cachedUrls = urls,
-                            segmentCount = o.optInt("segmentCount", 0),
-                            approxBytes = o.optLong("approxBytes", 0L),
-                            savedAt = o.optLong("savedAt", 0L)
-                        )
-                    }
-                    java.util.Collections.unmodifiableMap(map)
-                } catch (_: Exception) {
-                    emptyMap()
-                }
-            }
-            cachedOfflineEpisodes = parsed
-            return parsed
-        }
-    }
-
-    private fun serializeOfflineMap(map: Map<String, OfflineEpisodeRecord>): String {
-        val root = JSONObject()
-        for ((k, v) in map) {
-            root.put(
-                k,
-                JSONObject().apply {
-                    put("key", v.key)
-                    put("donghuaId", v.donghuaId)
-                    put("title", v.title)
-                    put("poster", v.poster)
-                    put("episodeNum", v.episodeNum)
-                    put("episodeName", v.episodeName)
-                    put("serverName", v.serverName)
-                    put("streamUrl", v.streamUrl)
-                    put("localM3u8Path", v.localM3u8Path)
-                    put("cachedUrls", JSONArray(v.cachedUrls))
-                    put("segmentCount", v.segmentCount)
-                    put("approxBytes", v.approxBytes)
-                    put("savedAt", v.savedAt)
-                }
-            )
-        }
-        return root.toString()
-    }
-
-    fun saveOfflineEpisode(record: OfflineEpisodeRecord) {
-        synchronized(writeLock) {
-            val map = getOfflineEpisodes().toMutableMap()
-            map[record.key] = record
-            cachedOfflineEpisodes = java.util.Collections.unmodifiableMap(map)
-            prefs.edit().putString(Keys.OFFLINE_EPISODES, serializeOfflineMap(map)).apply()
-        }
-    }
-
-    fun deleteOfflineEpisode(key: String) {
-        synchronized(writeLock) {
-            val map = getOfflineEpisodes().toMutableMap()
-            if (map.remove(key) == null) return
-            cachedOfflineEpisodes = java.util.Collections.unmodifiableMap(map)
-            prefs.edit().putString(Keys.OFFLINE_EPISODES, serializeOfflineMap(map)).apply()
         }
     }
 

@@ -21,10 +21,9 @@
 2. **An toàn bí mật & Đồng bộ chữ ký số 2 máy (Công ty & Nhà):**
    - **TUYỆT ĐỐI KHÔNG** lưu GitHub token, mật khẩu, file `.jks`/`.keystore`, `keystore.properties` hoặc thông tin xác thực vào mã nguồn, `.git/config`, `GEMINI.md` hay `PROJECT_MEMORY.md`.
    - Mọi máy build OTA bắt buộc dùng chung bộ keystore ngoài repo tại **`%USERPROFILE%\.hoathinh3d\hoathinh3d-shared.jks`** + `keystore.properties` (chép tay qua kênh riêng tư giữa máy Công ty & Nhà), sao cho dấu vân tay công khai `apksigner` khớp **`android/signing-sha256.txt`**. `build-apk.ps1` và `publish-ota.ps1` tự động kiểm tra và chặn phát hành nếu lệch chữ ký.
-3. **Cuối phiên — Kiểm thử & Build Debug APK:**
-   - Chỉ chạy `powershell -ExecutionPolicy Bypass -File .\build-apk.ps1` (tự động dò OpenJDK 21 & Android SDK, chạy `testDebugUnitTest` + `assembleDebug`, xuất ra `HoatHinh3d.apk`).
-   - **KHÔNG** chạy `assembleRelease` / không tạo Release R8 APK.
-   - Khi chạm tới API Android hoặc Scraper, chạy thêm `.\gradlew.bat lintDebug` để bảo đảm **0 lỗi `NewApi`** cho `minSdk 23`.
+3. **Cuối phiên — Kiểm thử & Build Release R8 APK đã ký:**
+   - Chạy `powershell -ExecutionPolicy Bypass -File .\build-apk.ps1` (tự động dò OpenJDK 21 & Android SDK, chạy `testDebugUnitTest` + `assembleRelease` với R8 `minifyEnabled true` + `shrinkResources true`, ký bằng Shared Keystore khớp `android/signing-sha256.txt` và xuất ra `HoatHinh3d.apk`). Dùng thêm `-DebugBuild` nếu cần build nhanh bản Debug.
+   - Khi chạm tới API Android hoặc Scraper, chạy thêm `.\android\gradlew.bat -p android lintDebug` để bảo đảm **0 lỗi `NewApi`** cho `minSdk 23`.
 4. **Chốt phiên — Cập nhật Memory, Xuất Bản OTA & Push Git:**
    - Tăng `versionCode` / `versionName` trong `android/app/build.gradle` tương ứng phiên mới.
    - Cập nhật `PROJECT_MEMORY.md` (mục 5 thêm phiên mới lên đầu, mục 6 Tổng kết bàn giao, mục 7 Prompt chuyển giao).
