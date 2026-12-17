@@ -44,6 +44,12 @@
 -keep class com.hoathinh3d.donghua.core.AppExitCleanupService { *; }
 -keep class com.hoathinh3d.donghua.core.GlideOkHttpUrlLoader** { *; }
 
+# Keep Throwable names in diagnostics & reflection overload in CompositeX509TrustManager
+-keepnames class * extends java.lang.Throwable
+-keepclassmembers class com.hoathinh3d.donghua.core.CompatTls$CompositeX509TrustManager {
+    public java.util.List checkServerTrusted(java.security.cert.X509Certificate[], java.lang.String, java.lang.String);
+}
+
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile

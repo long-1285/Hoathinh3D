@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
 import com.hoathinh3d.donghua.R
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
+import com.hoathinh3d.donghua.core.MovieTransferCache
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.data.model.DonghuaMovie
@@ -41,10 +42,15 @@ class MovieDetailActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_MOVIE = "extra_movie"
+        private const val EXTRA_MOVIE_TRANSFER_KEY = "extra_movie_transfer_key"
 
         fun createIntent(context: Context, movie: DonghuaMovie): Intent {
+            val (lightMovie, transferKey) = MovieTransferCache.pack(movie)
             return Intent(context, MovieDetailActivity::class.java).apply {
-                putExtra(EXTRA_MOVIE, movie)
+                putExtra(EXTRA_MOVIE, lightMovie)
+                if (transferKey != null) {
+                    putExtra(EXTRA_MOVIE_TRANSFER_KEY, transferKey)
+                }
             }
         }
     }
@@ -77,7 +83,10 @@ class MovieDetailActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         @Suppress("DEPRECATION")
-        val m = intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        val m = MovieTransferCache.unpack(
+            intent.getStringExtra(EXTRA_MOVIE_TRANSFER_KEY),
+            intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        )
         if (m != null) movie = m
 
         val settings = PrefsStore.getSettings()
@@ -430,7 +439,7 @@ class MovieDetailActivity : AppCompatActivity() {
             hideDetailSkeleton()
             binding.episodeGridContainer.visibility = View.VISIBLE
         }
-        binding.txtDetailMetaInfo.text = "📅 ${movie.scheduleDay} • ${movie.scheduleTime} • ${movie.studio}"
+        binding.txtDetailMetaInfo.text = "Lịch: ${movie.scheduleDay} • ${movie.scheduleTime} • ${movie.studio}"
         binding.txtDetailMetaInfo.setTextColor(p.textMuted)
         binding.txtDetailGenres.text = movie.genres.joinToString("  •  ")
         binding.txtDetailGenres.setTextColor(p.accentFrom)
@@ -476,7 +485,7 @@ class MovieDetailActivity : AppCompatActivity() {
         }
         if (nextUnwatchedEp != null && nextUnwatchedEp != (prog?.episode ?: 1) && activeGroupIndices.isNotEmpty()) {
             binding.btnDetailNextUnwatched.visibility = View.VISIBLE
-            binding.btnDetailNextUnwatched.text = "⏭ Tập $nextUnwatchedEp (Chưa xem)"
+            binding.btnDetailNextUnwatched.text = "Tiếp: Tập $nextUnwatchedEp (Chưa xem)"
             binding.btnDetailNextUnwatched.background = ThemeManager.pillDrawable(this, p, active = false, 14f)
             binding.btnDetailNextUnwatched.setTextColor(p.accentFrom)
             binding.btnDetailNextUnwatched.setOnClickListener {

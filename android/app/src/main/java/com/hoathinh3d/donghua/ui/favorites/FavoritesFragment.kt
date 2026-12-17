@@ -97,7 +97,7 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             "ℹ Chi tiết & Danh sách tập",
             "♡ Bỏ khỏi Yêu thích"
         )
-        android.app.AlertDialog.Builder(requireContext())
+        androidx.appcompat.app.AlertDialog.Builder(requireContext())
             .setTitle(movie.title)
             .setItems(options) { _, which ->
                 when (which) {
@@ -137,7 +137,7 @@ class FavoritesFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
         }
 
         hb.btnCheckFavUpdates.isEnabled = !isChecking && favCount > 0
-        hb.btnCheckFavUpdates.text = if (isChecking) "⏳ Đang kiểm tra..." else "🔔 Kiểm tra tập mới"
+        hb.btnCheckFavUpdates.text = if (isChecking) "Đang kiểm tra..." else "Kiểm tra tập mới"
         hb.btnCheckFavUpdates.background = ThemeManager.pillDrawable(ctx, p, false, 14f)
         hb.btnCheckFavUpdates.setTextColor(p.accentFrom)
 

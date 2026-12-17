@@ -4,7 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_gravity="top"
-    android:layout_marginHorizontal="12dp"
+    android:layout_marginStart="12dp"
+    android:layout_marginEnd="12dp"
     android:layout_marginTop="8dp"
     android:elevation="18dp"
     android:orientation="vertical"
@@ -26,7 +27,8 @@
             android:addStatesFromChildren="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
 
             <ImageView
                 android:id="@+id/imgSearchIcon"
@@ -39,7 +41,8 @@
                 android:id="@+id/editSearch"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_marginHorizontal="8dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@android:color/transparent"
                 android:focusable="true"
@@ -59,7 +62,6 @@
                 android:contentDescription="@string/voice_search_desc"
                 android:focusable="true"
                 android:nextFocusLeft="@+id/editSearch"
-                android:nextFocusRight="@+id/btnCloseSearchOverlay"
                 android:padding="5dp"
                 android:src="@drawable/ic_lg_mic" />
 
@@ -67,8 +69,10 @@
                 android:id="@+id/txtSearchSourceCount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="3dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
                 android:text="2 Nguồn"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -93,7 +97,8 @@
             android:layout_marginStart="8dp"
             android:focusable="true"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="@string/action_close"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -105,7 +110,8 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:orientation="vertical"
-        android:paddingHorizontal="4dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
         android:paddingBottom="4dp"
         android:visibility="visible">
 
@@ -157,8 +163,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:focusable="true"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="2dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
                 android:text="@string/action_clear_history"
                 android:textSize="10.5sp" />
         </LinearLayout>

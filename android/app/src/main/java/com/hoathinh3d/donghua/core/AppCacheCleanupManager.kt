@@ -57,7 +57,22 @@ object AppCacheCleanupManager {
      */
     fun getTotalCacheSizeBytes(context: Context): Long {
         val appCtx = context.applicationContext
-        return calculateCacheRootsSize(appCtx.cacheDir, appCtx.externalCacheDir)
+        return calculateCacheRootsSize(appCtx.cacheDir, appCtx.externalCacheDir) +
+            webViewCacheDirs(appCtx).sumOf { dirSizeBytes(it) }
+    }
+
+    private fun webViewCacheDirs(context: Context): List<File> {
+        val dataRoot = context.filesDir.parentFile ?: return emptyList()
+        val wvDir = File(dataRoot, "app_webview")
+        if (!wvDir.exists() || !wvDir.isDirectory) return emptyList()
+        return listOf(
+            File(wvDir, "Cache"),
+            File(wvDir, "Code Cache"),
+            File(wvDir, "GPUCache"),
+            File(wvDir, "Default/Cache"),
+            File(wvDir, "Default/Code Cache"),
+            File(wvDir, "Default/GPUCache")
+        )
     }
 
     internal fun calculateCacheRootsSize(cacheDir: File?, externalCacheDir: File?): Long {
@@ -108,6 +123,9 @@ object AppCacheCleanupManager {
                 keepPendingUpdateApk,
                 excludeLiveCacheDirs = excludeLiveCacheDirs
             )
+            for (wvCache in webViewCacheDirs(appCtx)) {
+                runCatching { if (wvCache.exists()) wvCache.deleteRecursively() }
+            }
             clearPendingFlag(appCtx)
             true
         } catch (_: Throwable) {

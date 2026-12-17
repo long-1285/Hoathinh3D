@@ -1,5 +1,6 @@
 package com.hoathinh3d.donghua
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
@@ -7,8 +8,12 @@ import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatDelegate
 import com.bumptech.glide.Glide
+import com.bumptech.glide.GlideBuilder
 import com.bumptech.glide.MemoryCategory
+import com.bumptech.glide.load.DecodeFormat
+import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory
 import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.request.RequestOptions
 import com.hoathinh3d.donghua.core.AppCacheCleanupManager
 import com.hoathinh3d.donghua.core.AppCacheRegistry
 import com.hoathinh3d.donghua.core.AppDiagnostics
@@ -39,6 +44,7 @@ class HoatHinhApp : Application() {
         registerAppLifecycleCallbacks()
 
         runCatching {
+            initGlideWithCaps(isUltraLow, isLow)
             val glide = Glide.get(this)
             if (isLow) {
                 glide.setMemoryCategory(MemoryCategory.LOW)
@@ -51,6 +57,23 @@ class HoatHinhApp : Application() {
         }.onFailure { err ->
             AppDiagnostics.log("Glide", "Init error: ${err.message}")
         }
+    }
+
+    @SuppressLint("VisibleForTests")
+    private fun initGlideWithCaps(isUltraLow: Boolean, isLow: Boolean) {
+        val maxDiskBytes = when {
+            isUltraLow -> 24L * 1024L * 1024L
+            isLow -> 48L * 1024L * 1024L
+            else -> 96L * 1024L * 1024L
+        }
+        val builder = GlideBuilder()
+            .setDiskCache(InternalCacheDiskCacheFactory(this, maxDiskBytes))
+            .setDefaultRequestOptions(
+                RequestOptions().format(
+                    if (isLow) DecodeFormat.PREFER_RGB_565 else DecodeFormat.PREFER_ARGB_8888
+                )
+            )
+        Glide.init(this, builder)
     }
 
     private fun installCrashRecorder() {

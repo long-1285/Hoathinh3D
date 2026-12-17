@@ -1,6 +1,6 @@
 package com.hoathinh3d.donghua.ui.history
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -103,7 +103,7 @@ class HistoryFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             if (prog != null) "▶ Tiếp tục Tập ${prog.episode}" else "▶ Xem ngay",
             "ℹ Chi tiết & Danh sách tập",
             if (isFav) "♡ Bỏ khỏi Yêu thích" else "♥ Thêm vào Yêu thích",
-            "🗑 Xóa khỏi Lịch sử"
+            "X Xóa khỏi Lịch sử"
         )
         AlertDialog.Builder(requireContext())
             .setTitle(movie.title)

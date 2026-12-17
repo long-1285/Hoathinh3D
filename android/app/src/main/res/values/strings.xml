@@ -25,7 +25,7 @@
     <string name="genre_picker_title">Thể loại phim</string>
     <string name="genre_sync_btn">↻ Đồng bộ</string>
     <string name="genre_picker_close_desc">Đóng thể loại phim</string>
-    <string name="genre_sync_realtime_status">🟢 Đồng bộ theo thời gian thực từ nguồn Web</string>
+    <string name="genre_sync_realtime_status">• Đồng bộ theo thời gian thực từ nguồn Web</string>
     <string name="tv_exit_app">Thoát ứng dụng</string>
 
     <!-- Home & Catalog -->

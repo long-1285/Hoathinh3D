@@ -25,7 +25,7 @@
     <string name="genre_picker_title">Genres</string>
     <string name="genre_sync_btn">↻ Sync</string>
     <string name="genre_picker_close_desc">Close genre picker</string>
-    <string name="genre_sync_realtime_status">🟢 Synced in real-time from Web source</string>
+    <string name="genre_sync_realtime_status">• Synced in real-time from Web source</string>
     <string name="tv_exit_app">Exit App</string>
 
     <!-- Home & Catalog -->

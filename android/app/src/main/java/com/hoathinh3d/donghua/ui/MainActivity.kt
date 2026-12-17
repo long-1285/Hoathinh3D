@@ -1,6 +1,6 @@
 package com.hoathinh3d.donghua.ui
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -366,6 +366,10 @@ class MainActivity : AppCompatActivity(), AppHost {
                 val q = b.editSearch.text?.toString()?.trim().orEmpty()
                 if (q.isNotEmpty()) {
                     viewModel.submitSearchNow(q)
+                    closeSearchOverlay()
+                    if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                        focusActiveTabContent()
+                    }
                 }
                 true
             } else false
@@ -555,7 +559,7 @@ class MainActivity : AppCompatActivity(), AppHost {
                         }
                     }
                     tvRailFocusRunnable = pending
-                    mainHandler.postDelayed(pending, 75L)
+                    mainHandler.postDelayed(pending, 200L)
                 }
             }
             railView.setOnClickListener {
@@ -971,6 +975,10 @@ class MainActivity : AppCompatActivity(), AppHost {
                     sb.editSearch.setText(kw)
                     sb.editSearch.setSelection(kw.length)
                     viewModel.submitSearchNow(kw)
+                    closeSearchOverlay()
+                    if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                        focusActiveTabContent()
+                    }
                 }
             }
             sb.searchHotChipsContainer.addView(chip)
@@ -1023,6 +1031,10 @@ class MainActivity : AppCompatActivity(), AppHost {
                     sb.editSearch.setText(hItem)
                     sb.editSearch.setSelection(hItem.length)
                     viewModel.submitSearchNow(hItem)
+                    closeSearchOverlay()
+                    if (state.resolvedDevice == ResolvedDeviceProfile.TV) {
+                        focusActiveTabContent()
+                    }
                 }
                 sb.searchHistoryChipsContainer.addView(chipBox)
             }
@@ -1709,7 +1721,7 @@ class MainActivity : AppCompatActivity(), AppHost {
         } else {
             "Đang kết nối"
         }
-        gp.txtGenrePickerSyncStatus.text = "🟢 Đồng bộ từ $srcName • $syncTimeStr"
+        gp.txtGenrePickerSyncStatus.text = "• Đồng bộ từ $srcName • $syncTimeStr"
 
         val cols = when (state.resolvedDevice) {
             ResolvedDeviceProfile.MOBILE -> 2

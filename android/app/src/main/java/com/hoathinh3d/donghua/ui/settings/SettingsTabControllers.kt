@@ -1,6 +1,6 @@
 package com.hoathinh3d.donghua.ui.settings
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.text.InputType
@@ -313,6 +314,13 @@ object SettingsUiKit {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             }
+            setPopupBackgroundDrawable(
+                GradientDrawable().apply {
+                    setColor(if (p.isDark) Color.parseColor("#111827") else Color.WHITE)
+                    cornerRadius = ThemeManager.dp(ctx, 12f).toFloat()
+                    setStroke(ThemeManager.dp(ctx, 1f).coerceAtLeast(1), p.glassBorder)
+                }
+            )
             adapter = object : ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, options) {
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = super.getView(position, convertView, parent) as TextView
@@ -326,7 +334,26 @@ object SettingsUiKit {
                 override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = super.getDropDownView(position, convertView, parent) as TextView
                     v.setTextColor(p.textMain)
-                    v.setBackgroundColor(if (p.isDark) Color.parseColor("#111827") else Color.WHITE)
+                    val selFill = Color.argb(
+                        48,
+                        Color.red(p.accentFrom),
+                        Color.green(p.accentFrom),
+                        Color.blue(p.accentFrom)
+                    )
+                    val highlighted = GradientDrawable().apply {
+                        setColor(selFill)
+                        setStroke(ThemeManager.dp(ctx, 2f).coerceAtLeast(2), p.accentFrom)
+                    }
+                    val normal = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                    }
+                    v.background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_focused), highlighted)
+                        addState(intArrayOf(android.R.attr.state_selected), highlighted)
+                        addState(intArrayOf(android.R.attr.state_activated), highlighted)
+                        addState(intArrayOf(android.R.attr.state_pressed), highlighted)
+                        addState(intArrayOf(), normal)
+                    }
                     val padH = ThemeManager.dp(ctx, 14f)
                     val padV = ThemeManager.dp(ctx, 10f)
                     v.setPadding(padH, padV, padH, padV)
@@ -658,7 +685,7 @@ class AppearanceSettingsTabController {
             "Giảm tải hiệu ứng thu phóng & hoạt ảnh trên máy cấu hình thấp"
         }
         themeBox.addView(
-            SettingsUiKit.switchRow(ctx, "🚀 Siêu tối ưu TV Box (Reduced Motion)", liteHint, st.settings.reducedMotion, p, tc.onSetPendingFocusTag) { checked ->
+            SettingsUiKit.switchRow(ctx, "Siêu tối ưu TV Box (Reduced Motion)", liteHint, st.settings.reducedMotion, p, tc.onSetPendingFocusTag) { checked ->
                 h.updateSettings { it.copy(reducedMotion = checked) }
                 h.showToast(if (checked) "Đã bật chế độ Siêu tối ưu Reduced Motion" else "Đã tắt Reduced Motion")
             }
@@ -876,7 +903,7 @@ class BackupSettingsTabController {
                         for (peer in peers) {
                             val addr = "${peer.ip}:${peer.port}"
                             peersContainer.addView(
-                                SettingsUiKit.styledButton(ctx, "📱 ${peer.deviceName} • $addr", p, true) {
+                                SettingsUiKit.styledButton(ctx, "${peer.deviceName} • $addr", p, true) {
                                     hostInput.setText(addr)
                                     pinInput.requestFocus()
                                 }.apply {
@@ -1094,7 +1121,7 @@ class BackupSettingsTabController {
         } else {
             "Chưa có bản sao lưu Email nào"
         }
-        emailSyncCard.addView(SettingsUiKit.headingText(ctx, "📧 Đồng Bộ Qua Tài Khoản Email", p, 14f))
+        emailSyncCard.addView(SettingsUiKit.headingText(ctx, "Đồng Bộ Qua Tài Khoản Email", p, 14f))
         emailSyncCard.addView(
             SettingsUiKit.mutedText(
                 ctx,
@@ -1135,7 +1162,7 @@ class BackupSettingsTabController {
                             }
                     }
                 },
-                SettingsUiKit.styledButton(ctx, "📥 Khôi phục", p, false) {
+                SettingsUiKit.styledButton(ctx, "Khôi phục", p, false) {
                     tc.lifecycleScope.launch {
                         val ok = withContext(Dispatchers.IO) { PrefsStore.restoreCloudSnapshot() }
                         if (!ok) {
@@ -1154,10 +1181,10 @@ class BackupSettingsTabController {
             )
         } else {
             buildList {
-                add(SettingsUiKit.styledButton(ctx, "📧 Liên kết Email đồng bộ", p, true) { h.openGoogleLoginDialog() })
+                add(SettingsUiKit.styledButton(ctx, "Liên kết Email đồng bộ", p, true) { h.openGoogleLoginDialog() })
                 if (snapStats != null) {
                     add(
-                        SettingsUiKit.styledButton(ctx, "📥 Khôi phục bản lưu", p, false) {
+                        SettingsUiKit.styledButton(ctx, "Khôi phục bản lưu", p, false) {
                             tc.lifecycleScope.launch {
                                 val ok = withContext(Dispatchers.IO) { PrefsStore.restoreCloudSnapshot() }
                                 if (ok) {

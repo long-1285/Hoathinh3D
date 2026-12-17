@@ -7,7 +7,8 @@
     android:layout_marginBottom="8dp"
     android:gravity="center"
     android:orientation="vertical"
-    android:paddingVertical="6dp">
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
 
     <Button
         android:id="@+id/btnLoadMoreCatalog"
@@ -15,7 +16,8 @@
         android:layout_height="40dp"
         android:focusable="true"
         android:minHeight="0dp"
-        android:paddingHorizontal="20dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
         android:text="⬇ Tải thêm phim"
         android:textAllCaps="false"
         android:textSize="12sp"

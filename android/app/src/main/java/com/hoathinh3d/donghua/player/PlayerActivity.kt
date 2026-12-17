@@ -64,6 +64,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -72,6 +74,7 @@ import com.hoathinh3d.donghua.R
 import com.hoathinh3d.donghua.core.AppDiagnostics
 import com.hoathinh3d.donghua.core.DeviceProfileResolver
 import com.hoathinh3d.donghua.core.HttpClientProvider
+import com.hoathinh3d.donghua.core.MovieTransferCache
 import com.hoathinh3d.donghua.core.PrefsStore
 import com.hoathinh3d.donghua.core.ThemeManager
 import com.hoathinh3d.donghua.core.ThemePalette
@@ -108,6 +111,7 @@ class PlayerActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_MOVIE = "extra_movie"
+        private const val EXTRA_MOVIE_TRANSFER_KEY = "extra_movie_transfer_key"
         private const val EXTRA_EPISODE = "extra_episode"
         private const val EXTRA_SERVER_IDX = "extra_server_idx"
         private const val EXTRA_RESUME_SEC = "extra_resume_sec"
@@ -122,8 +126,12 @@ class PlayerActivity : AppCompatActivity() {
             resumeTimeSec: Double = -1.0,
             storyboardUrl: String? = null
         ): Intent {
+            val (lightMovie, transferKey) = MovieTransferCache.pack(movie)
             return Intent(context, PlayerActivity::class.java).apply {
-                putExtra(EXTRA_MOVIE, movie)
+                putExtra(EXTRA_MOVIE, lightMovie)
+                if (transferKey != null) {
+                    putExtra(EXTRA_MOVIE_TRANSFER_KEY, transferKey)
+                }
                 putExtra(EXTRA_EPISODE, episode)
                 putExtra(EXTRA_SERVER_IDX, serverIdx)
                 putExtra(EXTRA_RESUME_SEC, resumeTimeSec)
@@ -271,8 +279,10 @@ class PlayerActivity : AppCompatActivity() {
         get() = viewModel.current.sleepTimerEndAtMs
         set(value) = viewModel.setSleepTimer(sleepTimerMinutes, value)
     private var sleepTimerRunnable: Runnable? = null
+    private data class CachedSprite(val bitmap: android.graphics.Bitmap, val sampleSize: Int)
+
     private var storyboardCues: List<StoryboardCue> = emptyList()
-    private val storyboardSprites = android.util.LruCache<String, android.graphics.Bitmap>(2)
+    private val storyboardSprites = android.util.LruCache<String, CachedSprite>(2)
     private val storyboardRequestedUrls = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     )
@@ -322,7 +332,10 @@ class PlayerActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         @Suppress("DEPRECATION")
-        val extraMovie = intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        val extraMovie = MovieTransferCache.unpack(
+            intent.getStringExtra(EXTRA_MOVIE_TRANSFER_KEY),
+            intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        )
         if (extraMovie != null) movie = extraMovie
         initialEpisode = intent.getIntExtra(EXTRA_EPISODE, 1).coerceAtLeast(1)
         initialServerIdx = intent.getIntExtra(EXTRA_SERVER_IDX, -1)
@@ -377,7 +390,10 @@ class PlayerActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         @Suppress("DEPRECATION")
-        val newMovie = intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        val newMovie = MovieTransferCache.unpack(
+            intent.getStringExtra(EXTRA_MOVIE_TRANSFER_KEY),
+            intent.getSerializableExtra(EXTRA_MOVIE) as? DonghuaMovie
+        )
         val newEp = intent.getIntExtra(EXTRA_EPISODE, 1).coerceAtLeast(1)
         val newSrvIdx = intent.getIntExtra(EXTRA_SERVER_IDX, -1)
         val newResume = intent.getDoubleExtra(EXTRA_RESUME_SEC, -1.0)
@@ -1164,6 +1180,7 @@ class PlayerActivity : AppCompatActivity() {
             .setLoadControl(InstantLoadControl.create(this))
             .setMediaSourceFactory(HlsCacheProvider.buildMediaSourceFactory(this))
             .setAudioAttributes(audioAttrs, true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build().apply {
                 setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -1822,12 +1839,16 @@ class PlayerActivity : AppCompatActivity() {
 
             if (m3u8.isBlank() && isProviderServer) {
                 val cachedResolved = resolvedStreams[wpKey]
+                val snifferCtx: Context? = if (!DeviceProfileResolver.isUltraLowRamDevice(this@PlayerActivity) ||
+                    autoFailoverHops >= 1 ||
+                    MovieRepository.visibleServerIndices(serverGroups).size <= 1
+                ) this@PlayerActivity else null
                 val res = cachedResolved ?: runCatching {
                     val targetPlayUrl = wpPageUrl.orEmpty().ifBlank { embed }
                     when {
-                        isPhim500Server -> Phim500SourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
-                        isNguonCServer -> NguonCSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
-                        else -> KKPhimSourceProvider.resolveStreamResult(targetPlayUrl, context = this@PlayerActivity)
+                        isPhim500Server -> Phim500SourceProvider.resolveStreamResult(targetPlayUrl, context = snifferCtx)
+                        isNguonCServer -> NguonCSourceProvider.resolveStreamResult(targetPlayUrl, context = snifferCtx)
+                        else -> KKPhimSourceProvider.resolveStreamResult(targetPlayUrl, context = snifferCtx)
                     }
                 }.getOrNull()
                 if (res != null && (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank())) {
@@ -1872,13 +1893,17 @@ class PlayerActivity : AppCompatActivity() {
                     m3u8 = cachedResolved.linkM3u8
                     embed = cachedResolved.linkEmbed
                 } else {
+                    val snifferCtx: Context? = if (!DeviceProfileResolver.isUltraLowRamDevice(this@PlayerActivity) ||
+                        autoFailoverHops >= 1 ||
+                        MovieRepository.visibleServerIndices(serverGroups).size <= 1
+                    ) this@PlayerActivity else null
                     val res = runCatching {
                         if (isNowServer) {
                             YanHh3dNowScraper.resolveStream(
                                 watchPageUrl = wpPageUrl!!,
                                 serverKey = wpServerType!!,
                                 refererBase = wpBaseUrl,
-                                context = this@PlayerActivity
+                                context = snifferCtx
                             )
                         } else {
                             YanHh3dScraper.resolveStream(
@@ -1888,7 +1913,7 @@ class PlayerActivity : AppCompatActivity() {
                                 serverType = wpServerType!!,
                                 sv = wpServerSv,
                                 refererUrl = wpPageUrl,
-                                context = this@PlayerActivity
+                                context = snifferCtx
                             )
                         }
                     }.getOrNull()
@@ -1963,14 +1988,13 @@ class PlayerActivity : AppCompatActivity() {
         val mediaItemBuilder = MediaItem.Builder().setUri(streamUrl)
         val subUri = externalSubtitleUri
         val subMime = externalSubtitleMime
-        if (subUri != null && !subMime.isNullOrBlank()) {
-            val subCfg = MediaItem.SubtitleConfiguration.Builder(subUri)
+        val subCfg = if (subUri != null && !subMime.isNullOrBlank()) {
+            MediaItem.SubtitleConfiguration.Builder(subUri)
                 .setMimeType(subMime)
                 .setLanguage("vi")
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            mediaItemBuilder.setSubtitleConfigurations(listOf(subCfg))
-        }
+                .build().also { mediaItemBuilder.setSubtitleConfigurations(listOf(it)) }
+        } else null
         val mediaItem = mediaItemBuilder.build()
         val isHls = !streamUrl.startsWith("file://") && (
             streamUrl.contains(".m3u8", ignoreCase = true) ||
@@ -1982,7 +2006,14 @@ class PlayerActivity : AppCompatActivity() {
                 hlsMediaSourceFactory = it
             }
             val hlsSource = factory.createMediaSource(mediaItem)
-            player.setMediaSource(hlsSource)
+            if (subCfg != null) {
+                val subtitleSource = SingleSampleMediaSource.Factory(
+                    HlsCacheProvider.buildDataSourceFactory(this)
+                ).createMediaSource(subCfg, C.TIME_UNSET)
+                player.setMediaSource(MergingMediaSource(hlsSource, subtitleSource))
+            } else {
+                player.setMediaSource(hlsSource)
+            }
         } else {
             player.setMediaItem(mediaItem)
         }
@@ -3371,15 +3402,17 @@ class PlayerActivity : AppCompatActivity() {
             if (imageView.tag == cue && imageView.drawable != null) {
                 return true
             }
-            val sheet = storyboardSprites.get(cue.imageUrl)
+            val cachedSprite = storyboardSprites.get(cue.imageUrl)
+            val sheet = cachedSprite?.bitmap
             if (sheet != null && !sheet.isRecycled) {
                 imageView.tag = cue
                 imageView.setTag(R.id.seekThumbCard, null)
                 if (cue.hasCrop && sheet.width > 0 && sheet.height > 0) {
-                    val cx = cue.x.coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
-                    val cy = cue.y.coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
-                    val cw = cue.w.coerceIn(1, (sheet.width - cx).coerceAtLeast(1))
-                    val ch = cue.h.coerceIn(1, (sheet.height - cy).coerceAtLeast(1))
+                    val sample = cachedSprite.sampleSize.coerceAtLeast(1)
+                    val cx = (cue.x / sample).coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
+                    val cy = (cue.y / sample).coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
+                    val cw = (cue.w / sample).coerceIn(1, (sheet.width - cx).coerceAtLeast(1))
+                    val ch = (cue.h / sample).coerceIn(1, (sheet.height - cy).coerceAtLeast(1))
                     imageView.setImageDrawable(SpriteSliceDrawable(sheet, cx, cy, cx + cw, cy + ch))
                 } else {
                     imageView.setImageBitmap(sheet)
@@ -3392,18 +3425,44 @@ class PlayerActivity : AppCompatActivity() {
                         .url(cue.imageUrl)
                         .header("User-Agent", com.hoathinh3d.donghua.core.HttpClientProvider.DEFAULT_UA)
                         .build()
-                    val bmp = runCatching {
+                    val decoded = runCatching {
                         com.hoathinh3d.donghua.core.HttpClientProvider.okHttpClient.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) return@use null
-                            val bytes = resp.body?.bytes() ?: return@use null
+                            val body = resp.body ?: return@use null
+                            val maxBytes = 4 * 1024 * 1024
+                            val bytes = body.byteStream().use { input ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val buf = ByteArray(8192)
+                                var total = 0
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    total += n
+                                    if (total > maxBytes) return@use null
+                                    out.write(buf, 0, n)
+                                }
+                                out.toByteArray()
+                            } ?: return@use null
+                            val bounds = android.graphics.BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            var sampleSize = 1
+                            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                            while (maxDim / sampleSize > 1920) {
+                                sampleSize *= 2
+                            }
                             val opts = android.graphics.BitmapFactory.Options().apply {
                                 inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                                inSampleSize = sampleSize
                             }
-                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                                ?: return@use null
+                            CachedSprite(bmp, sampleSize)
                         }
                     }.getOrNull()
-                    if (bmp != null) {
-                        storyboardSprites.put(cue.imageUrl, bmp)
+                    if (decoded != null) {
+                        storyboardSprites.put(cue.imageUrl, decoded)
                         mainHandler.post {
                             if (!isFinishing && !isDestroyed &&
                                 (binding.seekThumbCard.visibility == View.VISIBLE || binding.seekPreviewPill.visibility == View.VISIBLE)
@@ -3428,12 +3487,16 @@ class PlayerActivity : AppCompatActivity() {
             if (imageView.getTag(R.id.seekThumbCard) != thumbUrl || imageView.drawable == null) {
                 imageView.setTag(R.id.seekThumbCard, thumbUrl)
                 imageView.tag = null
-                com.bumptech.glide.Glide.with(this)
+                val isLowRam = DeviceProfileResolver.isLowRamDevice(this)
+                var glideReq = com.bumptech.glide.Glide.with(this)
                     .load(thumbUrl)
                     .override(160, 90)
                     .centerCrop()
                     .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.AUTOMATIC)
-                    .into(imageView)
+                if (isLowRam) {
+                    glideReq = glideReq.format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).dontAnimate()
+                }
+                glideReq.into(imageView)
             }
         } else {
             imageView.visibility = View.GONE

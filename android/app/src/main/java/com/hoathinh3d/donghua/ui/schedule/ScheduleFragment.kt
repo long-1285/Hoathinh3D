@@ -271,11 +271,18 @@ class ScheduleMovieAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val m = getItem(position)
         val b = holder.b
-        b.scheduleCardRoot.background =
-            ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true, liteRender = reducedMotion)
+        val themeKey = "${palette.preset.wireValue}|${palette.isDark}|${palette.glassOpacityPct}|$reducedMotion"
+        if (b.scheduleCardRoot.tag != themeKey) {
+            b.scheduleCardRoot.tag = themeKey
+            b.scheduleCardRoot.background =
+                ThemeManager.glassPanelDrawable(b.root.context, palette, 18f, isCard = true, liteRender = reducedMotion)
+        }
         b.txtSchedTime.text = m.scheduleTime
         b.txtSchedTime.setTextColor(palette.accentFrom)
-        b.txtSchedTime.background = ThemeManager.pillDrawable(b.root.context, palette, false, 8f, liteRender = reducedMotion)
+        if (b.txtSchedTime.tag != themeKey) {
+            b.txtSchedTime.tag = themeKey
+            b.txtSchedTime.background = ThemeManager.pillDrawable(b.root.context, palette, false, 8f, liteRender = reducedMotion)
+        }
         b.txtSchedStudio.text = m.studio
         b.txtSchedStudio.setTextColor(palette.textMuted)
         b.txtSchedTitle.text = m.title
@@ -292,7 +299,7 @@ class ScheduleMovieAdapter(
             Glide.with(b.imgSchedPoster).clear(b.imgSchedPoster)
             b.imgSchedPoster.setImageResource(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
         } else {
-            Glide.with(b.imgSchedPoster)
+            var req = Glide.with(b.imgSchedPoster)
                 .load(optSched.ifBlank { m.poster })
                 .placeholder(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
                 .override(200, 280)
@@ -304,7 +311,8 @@ class ScheduleMovieAdapter(
                         .format(fmt)
                         .error(com.hoathinh3d.donghua.R.drawable.bg_poster_placeholder)
                 )
-                .into(b.imgSchedPoster)
+            if (reducedMotion) req = req.dontAnimate()
+            req.into(b.imgSchedPoster)
         }
         b.scheduleCardRoot.setOnClickListener { onClick(m) }
         ThemeManager.attachTvCardFocusEffect(b.scheduleCardRoot, enableScale = isTvMode && !reducedMotion)

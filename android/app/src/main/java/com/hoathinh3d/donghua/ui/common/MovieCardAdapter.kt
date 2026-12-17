@@ -257,7 +257,7 @@ class MovieCardAdapter(
 
         b.txtMovieTitle.text = movie.title
         b.txtMovieOrig.text = movie.originalTitle
-        b.txtMovieViews.text = "👁 ${movie.views}"
+        b.txtMovieViews.text = movie.views
         b.txtMovieStudio.text = movie.studio
         b.txtQualityBadge.text = movie.quality
         if (b.txtQualityBadge.background == null) {

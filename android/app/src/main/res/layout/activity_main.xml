@@ -49,11 +49,13 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:layout_marginHorizontal="12dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginTop="8dp"
         android:elevation="10dp"
         android:orientation="vertical"
-        android:paddingHorizontal="12dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
         android:paddingTop="10dp"
         android:paddingBottom="10dp">
 
@@ -112,8 +114,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="5dp"
-                            android:paddingHorizontal="5dp"
-                            android:paddingVertical="1.5dp"
+                            android:paddingStart="5dp"
+                            android:paddingEnd="5dp"
+                            android:paddingTop="1.5dp"
+                            android:paddingBottom="1.5dp"
                             android:text="@string/app_brand_badge"
                             android:textColor="#FFFFFF"
                             android:textSize="7.5sp"
@@ -179,7 +183,8 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:maxWidth="140dp"
-                        android:paddingHorizontal="2dp"
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp"
                         android:text="YanHH3D Now"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -198,8 +203,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="3dp"
                         android:maxLines="1"
-                        android:paddingHorizontal="6dp"
-                        android:paddingVertical="2dp"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:paddingTop="2dp"
+                        android:paddingBottom="2dp"
                         android:text="2 nguồn"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
@@ -236,7 +243,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:layout_marginHorizontal="12dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginTop="8dp"
         android:inflatedId="@+id/floatingSearchContainer"
         android:layout="@layout/layout_main_search_overlay" />
@@ -263,7 +271,8 @@
             android:nextFocusLeft="@+id/tvRailHome"
             android:nextFocusUp="@+id/btnBrandHome"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailHomeIcon"
@@ -293,7 +302,8 @@
             android:nextFocusLeft="@+id/tvRailHistory"
             android:nextFocusUp="@+id/tvRailHome"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailHistoryIcon"
@@ -322,7 +332,8 @@
             android:nextFocusLeft="@+id/tvRailFavorites"
             android:nextFocusUp="@+id/tvRailHistory"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailFavoritesIcon"
@@ -351,7 +362,8 @@
             android:nextFocusLeft="@+id/tvRailSchedule"
             android:nextFocusUp="@+id/tvRailFavorites"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailScheduleIcon"
@@ -380,7 +392,8 @@
             android:nextFocusLeft="@+id/tvRailSettings"
             android:nextFocusUp="@+id/tvRailSchedule"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailSettingsIcon"
@@ -409,7 +422,8 @@
             android:nextFocusLeft="@+id/tvRailExit"
             android:nextFocusUp="@+id/tvRailSettings"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:id="@+id/tvRailExitIcon"
@@ -435,13 +449,16 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginHorizontal="14dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
         android:layout_marginBottom="12dp"
         android:elevation="12dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="6dp"
-        android:paddingVertical="5dp">
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
 
         <LinearLayout
             android:id="@+id/navHome"
@@ -452,15 +469,18 @@
             android:gravity="center"
             android:nextFocusRight="@+id/navHistory"
             android:orientation="vertical"
-            android:paddingVertical="6dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/navHomeIcon"
                 android:layout_width="36dp"
                 android:layout_height="28dp"
                 android:contentDescription="Khám phá"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:src="@drawable/ic_nav_explore" />
 
             <TextView
@@ -483,15 +503,18 @@
             android:nextFocusLeft="@+id/navHome"
             android:nextFocusRight="@+id/navFavorites"
             android:orientation="vertical"
-            android:paddingVertical="6dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/navHistoryIcon"
                 android:layout_width="36dp"
                 android:layout_height="28dp"
                 android:contentDescription="Lịch sử"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:src="@drawable/ic_nav_history" />
 
             <TextView
@@ -513,15 +536,18 @@
             android:nextFocusLeft="@+id/navHistory"
             android:nextFocusRight="@+id/navSchedule"
             android:orientation="vertical"
-            android:paddingVertical="6dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/navFavoritesIcon"
                 android:layout_width="36dp"
                 android:layout_height="28dp"
                 android:contentDescription="Yêu thích"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:src="@drawable/ic_nav_favorites" />
 
             <TextView
@@ -543,15 +569,18 @@
             android:nextFocusLeft="@+id/navFavorites"
             android:nextFocusRight="@+id/navSettings"
             android:orientation="vertical"
-            android:paddingVertical="6dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/navScheduleIcon"
                 android:layout_width="36dp"
                 android:layout_height="28dp"
                 android:contentDescription="Lịch chiếu"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:src="@drawable/ic_nav_schedule" />
 
             <TextView
@@ -572,15 +601,18 @@
             android:gravity="center"
             android:nextFocusLeft="@+id/navSchedule"
             android:orientation="vertical"
-            android:paddingVertical="6dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <ImageView
                 android:id="@+id/navSettingsIcon"
                 android:layout_width="36dp"
                 android:layout_height="28dp"
                 android:contentDescription="Cài đặt"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:src="@drawable/ic_nav_settings" />
 
             <TextView
@@ -615,12 +647,15 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginHorizontal="16dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
         android:layout_marginTop="16dp"
         android:elevation="16dp"
         android:maxLines="2"
-        android:paddingHorizontal="18dp"
-        android:paddingVertical="10dp"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
         android:text="✓ Đã kết nối nguồn phim"
         android:textSize="12sp"
         android:textStyle="bold"

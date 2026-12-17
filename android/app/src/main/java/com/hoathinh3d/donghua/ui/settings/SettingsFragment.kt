@@ -120,9 +120,12 @@ class SettingsFragment : Fragment(), RefreshableTab, ChromeInsetsListener {
             h.openGoogleLoginDialog()
             return
         }
-        val ts = PrefsStore.saveCloudSnapshot()
-        h.updateUser(user.copy(lastSync = ts))
-        h.showToast("Đã lưu bản đồng bộ Email (${user.email}): Lịch sử, Yêu thích & Cài đặt!")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ts = withContext(Dispatchers.IO) { PrefsStore.saveCloudSnapshot() }
+            if (_binding == null) return@launch
+            h.updateUser(user.copy(lastSync = ts))
+            h.showToast("Đã lưu bản đồng bộ Email (${user.email}): Lịch sử, Yêu thích & Cài đặt!")
+        }
     }
 
     override fun onChromeInsetsChanged(topPx: Int, bottomPx: Int) {

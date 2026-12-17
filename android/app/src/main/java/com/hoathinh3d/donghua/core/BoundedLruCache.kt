@@ -78,3 +78,32 @@ object AppCacheRegistry {
         }
     }
 }
+
+/**
+ * Kho tạm trong RAM cho [DonghuaMovie] có danh sách server/tập lớn (>50 KB) khi chuyển Activity,
+ * tránh lỗi Binder `TransactionTooLargeException` trên Android TV / Mobile.
+ */
+object MovieTransferCache {
+    private val cache = BoundedLruCache<String, com.hoathinh3d.donghua.data.model.DonghuaMovie>(8)
+    private val seq = java.util.concurrent.atomic.AtomicLong(1L)
+
+    init {
+        AppCacheRegistry.register { clearAll ->
+            if (clearAll) cache.clear() else cache.trimToFraction(0.5f)
+        }
+    }
+
+    fun pack(movie: com.hoathinh3d.donghua.data.model.DonghuaMovie): Pair<com.hoathinh3d.donghua.data.model.DonghuaMovie, String?> {
+        if (movie.serverGroups.isNullOrEmpty()) return movie to null
+        val key = "${movie.id}_${seq.getAndIncrement()}"
+        cache.put(key, movie, ttlMs = 30L * 60L * 1000L)
+        return movie.copy(serverGroups = null) to key
+    }
+
+    fun unpack(key: String?, fallback: com.hoathinh3d.donghua.data.model.DonghuaMovie?): com.hoathinh3d.donghua.data.model.DonghuaMovie? {
+        if (!key.isNullOrBlank()) {
+            cache.get(key)?.let { return it }
+        }
+        return fallback
+    }
+}

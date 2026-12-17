@@ -96,6 +96,7 @@ object HeadlessWebViewSniffer {
                             webView.stopLoading()
                             webView.loadUrl("about:blank")
                             webView.clearHistory()
+                            webView.clearCache(true)
                             webView.removeAllViews()
                             webView.destroy()
                         }
@@ -107,6 +108,7 @@ object HeadlessWebViewSniffer {
                     val createdWv = WebView(context.applicationContext).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         settings.javaScriptCanOpenWindowsAutomatically = false

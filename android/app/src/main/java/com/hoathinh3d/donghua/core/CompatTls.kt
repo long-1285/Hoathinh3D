@@ -1,5 +1,6 @@
 package com.hoathinh3d.donghua.core
 
+import android.net.http.X509TrustManagerExtensions
 import android.os.Build
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
@@ -120,6 +121,8 @@ object CompatTls {
         private val combinedIssuers: Array<X509Certificate> by lazy {
             (primary.acceptedIssuers.toList() + fallback.acceptedIssuers.toList()).toTypedArray()
         }
+        private val primaryExt: X509TrustManagerExtensions by lazy { X509TrustManagerExtensions(primary) }
+        private val fallbackExt: X509TrustManagerExtensions by lazy { X509TrustManagerExtensions(fallback) }
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             try {
@@ -135,6 +138,23 @@ object CompatTls {
             } catch (primaryErr: CertificateException) {
                 try {
                     fallback.checkServerTrusted(chain, authType)
+                } catch (_: CertificateException) {
+                    throw primaryErr
+                }
+            }
+        }
+
+        @Suppress("unused")
+        fun checkServerTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            host: String?
+        ): List<X509Certificate> {
+            return try {
+                primaryExt.checkServerTrusted(chain, authType, host)
+            } catch (primaryErr: CertificateException) {
+                try {
+                    fallbackExt.checkServerTrusted(chain, authType, host)
                 } catch (_: CertificateException) {
                     throw primaryErr
                 }
