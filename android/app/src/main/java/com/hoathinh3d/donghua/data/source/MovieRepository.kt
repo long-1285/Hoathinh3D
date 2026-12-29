@@ -160,13 +160,14 @@ object MovieRepository {
     }
 
     internal fun serverQualityScore(serverName: String?, prefer1080p: Boolean): Int {
-        if (!prefer1080p) return 0
         val low = (serverName ?: "").lowercase()
         return when {
+            low.contains("4k-") || low.contains("2160-") -> -2
+            low.contains("1080-") -> -1
             low.contains("1080+") || Regex("""\(1080p?\)""").containsMatchIn(low) ||
-                (low.contains("1080") && !low.contains("1080-")) -> 3
-            low.contains("1080-") -> 2
-            low.contains("4k") || low.contains("2160") -> 1
+                (low.contains("1080") && !low.contains("1080-")) -> if (prefer1080p) 3 else 2
+            low.contains("4k") || low.contains("2160") -> if (prefer1080p) 2 else 3
+            Regex("""\bhd\b|\(hd\)""").containsMatchIn(low) -> 1
             else -> 0
         }
     }
@@ -203,7 +204,7 @@ object MovieRepository {
             val lowName = name.lowercase()
             val tier = when {
                 lowName.contains("yanhh3d now") -> 3
-                lowName.contains("trình phát tích hợp") -> 2
+                lowName.contains("trình phát tích hợp") || lowName.contains("kkphim") || lowName.contains("500phim") -> 2
                 else -> 1
             }
             RankedServer(
@@ -271,12 +272,12 @@ object MovieRepository {
                 val lowB = gb.serverName.lowercase()
                 val tierA = when {
                     lowA.contains("yanhh3d now") -> 3
-                    lowA.contains("trình phát tích hợp") -> 2
+                    lowA.contains("trình phát tích hợp") || lowA.contains("kkphim") || lowA.contains("500phim") -> 2
                     else -> 1
                 }
                 val tierB = when {
                     lowB.contains("yanhh3d now") -> 3
-                    lowB.contains("trình phát tích hợp") -> 2
+                    lowB.contains("trình phát tích hợp") || lowB.contains("kkphim") || lowB.contains("500phim") -> 2
                     else -> 1
                 }
                 if (tierB != tierA) return@Comparator tierB - tierA
@@ -357,6 +358,7 @@ object MovieRepository {
         if (serverGroups.isEmpty()) return -1
         val currentSrv = serverGroups.getOrNull(currentServerIdx)
         val currentlyDubbed = isDubbedServerName(currentSrv?.serverName)
+        val failoverPrefer1080 = shouldPrefer1080pDefault()
         val candidates = visibleServerIndices(serverGroups)
             .filter { idx ->
                 if (idx == currentServerIdx) return@filter false
@@ -369,6 +371,7 @@ object MovieRepository {
             .sortedWith(
                 compareBy<Int>(
                     { combinedServerPenalty(serverGroups[it]) },
+                    { -serverQualityScore(serverGroups[it].serverName, failoverPrefer1080) },
                     { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
                 )
             )

@@ -86,6 +86,7 @@ import com.hoathinh3d.donghua.data.model.ResolvedDeviceProfile
 import com.hoathinh3d.donghua.data.model.ServerGroup
 import com.hoathinh3d.donghua.data.model.StreamResult
 import com.hoathinh3d.donghua.data.model.WatchProgress
+import com.hoathinh3d.donghua.data.source.HtmlStreamExtractor
 import com.hoathinh3d.donghua.data.source.KKPhimSourceProvider
 import com.hoathinh3d.donghua.data.source.MovieRepository
 import com.hoathinh3d.donghua.data.source.NguonCSourceProvider
@@ -1289,7 +1290,8 @@ class PlayerActivity : AppCompatActivity() {
                     showToast("TV đang hạ về 720p để giải mã mượt hơn...")
                     return
                 }
-                val isTransientNetworkErr = error.errorCode in setOf(
+                val isPermanentErr = SmartLoadErrorHandlingPolicy.isPermanentFailure(error)
+                val isTransientNetworkErr = !isPermanentErr && error.errorCode in setOf(
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
                     PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
@@ -1930,6 +1932,9 @@ class PlayerActivity : AppCompatActivity() {
 
             currentActiveM3u8 = m3u8
             retriedCurrentStreamOnce = false
+            if (m3u8.isBlank() && embed.isNotBlank() && HtmlStreamExtractor.isEncryptedEmbedHost(embed)) {
+                SourceHealthTracker.recordHostFailure(embed)
+            }
             if (m3u8.isNotBlank() && !failedStreamUrls.contains(m3u8)) {
                 playHlsWithExoPlayer(m3u8)
             } else if (!tryAutoFailover()) {

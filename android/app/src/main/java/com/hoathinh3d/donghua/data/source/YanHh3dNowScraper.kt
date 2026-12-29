@@ -885,7 +885,7 @@ object YanHh3dNowScraper {
         return Regex("""streamrpt\d*""", RegexOption.IGNORE_CASE).containsMatchIn(url)
     }
 
-    private fun serverPriorityScore(btn: WatchServerBtn): Int {
+    internal fun serverPriorityScore(btn: WatchServerBtn): Int {
         val lbl = btn.label.lowercase()
         val src = btn.dataSrc.lowercase()
         val isNativeCapable = isStreamRptHost(src) || src.contains(".m3u8") || src.contains(".mp4")
@@ -893,14 +893,15 @@ object YanHh3dNowScraper {
         val resRank = when {
             lbl == "4k" -> 1
             lbl == "1080" -> 2
-            lbl == "4k-" -> 3
-            lbl == "1080-" -> 4
-            lbl == "1080+" -> 5
-            lbl == "hd" -> 6
+            lbl == "1080+" -> 3
+            lbl == "hd" -> 4
+            lbl == "4k-" -> 12
+            lbl == "1080-" -> 13
             lbl == "nc" -> 50
             else -> 20
         }
-        return base + resRank
+        val healthPenalty = SourceHealthTracker.hostFailurePenalty(btn.dataSrc) * 20
+        return base + resRank + healthPenalty
     }
 
     internal fun isTrailerEpisode(ep: EpisodeItem): Boolean =
@@ -1210,8 +1211,9 @@ object YanHh3dNowScraper {
         if (templateMatch != null) {
             return "${templateMatch.groupValues[1]}drive"
         }
-        val dataAttr = Regex("""data-stream-url=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+        val dataAttr = Regex("""data-stream(?:-url)?=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
             .find(unescaped)?.groupValues?.getOrNull(1)
+            ?.takeIf { !HtmlStreamExtractor.isEncryptedEmbedHost(it) }
         if (!dataAttr.isNullOrBlank()) return dataAttr
         return extractFbCcccMp4(unescaped)?.takeIf { it.contains(".m3u8", ignoreCase = true) }
             ?: HtmlStreamExtractor.extractM3u8FromHtml(unescaped)
@@ -1257,6 +1259,8 @@ object YanHh3dNowScraper {
             if (result.linkM3u8.isNotBlank()) {
                 // Cache ngắn (~6 phút) vì stream-plain?t=... chứa timestamp hết hạn
                 setCache(cacheKey, result, STREAM_CACHE_TTL_MS)
+            } else {
+                SourceHealthTracker.recordHostFailure(chosen.dataSrc)
             }
             result
         } catch (ce: CancellationException) {

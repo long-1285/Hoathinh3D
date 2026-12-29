@@ -129,6 +129,36 @@ class YanHh3dNowScraperTest {
 
         val sev2Div = """<div id="player" data-stream-url="https://cdn.test/stream/m3u8/xyz.m3u8"></div>"""
         assertEquals("https://cdn.test/stream/m3u8/xyz.m3u8", YanHh3dNowScraper.extractEmbedMasterM3u8(sev2Div))
+
+        val rpt2Div = """<div id="player" data-stream="https://scontent-sin2-9-xx.streamrpt2.site/o2/v/abc.m3u8/stream" data-hash="h1"></div>"""
+        assertEquals(
+            "https://scontent-sin2-9-xx.streamrpt2.site/o2/v/abc.m3u8/stream",
+            YanHh3dNowScraper.extractEmbedMasterM3u8(rpt2Div)
+        )
+    }
+
+    @Test
+    fun serverPriorityScore_demotesMinusMirrorsBelowHdAndTracksHostFailures() {
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+        val html = """
+            <div id="list_sv">
+                <a class="btn btn3dsv" id="sv_LINK4" name="LINK4" data-src="https://scontent-sin2-7-xx.streamrpt2.site/o2/v/bad.m3u8">1080-</a>
+                <a class="btn btn3dsv" id="sv_LINK2" name="LINK2" data-src="https://scontent-sin2-10-xx.streamrpt2.site/play-fb-v8/play/hd">HD</a>
+                <a class="btn btn3dsv" id="sv_LINK6" name="LINK6" data-src="https://scontent-sin2-7-xx.streamrpt2.site/o2/v/bad4k.m3u8">4K-</a>
+                <a class="btn btn3dsv" id="sv_LINK1" name="LINK1" data-src="https://scontent-sin2-9-xx.streamrpt2.site/o2/v/1080.m3u8">1080</a>
+                <a class="btn btn3dsv" id="sv_LINK5" name="LINK5" data-src="https://scontent-sin2-9-xx.streamrpt2.site/o2/v/4k.m3u8">4K</a>
+            </div>
+        """.trimIndent()
+        val sorted = YanHh3dNowScraper.parseWatchButtons(html)
+            .sortedBy { YanHh3dNowScraper.serverPriorityScore(it) }
+        assertEquals(listOf("4K", "1080", "HD", "4K-", "1080-"), sorted.map { it.label })
+
+        // Nếu host 4K/1080 lỗi, các nút dùng chung host tự động lùi sau HD
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordHostFailure("https://scontent-sin2-9-xx.streamrpt2.site/o2/v/4k.m3u8")
+        val afterFailure = YanHh3dNowScraper.parseWatchButtons(html)
+            .sortedBy { YanHh3dNowScraper.serverPriorityScore(it) }
+        assertEquals("HD", afterFailure.first().label)
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
     }
 
     @Test

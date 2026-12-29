@@ -1148,13 +1148,46 @@ object YanHh3dScraper {
             val isHalimMultiGroup = detailHtml.contains("halim-server", ignoreCase = true)
             val finalResult = if (!isHalimMultiGroup && servers.isNotEmpty()) {
                 val baseEpisodes = parsed.serverGroups.first().episodes
+                val probeEp = baseEpisodes.lastOrNull {
+                    !YanHh3dNowScraper.isTrailerLabelOrSlug(it.name, it.slug)
+                } ?: baseEpisodes.lastOrNull()
+                val probePostId = probeEp?.wpPostId ?: probeEp?.yanPostId ?: 0
+                val probeEpSlug = probeEp?.wpEpSlug ?: probeEp?.yanEpSlug.orEmpty()
+                val probedMap: Map<String, StreamResult> = if (probePostId > 0 && probeEpSlug.isNotBlank()) {
+                    runCatching {
+                        coroutineScope {
+                            servers.take(8).map { (svType, _) ->
+                                async {
+                                    svType to resolveStream(
+                                        baseUrl = baseUrl,
+                                        postId = probePostId,
+                                        epSlug = probeEpSlug,
+                                        serverType = svType,
+                                        sv = probeEp?.wpServerSv ?: "1",
+                                        refererUrl = sampleEpHref,
+                                        context = null
+                                    )
+                                }
+                            }.associate { it.await() }
+                        }
+                    }.getOrDefault(emptyMap())
+                } else emptyMap()
+
                 val updatedGroups = servers.map { (svType, svLabel) ->
+                    val probeRes = probedMap[svType]
+                    val isEncryptedOnly = probeRes != null &&
+                        probeRes.linkM3u8.isBlank() &&
+                        HtmlStreamExtractor.isEncryptedEmbedHost(probeRes.linkEmbed)
                     ServerGroup(
                         serverName = "$sourceName • $svLabel",
                         episodes = baseEpisodes.map { ep ->
                             ep.copy(
                                 yanServerType = svType,
-                                wpServerType = svType
+                                wpServerType = svType,
+                                wpServerSv = if (isEncryptedOnly) "embed" else ep.wpServerSv,
+                                linkEmbed = if (isEncryptedOnly && ep.linkEmbed.isBlank()) {
+                                    probeRes!!.linkEmbed
+                                } else ep.linkEmbed
                             )
                         }
                     )
@@ -1201,7 +1234,9 @@ object YanHh3dScraper {
     ): StreamResult {
         val cleanBase = baseUrl.ifBlank { YAN_BASE }
         val cacheKey = "wp_stream_${cleanBase}_${postId}_${epSlug}_${serverType}_$sv"
-        getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotEmpty()) return it }
+        getCache<StreamResult>(cacheKey)?.let {
+            if (it.linkM3u8.isNotEmpty() || HtmlStreamExtractor.isEncryptedEmbedHost(it.linkEmbed)) return it
+        }
 
         val url = "$cleanBase/player/player.php?action=dox_ajax_player" +
             "&post_id=${URLEncoder.encode(postId.toString(), "UTF-8")}" +
@@ -1239,6 +1274,8 @@ object YanHh3dScraper {
         }
         if (out.linkM3u8.isNotBlank()) {
             setCache(cacheKey, out, STREAM_CACHE_TTL_MS)
+        } else if (HtmlStreamExtractor.isEncryptedEmbedHost(out.linkEmbed)) {
+            setCache(cacheKey, out, 2L * 60L * 1000L)
         }
         return out
     }

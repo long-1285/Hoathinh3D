@@ -529,6 +529,7 @@ object YanHh3dEeSourceProvider : MovieSourceProvider {
 
         val streamrpt = YanHh3dNowScraper.decodeStreamrptObf(html)
             ?: YanHh3dNowScraper.extractFbCcccMp4(html)
+            ?: YanHh3dNowScraper.extractEmbedMasterM3u8(html)
         if (!streamrpt.isNullOrBlank()) {
             return VideoStream(
                 streamUrl = streamrpt,

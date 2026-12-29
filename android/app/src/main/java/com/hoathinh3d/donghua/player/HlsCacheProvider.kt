@@ -173,6 +173,8 @@ object HlsPlaylistAdFilter {
     }
 }
 
+class CorruptSegmentException(message: String) : IOException(message)
+
 @OptIn(UnstableApi::class)
 class SmartLoadErrorHandlingPolicy(
     minRetryCount: Int,
@@ -194,8 +196,19 @@ class SmartLoadErrorHandlingPolicy(
             statusCode in setOf(400, 401, 403, 404, 405, 410, 451)
 
         fun isPermanentFailure(ex: Throwable?): Boolean {
-            return ex is HttpDataSource.InvalidResponseCodeException &&
-                shouldFailFastForHttpCode(ex.responseCode)
+            var cur: Throwable? = ex
+            var depth = 0
+            while (cur != null && depth < 6) {
+                if (cur is CorruptSegmentException) return true
+                if (cur is HttpDataSource.InvalidResponseCodeException &&
+                    shouldFailFastForHttpCode(cur.responseCode)
+                ) {
+                    return true
+                }
+                cur = cur.cause
+                depth++
+            }
+            return false
         }
     }
 }
@@ -266,8 +279,8 @@ object HlsCacheProvider {
     }
 
     internal val streamingOkHttpClient: OkHttpClient by lazy {
-        val connectSec = if (isUltraLowRamProfile) 8L else 12L
-        val readSec = if (isUltraLowRamProfile) 15L else 24L
+        val connectSec = if (isUltraLowRamProfile) 10L else 12L
+        val readSec = if (isUltraLowRamProfile) 25L else 35L
         HttpClientProvider.okHttpClient.newBuilder()
             .connectTimeout(connectSec, TimeUnit.SECONDS)
             .readTimeout(readSec, TimeUnit.SECONDS)
@@ -388,7 +401,11 @@ object HlsCacheProvider {
             ) {
                 return false
             }
-            if (pathLow.endsWith(".m3u8") || pathLow.endsWith(".m3u") || pathLow.contains("/stream-plain")) return true
+            if (pathLow.endsWith(".m3u8") ||
+                pathLow.endsWith(".m3u") ||
+                pathLow.contains(".m3u8/") ||
+                pathLow.contains("/stream-plain")
+            ) return true
             val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
                 ?.value?.joinToString(" ")?.lowercase().orEmpty()
             return contentType.contains("mpegurl")
@@ -398,6 +415,7 @@ object HlsCacheProvider {
             val pathLow = uri.path.orEmpty().lowercase()
             if (pathLow.endsWith(".m3u8") ||
                 pathLow.endsWith(".m3u") ||
+                pathLow.contains(".m3u8/") ||
                 pathLow.contains("/stream-plain") ||
                 pathLow.endsWith(".mp4") ||
                 pathLow.endsWith(".m4s") ||
@@ -466,18 +484,31 @@ object HlsCacheProvider {
             if (dataSpec.position == 0L && shouldInspectSegment(dataSpec.uri)) {
                 val buf = peekBuf ?: ByteArray(MAX_IMAGE_HEADER_PEEK_BYTES).also { peekBuf = it }
                 var filled = 0
+                var hitEof = false
                 while (filled < INITIAL_PEEK_BYTES) {
                     val n = upstream.read(buf, filled, INITIAL_PEEK_BYTES - filled)
-                    if (n == C.RESULT_END_OF_INPUT || n <= 0) break
+                    if (n == C.RESULT_END_OF_INPUT || n < 0) {
+                        hitEof = true
+                        break
+                    }
+                    if (n == 0) break
                     filled += n
                 }
                 if (isCamouflagedImageHeader(buf, filled)) {
                     var tsOffset = findPngCamouflageTsOffset(buf, filled)
-                    while (tsOffset == 0 && filled < buf.size) {
+                    while (tsOffset == 0 && filled < buf.size && !hitEof) {
                         val n = upstream.read(buf, filled, buf.size - filled)
-                        if (n == C.RESULT_END_OF_INPUT || n <= 0) break
+                        if (n == C.RESULT_END_OF_INPUT || n < 0) {
+                            hitEof = true
+                            break
+                        }
+                        if (n == 0) break
                         filled += n
                         tsOffset = findPngCamouflageTsOffset(buf, filled)
+                    }
+                    if (tsOffset == 0 && hitEof && filled < 1024) {
+                        SourceHealthTracker.recordHostFailure(uriKey)
+                        throw CorruptSegmentException("Camouflaged stub segment ($filled bytes)")
                     }
                     if (tsOffset > 0) {
                         pngTsOffsets.put(uriKey, tsOffset, ttlMs = 30L * 60L * 1000L)
@@ -608,7 +639,11 @@ object HlsCacheProvider {
     suspend fun prefetchHlsStart(context: Context, streamUrl: String) = withContext(Dispatchers.IO) {
         if (streamUrl.isBlank() || streamUrl.startsWith("file://")) return@withContext
         val pathLow = streamUrl.substringBefore('?').substringBefore('#').lowercase()
-        if (!pathLow.endsWith(".m3u8") && !pathLow.endsWith(".m3u") && !pathLow.contains("/stream-plain")) {
+        if (!pathLow.endsWith(".m3u8") &&
+            !pathLow.endsWith(".m3u") &&
+            !pathLow.contains(".m3u8/") &&
+            !pathLow.contains("/stream-plain")
+        ) {
             return@withContext
         }
         if (prefetchedStreams.get(streamUrl) != null) return@withContext

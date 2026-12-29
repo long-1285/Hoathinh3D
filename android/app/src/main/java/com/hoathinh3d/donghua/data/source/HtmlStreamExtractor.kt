@@ -40,6 +40,7 @@ object HtmlStreamExtractor {
         if (queryLow.contains("url=")) return false
         return pathLow.endsWith(".m3u8") ||
             pathLow.endsWith(".m3u") ||
+            pathLow.contains(".m3u8/") ||
             pathLow.contains("/stream-plain")
     }
 

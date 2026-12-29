@@ -803,22 +803,24 @@ class NguonCApiAndRepoTest {
         }
         val srv4k = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (4K)", eps)
         val srv1080 = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (1080)", eps)
+        val srvHd = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (HD)", eps)
         val srv1080Minus = com.hoathinh3d.donghua.data.model.ServerGroup("YanHH3D Now • Thuyết Minh (1080-)", eps)
-        val groups = listOf(srv4k, srv1080, srv1080Minus)
+        val groups = listOf(srv4k, srv1080, srvHd, srv1080Minus)
 
-        // Thiết bị thường: giữ nguyên 4K đứng đầu
+        // Thiết bị thường: giữ nguyên 4K đứng đầu, đẩy 1080- xuống cuối sau HD
         assertEquals(0, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = false))
 
-        // Thiết bị Ultra-Low RAM (MiTV4 <= 1.8GB): tự ưu tiên 1080 trước 4K
+        // Thiết bị Ultra-Low RAM (MiTV4 <= 1.8GB): tự ưu tiên 1080 > 4K > HD > 1080-
         assertEquals(1, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
         val rankedLow = MovieRepository.rankServerGroups(groups, "Thuyết Minh", prefer1080p = true)
         assertEquals("YanHH3D Now • Thuyết Minh (1080)", rankedLow[0].serverName)
-        assertEquals("YanHH3D Now • Thuyết Minh (1080-)", rankedLow[1].serverName)
-        assertEquals("YanHH3D Now • Thuyết Minh (4K)", rankedLow[2].serverName)
+        assertEquals("YanHH3D Now • Thuyết Minh (4K)", rankedLow[1].serverName)
+        assertEquals("YanHH3D Now • Thuyết Minh (HD)", rankedLow[2].serverName)
+        assertEquals("YanHH3D Now • Thuyết Minh (1080-)", rankedLow[3].serverName)
 
-        // Nếu server 1080 vừa lỗi, tự động lùi sang 1080-
+        // Nếu server 1080 vừa lỗi, tự động lùi sang 4K trước (không nhảy vào 1080- chết)
         com.hoathinh3d.donghua.data.source.SourceHealthTracker.recordFailure("YanHH3D Now • Thuyết Minh (1080)")
-        assertEquals(2, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
+        assertEquals(0, MovieRepository.selectPreferredServerIdx(groups, "Thuyết Minh", prefer1080p = true))
         com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
     }
 
@@ -1028,6 +1030,12 @@ class NguonCApiAndRepoTest {
         assertTrue(MovieRepository.isDirectStreamServer(yanLazyHls))
         assertFalse(MovieRepository.isDirectStreamServer(yanEmbedOnly))
         assertFalse(HtmlStreamExtractor.isM3u8StreamUrl("https://player.phimapi.com/player/?url=https://cdn.test/1.m3u8"))
+        assertTrue(HtmlStreamExtractor.isM3u8StreamUrl("https://scontent-sin2-9-xx.streamrpt2.site/o2/v/abc.m3u8/stream"))
+        assertTrue(
+            com.hoathinh3d.donghua.player.SmartLoadErrorHandlingPolicy.isPermanentFailure(
+                RuntimeException(com.hoathinh3d.donghua.player.CorruptSegmentException("72B stub"))
+            )
+        )
     }
 
     @Test
