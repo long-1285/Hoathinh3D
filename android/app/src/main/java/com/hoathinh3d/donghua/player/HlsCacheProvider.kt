@@ -308,7 +308,11 @@ object HlsCacheProvider {
                 }
                 val builtReq = builder.build()
                 try {
-                    chain.proceed(builtReq)
+                    val resp = chain.proceed(builtReq)
+                    if (SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(resp.code)) {
+                        SourceHealthTracker.recordHostFailure(builtReq.url.toString())
+                    }
+                    resp
                 } catch (e: IOException) {
                     val isNetworkErr = e is UnknownHostException ||
                         e is ConnectException ||

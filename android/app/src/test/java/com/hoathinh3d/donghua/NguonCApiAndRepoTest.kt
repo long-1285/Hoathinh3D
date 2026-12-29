@@ -1062,4 +1062,35 @@ class NguonCApiAndRepoTest {
         assertFalse(HttpClientProvider.isSinkholedOrInvalid("192.168.1.50", listOf(lanAddr)))
         SourceHealthTracker.clear()
     }
+
+    @Test
+    fun selectFailoverServer_hidesTrailer_andNeverPicksMinusMirrorOverHealthySource() {
+        SourceHealthTracker.clear()
+        val now = System.currentTimeMillis()
+        val groups = listOf(
+            ServerGroup("YanHH3D Now • Thuyết Minh (Trailer)", listOf(EpisodeItem("Tập 1", "tap-1", wpServerType = "now:LINK10", wpServerSv = "hls", wpPageUrl = "https://yanhh3d.you/gt/tap-1"))),
+            ServerGroup("YanHH3D Now • Vietsub (4K-)", listOf(EpisodeItem("Tập 1", "tap-1", wpServerType = "now:LINK6", wpServerSv = "hls", wpPageUrl = "https://yanhh3d.you/sever2/gt/tap-1"))),
+            ServerGroup("YanHH3D Now • Vietsub (4K)", listOf(EpisodeItem("Tập 1", "tap-1", wpServerType = "now:LINK5", wpServerSv = "hls", wpPageUrl = "https://yanhh3d.you/sever2/gt/tap-1"))),
+            ServerGroup("YanHH3D Now • Vietsub (HD)", listOf(EpisodeItem("Tập 1", "tap-1", wpServerType = "now:LINK2", wpServerSv = "hls", wpPageUrl = "https://yanhh3d.you/sever2/gt/tap-1"))),
+            ServerGroup("500Phim • c500 (Vietsub)", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://c500.test/1.m3u8"))),
+            ServerGroup("500Phim • 500 (Vietsub)", (1..300).map { EpisodeItem("Tập $it", "tap-$it", linkM3u8 = "https://500.test/$it.m3u8") }),
+            ServerGroup("NguonC • Vietsub #1", listOf(EpisodeItem("Tập 1", "tap-1", linkM3u8 = "https://nc.test/1.m3u8")))
+        )
+        // Trailer bị ẩn khỏi danh sách hiển thị & không được chọn làm server mặc định
+        assertFalse(MovieRepository.visibleServerIndices(groups).contains(0))
+        assertEquals(2, MovieRepository.selectPreferredServerIdx(groups, "Vietsub"))
+
+        // Ngay cả khi 4K bị phạt lỗi, failover phải ưu tiên HD (score >= 0) chứ KHÔNG nhảy vào 4K- (score < 0)!
+        SourceHealthTracker.recordFailure("YanHH3D Now • Vietsub (4K)", nowMs = now)
+        SourceHealthTracker.recordFailure("YanHH3D Now • Vietsub (HD)", nowMs = now)
+        val afterPenalty = MovieRepository.selectFailoverServerIdx(
+            serverGroups = groups,
+            currentServerIdx = 6,
+            targetEpNum = 1,
+            failedServerKeys = setOf(SourceHealthTracker.normalizeKey("NguonC • Vietsub #1"))
+        )
+        // 500Phim • 500 (300 tập, penalty=0, tier=2) phải thắng c500 (1 tập) và thắng 4K- (score=-2)
+        assertEquals(5, afterPenalty)
+        SourceHealthTracker.clear()
+    }
 }

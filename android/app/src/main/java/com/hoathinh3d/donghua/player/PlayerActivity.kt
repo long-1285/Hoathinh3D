@@ -211,6 +211,8 @@ class PlayerActivity : AppCompatActivity() {
     private var lastSeekBarCommitMs = 0L
     private var isUserDraggingSeekBar = false
     private var currentActiveM3u8 = ""
+    private var currentStreamMatchedExactServer = true
+    private var hasCurrentSessionReachedReady = false
     private var retriedCurrentStreamOnce = false
     private var steppedDownCodecOnError = false
     private var autoFailoverHops = 0
@@ -1196,6 +1198,7 @@ class PlayerActivity : AppCompatActivity() {
                         binding.loadingOverlay.visibility = View.VISIBLE
                     }
                     Player.STATE_READY -> {
+                        hasCurrentSessionReachedReady = true
                         retriedCurrentStreamOnce = false
                         steppedDownCodecOnError = false
                         autoFailoverHops = 0
@@ -1669,7 +1672,11 @@ class PlayerActivity : AppCompatActivity() {
         var fastStarted = false
         lifecycleScope.launch {
             val detail = runCatching {
-                MovieRepository.fetchMovieDetailFast(movie.slug.orEmpty(), movie) { fast ->
+                MovieRepository.fetchMovieDetailFast(
+                    slug = movie.slug.orEmpty(),
+                    movie = movie,
+                    targetEpisode = initialEpisode
+                ) { fast ->
                     if (!fastStarted && fast.serverGroups.isNotEmpty()) {
                         val baseIdx = if (initialServerIdx in fast.serverGroups.indices) {
                             initialServerIdx
@@ -1732,6 +1739,23 @@ class PlayerActivity : AppCompatActivity() {
                     } else if (activeServerIdx !in serverGroups.indices) {
                         activeServerIdx = 0
                     }
+                    // Nếu fastStarted chạy trên nguồn dự phòng cấp thấp (< tier 3) và chưa phát được (chưa STATE_READY),
+                    // tự động nâng cấp sang máy chủ ưu tiên cao hơn (YanHH3D Now) khi detail đầy đủ về kịp.
+                    val curTier = MovieRepository.sourceTierForName(currentSrvName)
+                    if (!hasCurrentSessionReachedReady && curTier < 3 && initialServerIdx !in serverGroups.indices) {
+                        val prefIdx = MovieRepository.selectPreferredServerIdx(serverGroups, settings.defaultAudio)
+                        val betterIdx = MovieRepository.resolveServerIdxForEpisode(serverGroups, prefIdx, currentEpNum)
+                        val betterSrv = serverGroups.getOrNull(betterIdx)
+                        val betterKey = SourceHealthTracker.normalizeKey(betterSrv?.serverName)
+                        if (betterSrv != null &&
+                            MovieRepository.sourceTierForName(betterSrv.serverName) > curTier &&
+                            MovieRepository.serverHasEpisode(betterSrv, currentEpNum) &&
+                            !failedServerKeys.contains(betterKey)
+                        ) {
+                            autoFailoverHops = 0
+                            switchToServer(betterIdx)
+                        }
+                    }
                     // Nếu fastStarted đã fail hết trước khi detail trả về thêm máy chủ mới có tập đang xem, thử ngay máy chủ mới
                     if (errorOverlayBinding?.errorOverlay?.visibility == View.VISIBLE) {
                         val newCandidate = MovieRepository.selectFailoverServerIdx(
@@ -1783,6 +1807,7 @@ class PlayerActivity : AppCompatActivity() {
         val epNum = currentEpisodeNum()
         val srv = currentServer()
         streamLoadStartedAtMs = System.currentTimeMillis()
+        currentStreamMatchedExactServer = true
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
         val hasNextEp = safeEpIdx() < totalEpisodesCount() - 1
@@ -1905,7 +1930,8 @@ class PlayerActivity : AppCompatActivity() {
                                 watchPageUrl = wpPageUrl!!,
                                 serverKey = wpServerType!!,
                                 refererBase = wpBaseUrl,
-                                context = snifferCtx
+                                context = snifferCtx,
+                                excludedStreamUrls = failedStreamUrls
                             )
                         } else {
                             YanHh3dScraper.resolveStream(
@@ -1919,12 +1945,17 @@ class PlayerActivity : AppCompatActivity() {
                             )
                         }
                     }.getOrNull()
-                    if (res != null && (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank())) {
-                        resolvedStreams[wpKey] = res
-                        m3u8 = res.linkM3u8
-                        embed = res.linkEmbed
-                        if (m3u8.isNotBlank() && res.headers.isNotEmpty()) {
-                            HlsCacheProvider.registerStreamHeaders(m3u8, res.headers)
+                    if (res != null) {
+                        currentStreamMatchedExactServer = res.matchedExactServer
+                        if (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank()) {
+                            if (res.matchedExactServer) {
+                                resolvedStreams[wpKey] = res
+                            }
+                            m3u8 = res.linkM3u8
+                            embed = res.linkEmbed
+                            if (m3u8.isNotBlank() && res.headers.isNotEmpty()) {
+                                HlsCacheProvider.registerStreamHeaders(m3u8, res.headers)
+                            }
                         }
                     }
                 }
@@ -1937,7 +1968,11 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (m3u8.isNotBlank() && !failedStreamUrls.contains(m3u8)) {
                 playHlsWithExoPlayer(m3u8)
-            } else if (!tryAutoFailover()) {
+            } else if (!tryAutoFailover(
+                    penalizeServer = currentStreamMatchedExactServer,
+                    consumeHop = currentStreamMatchedExactServer || m3u8.isNotBlank()
+                )
+            ) {
                 val targetEpNum = currentEpisodeNum()
                 val embedHost = runCatching { Uri.parse(embed).host }.getOrNull()
                 val hasOlderOnlyServers = MovieRepository.visibleServerIndices(serverGroups).any { idx ->
@@ -2020,7 +2055,8 @@ class PlayerActivity : AppCompatActivity() {
                 player.setMediaSource(hlsSource)
             }
         } else {
-            player.setMediaItem(mediaItem)
+            val mediaFactory = HlsCacheProvider.buildMediaSourceFactory(this)
+            player.setMediaSource(mediaFactory.createMediaSource(mediaItem))
         }
         player.prepare()
         if (targetSeekMs > 0L) {
@@ -2166,14 +2202,19 @@ class PlayerActivity : AppCompatActivity() {
         return resolvedUrl.isNotBlank() && failedStreamUrls.contains(resolvedUrl)
     }
 
-    private fun tryAutoFailover(): Boolean {
+    private fun tryAutoFailover(
+        penalizeServer: Boolean = currentStreamMatchedExactServer,
+        consumeHop: Boolean = true
+    ): Boolean {
         val currentSrv = currentServer()
         val currentKey = SourceHealthTracker.normalizeKey(currentSrv?.serverName)
         if (currentKey.isNotEmpty()) {
             failedServerKeys.add(currentKey)
         }
-        SourceHealthTracker.recordFailure(currentSrv?.serverName)
-        if (autoFailoverHops >= MAX_AUTO_FAILOVER_HOPS) {
+        if (penalizeServer) {
+            SourceHealthTracker.recordFailure(currentSrv?.serverName)
+        }
+        if (consumeHop && autoFailoverHops >= MAX_AUTO_FAILOVER_HOPS) {
             return false
         }
         val targetEpNum = currentEpisodeNum()
@@ -2187,7 +2228,9 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         if (nextIdx >= 0) {
-            autoFailoverHops++
+            if (consumeHop) {
+                autoFailoverHops++
+            }
             val nextName = serverGroups[nextIdx].serverName
             binding.loadingText.text = "Đang chuyển máy chủ dự phòng: $nextName..."
             if (autoFailoverHops == 1) {
@@ -2224,6 +2267,7 @@ class PlayerActivity : AppCompatActivity() {
         autoFailoverHops = 0
         retriedCurrentStreamOnce = false
         lastWatchedMarkedEp = -1
+        hasCurrentSessionReachedReady = false
         resetEpisodeTransientMediaState(preserveExternalSubtitle = false)
         currentEpIdx = nextIdx
         loadCurrentEpisodeStream()

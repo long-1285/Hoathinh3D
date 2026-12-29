@@ -162,6 +162,27 @@ class YanHh3dNowScraperTest {
     }
 
     @Test
+    fun trailerButtonAndGenericLinkKey_areRejectedProperly() {
+        val trailerHtml = """
+            <div id="list_sv">
+                <a class="btn btn3dsv" id="sv_LINK10" name="LINK10" data-src="https://scontent-sin2-9-xx.streamrpt2.site/o2/v/trailer.m3u8">Trailer</a>
+                <a class="btn btn3dsv" id="sv_LINK9" name="LINK9" data-src="https://abysscdn.com/abc">Link10</a>
+                <a class="btn btn3dsv" id="sv_LINK2" name="LINK2" data-src="https://scontent-sin2-10-xx.streamrpt2.site/play-fb-v8/play/hd">HD</a>
+            </div>
+        """.trimIndent()
+        val btns = YanHh3dNowScraper.parseWatchButtons(trailerHtml)
+        val trailerBtn = btns.first { it.label == "Trailer" }
+        assertTrue(YanHh3dNowScraper.isTrailerButton(trailerBtn))
+        assertFalse(YanHh3dNowScraper.isDirectNativeServer(trailerBtn))
+        assertEquals(500, YanHh3dNowScraper.serverPriorityScore(trailerBtn))
+
+        // Không được khớp nhầm req="LINK10" sang name="LINK9" label="Link10"
+        val nonTrailer = btns.filterNot { YanHh3dNowScraper.isTrailerButton(it) }
+        assertEquals(null, YanHh3dNowScraper.matchRequestedButton(nonTrailer, "LINK10"))
+        assertEquals("LINK2", YanHh3dNowScraper.matchRequestedButton(nonTrailer, "LINK2")?.name)
+    }
+
+    @Test
     fun findPngCamouflageTsOffset_detectsOffsetBeforeMpegTsSync() {
         val fakePngLen = 941
         val buf = ByteArray(2048) { 0xFF.toByte() }

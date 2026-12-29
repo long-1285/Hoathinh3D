@@ -206,7 +206,8 @@ data class StreamResult(
     val linkM3u8: String = "",
     val headers: Map<String, String> = emptyMap(),
     val subtitleUrl: String? = null,
-    val storyboardUrl: String? = null
+    val storyboardUrl: String? = null,
+    val matchedExactServer: Boolean = true
 ) : Serializable
 
 data class MovieDetailResult(

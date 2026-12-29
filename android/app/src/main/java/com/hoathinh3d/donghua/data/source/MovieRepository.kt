@@ -127,16 +127,32 @@ object MovieRepository {
                     !ep.wpServerSv.equals("embed", ignoreCase = true))
         }
 
+    fun isTrailerServerName(serverName: String?): Boolean {
+        val low = (serverName ?: "").lowercase()
+        return Regex("""(?:^|[^a-z0-9])(trailer|teaser|preview)(?:[^a-z0-9]|$)""").containsMatchIn(low)
+    }
+
+    internal fun sourceTierForName(serverName: String?): Int {
+        val lowName = (serverName ?: "").lowercase()
+        return when {
+            lowName.contains("yanhh3d now") -> 3
+            lowName.contains("trình phát tích hợp") || lowName.contains("kkphim") || lowName.contains("500phim") -> 2
+            else -> 1
+        }
+    }
+
     /**
      * Phương án 2: Chỉ hiển thị và phát các máy chủ có luồng trực tiếp HLS/MP4
-     * trên Media3 ExoPlayer (ẩn hoàn toàn các máy chủ chỉ có Embed).
+     * trên Media3 ExoPlayer (ẩn hoàn toàn các máy chủ chỉ có Embed hoặc Trailer).
      */
     fun visibleServerIndices(
         serverGroups: List<ServerGroup>,
         @Suppress("UNUSED_PARAMETER") includeIdx: Int = -1
     ): List<Int> {
         if (serverGroups.isEmpty()) return emptyList()
-        return serverGroups.indices.filter { isDirectStreamServer(serverGroups[it]) }
+        val direct = serverGroups.indices.filter { isDirectStreamServer(serverGroups[it]) }
+        val nonTrailer = direct.filterNot { isTrailerServerName(serverGroups[it].serverName) }
+        return nonTrailer.ifEmpty { direct }
     }
 
     fun isDubbedServerName(serverName: String?): Boolean {
@@ -160,6 +176,7 @@ object MovieRepository {
     }
 
     internal fun serverQualityScore(serverName: String?, prefer1080p: Boolean): Int {
+        if (isTrailerServerName(serverName)) return -100
         val low = (serverName ?: "").lowercase()
         return when {
             low.contains("4k-") || low.contains("2160-") -> -2
@@ -202,15 +219,11 @@ object MovieRepository {
         val indexed = serverGroups.mapIndexed { idx, g ->
             val name = g.serverName
             val lowName = name.lowercase()
-            val tier = when {
-                lowName.contains("yanhh3d now") -> 3
-                lowName.contains("trình phát tích hợp") || lowName.contains("kkphim") || lowName.contains("500phim") -> 2
-                else -> 1
-            }
+            val tier = sourceTierForName(name)
             RankedServer(
                 idx = idx,
                 epCount = g.episodes.size,
-                hasDirectHls = isDirectStreamServer(g),
+                hasDirectHls = isDirectStreamServer(g) && !isTrailerServerName(name),
                 failurePenalty = combinedServerPenalty(g),
                 latencyPenalty = SourceHealthTracker.latencyPenalty(name),
                 sourceTier = tier,
@@ -268,18 +281,8 @@ object MovieRepository {
                 val dubA = isDubbedServerName(ga.serverName)
                 val dubB = isDubbedServerName(gb.serverName)
                 if (dubA != dubB) return@Comparator if (dubA == wantDubbed) -1 else 1
-                val lowA = ga.serverName.lowercase()
-                val lowB = gb.serverName.lowercase()
-                val tierA = when {
-                    lowA.contains("yanhh3d now") -> 3
-                    lowA.contains("trình phát tích hợp") || lowA.contains("kkphim") || lowA.contains("500phim") -> 2
-                    else -> 1
-                }
-                val tierB = when {
-                    lowB.contains("yanhh3d now") -> 3
-                    lowB.contains("trình phát tích hợp") || lowB.contains("kkphim") || lowB.contains("500phim") -> 2
-                    else -> 1
-                }
+                val tierA = sourceTierForName(ga.serverName)
+                val tierB = sourceTierForName(gb.serverName)
                 if (tierB != tierA) return@Comparator tierB - tierA
                 if (gb.episodes.size != ga.episodes.size) return@Comparator gb.episodes.size - ga.episodes.size
                 val qA = serverQualityScore(ga.serverName, prefer1080p)
@@ -370,9 +373,13 @@ object MovieRepository {
             }
             .sortedWith(
                 compareBy<Int>(
+                    { if (isTrailerServerName(serverGroups[it].serverName)) 1 else 0 },
+                    { if (serverQualityScore(serverGroups[it].serverName, failoverPrefer1080) < 0) 1 else 0 },
                     { combinedServerPenalty(serverGroups[it]) },
+                    { -sourceTierForName(serverGroups[it].serverName) },
                     { -serverQualityScore(serverGroups[it].serverName, failoverPrefer1080) },
-                    { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) }
+                    { SourceHealthTracker.latencyPenalty(serverGroups[it].serverName) },
+                    { -serverGroups[it].episodes.size }
                 )
             )
 
@@ -1386,7 +1393,7 @@ object MovieRepository {
     suspend fun fetchMovieDetail(
         slug: String,
         movie: DonghuaMovie? = null
-    ): MovieDetailResult = fetchMovieDetailFast(slug, movie, null)
+    ): MovieDetailResult = fetchMovieDetailFast(slug, movie, 1, null)
 
     /**
      * Fast-Path: Gọi song song tất cả nguồn, nhưng ngay khi nguồn ưu tiên trả về máy chủ HLS trực tiếp
@@ -1395,6 +1402,7 @@ object MovieRepository {
     suspend fun fetchMovieDetailFast(
         slug: String,
         movie: DonghuaMovie? = null,
+        targetEpisode: Int = 1,
         onFastReady: (suspend (MovieDetailResult) -> Unit)? = null
     ): MovieDetailResult {
         if (slug.isBlank() && movie?.yanUrl.isNullOrBlank() && movie?.wpSources.isNullOrEmpty() && movie?.customWebUrl.isNullOrBlank()) {
@@ -1454,12 +1462,19 @@ object MovieRepository {
             suspend fun maybeEmitFastReady(force: Boolean = false) {
                 if (onFastReady == null || fastEmitted) return
                 val snapshot: MovieDetailResult? = mergeMutex.withLock {
-                    if (fastEmitted || !serverGroups.any { isDirectStreamServer(it) }) return@withLock null
+                    if (fastEmitted || !serverGroups.any {
+                            isDirectStreamServer(it) && !isTrailerServerName(it.serverName)
+                        }
+                    ) return@withLock null
                     val wantDubbed = prefAudio == "Thuyết Minh"
-                    val hasPreferredAudio = serverGroups.any {
-                        isDirectStreamServer(it) && isDubbedServerName(it.serverName) == wantDubbed
+                    val hasPreferredReady = serverGroups.any { grp ->
+                        isDirectStreamServer(grp) &&
+                            !isTrailerServerName(grp.serverName) &&
+                            isDubbedServerName(grp.serverName) == wantDubbed &&
+                            (targetEpisode <= 1 || serverHasEpisode(grp, targetEpisode)) &&
+                            (!willQueryYanNow || yanNowDone || sourceTierForName(grp.serverName) >= 3)
                     }
-                    if (force || yanNowDone || hasPreferredAudio) {
+                    if (force || yanNowDone || hasPreferredReady) {
                         fastEmitted = true
                         MovieDetailResult(
                             serverGroups = rankServerGroups(serverGroups, prefAudio),
@@ -1511,7 +1526,7 @@ object MovieRepository {
 
             val fastWindowJob = if (onFastReady != null && willQueryYanNow) {
                 async {
-                    kotlinx.coroutines.delay(1_200L)
+                    kotlinx.coroutines.delay(2_500L)
                     maybeEmitFastReady(force = true)
                 }
             } else null

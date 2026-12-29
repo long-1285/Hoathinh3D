@@ -885,7 +885,11 @@ object YanHh3dNowScraper {
         return Regex("""streamrpt\d*""", RegexOption.IGNORE_CASE).containsMatchIn(url)
     }
 
+    internal fun isTrailerButton(btn: WatchServerBtn): Boolean =
+        isTrailerLabelOrSlug(btn.label, btn.name)
+
     internal fun serverPriorityScore(btn: WatchServerBtn): Int {
+        if (isTrailerButton(btn)) return 500
         val lbl = btn.label.lowercase()
         val src = btn.dataSrc.lowercase()
         val isNativeCapable = isStreamRptHost(src) || src.contains(".m3u8") || src.contains(".mp4")
@@ -967,7 +971,8 @@ object YanHh3dNowScraper {
         else firstNonEmpty.ifEmpty { primaryBtns }
     }
 
-    private fun isDirectNativeServer(btn: WatchServerBtn): Boolean {
+    internal fun isDirectNativeServer(btn: WatchServerBtn): Boolean {
+        if (isTrailerButton(btn)) return false
         val src = btn.dataSrc.lowercase()
         // streamc.xyz dùng Cloudflare Turnstile JS shell, không trả .m3u8 trực tiếp cho ExoPlayer
         return isStreamRptHost(src) || src.contains(".m3u8") || src.contains(".mp4")
@@ -1096,16 +1101,19 @@ object YanHh3dNowScraper {
 
             val serverGroups = mutableListOf<ServerGroup>()
             audioTabs.forEachIndexed { tabIdx, tab ->
-                val btns = tabButtonsMap[tabIdx].orEmpty()
+                val rawBtns = tabButtonsMap[tabIdx].orEmpty()
+                val btns = rawBtns.filterNot { isTrailerButton(it) }
                 if (btns.isEmpty()) {
-                    serverGroups.add(
-                        ServerGroup(
-                            serverName = "$sourceName • ${tab.audioLabel}",
-                            episodes = tab.episodes.map { ep ->
-                                ep.copy(wpServerType = "now:AUTO", wpServerSv = "hls")
-                            }
+                    if (rawBtns.isEmpty()) {
+                        serverGroups.add(
+                            ServerGroup(
+                                serverName = "$sourceName • ${tab.audioLabel}",
+                                episodes = tab.episodes.map { ep ->
+                                    ep.copy(wpServerType = "now:AUTO", wpServerSv = "hls")
+                                }
+                            )
                         )
-                    )
+                    }
                 } else {
                     for (btn in btns) {
                         val isHlsCapable = isDirectNativeServer(btn)
@@ -1219,21 +1227,36 @@ object YanHh3dNowScraper {
             ?: HtmlStreamExtractor.extractM3u8FromHtml(unescaped)
     }
 
+    internal fun matchRequestedButton(btns: List<WatchServerBtn>, btnName: String): WatchServerBtn? {
+        if (btnName.isBlank() || btnName.equals("AUTO", ignoreCase = true)) return null
+        val byName = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) }
+        if (byName != null) return byName
+        // Không cho phép req="LINK10" khớp nhầm vào name="LINK9", label="Link10" (abysscdn)
+        val isGenericLinkKey = Regex("""^link\d+$""", RegexOption.IGNORE_CASE).matches(btnName)
+        if (isGenericLinkKey) return null
+        return btns.firstOrNull { it.label.equals(btnName, ignoreCase = true) }
+    }
+
     suspend fun resolveStream(
         watchPageUrl: String,
         serverKey: String,
         refererBase: String = YAN_NOW_BASE,
-        context: Context? = null
+        context: Context? = null,
+        excludedStreamUrls: Set<String> = emptySet()
     ): StreamResult {
         if (watchPageUrl.isBlank()) return StreamResult()
         val normalizedWatchUrl = migrateLegacyDomainUrl(watchPageUrl)
         val cleanRefBase = migrateLegacyDomainUrl(refererBase).trimEnd('/')
         val btnName = serverKey.removePrefix("now:")
         val cacheKey = "now_stream_${normalizedWatchUrl}_$btnName"
-        getCache<StreamResult>(cacheKey)?.let { if (it.linkM3u8.isNotBlank()) return it }
+        getCache<StreamResult>(cacheKey)?.let { cached ->
+            if (cached.linkM3u8.isNotBlank() && !excludedStreamUrls.contains(cached.linkM3u8)) {
+                return cached
+            }
+        }
 
         return try {
-            val btns = watchButtonsCache.get(normalizedWatchUrl)?.takeIf { it.isNotEmpty() } ?: run {
+            val allBtns = watchButtonsCache.get(normalizedWatchUrl)?.takeIf { it.isNotEmpty() } ?: run {
                 val watchHtml = YanHh3dNowSourceProvider.fetchPageHtml(normalizedWatchUrl, referer = "$cleanRefBase/", timeoutMs = 7500L)
                 parseWatchButtons(watchHtml).sortedBy { serverPriorityScore(it) }.also { parsed ->
                     if (parsed.isNotEmpty()) {
@@ -1241,28 +1264,45 @@ object YanHh3dNowScraper {
                     }
                 }
             }
-            val exactBtn = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) || it.label.equals(btnName, ignoreCase = true) }
-            val chosen = exactBtn ?: btns.firstOrNull() ?: return StreamResult()
+            val btns = allBtns.filterNot { isTrailerButton(it) }
+                .sortedBy { serverPriorityScore(it) }
+            if (btns.isEmpty()) return StreamResult(matchedExactServer = false)
 
-            var result = resolveDataSrc(chosen.dataSrc, normalizedWatchUrl, context = context)
-            // Fallback sang nút native khác khi chọn AUTO hoặc nút yêu cầu không có ở tập này
-            if (result.linkM3u8.isBlank() && (btnName.equals("AUTO", ignoreCase = true) || exactBtn == null)) {
-                for (alt in btns) {
-                    if (alt.dataSrc == chosen.dataSrc || !isDirectNativeServer(alt)) continue
-                    val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
-                    if (altRes.linkM3u8.isNotBlank()) {
-                        result = altRes
-                        break
-                    }
+            val exactBtn = matchRequestedButton(btns, btnName)
+            if (exactBtn != null) {
+                val exactRes = resolveDataSrc(exactBtn.dataSrc, normalizedWatchUrl, context = context)
+                val out = exactRes.copy(matchedExactServer = true)
+                if (out.linkM3u8.isNotBlank() && !excludedStreamUrls.contains(out.linkM3u8)) {
+                    setCache(cacheKey, out, STREAM_CACHE_TTL_MS)
+                } else if (out.linkM3u8.isBlank()) {
+                    SourceHealthTracker.recordHostFailure(exactBtn.dataSrc)
                 }
+                return out
             }
-            if (result.linkM3u8.isNotBlank()) {
-                // Cache ngắn (~6 phút) vì stream-plain?t=... chứa timestamp hết hạn
-                setCache(cacheKey, result, STREAM_CACHE_TTL_MS)
-            } else {
-                SourceHealthTracker.recordHostFailure(chosen.dataSrc)
+
+            // Nút yêu cầu không tồn tại trên tập cũ này (hoặc AUTO):
+            // thử lần lượt các nút native lành mạnh, tuyệt đối bỏ qua URL đã thất bại
+            // và không gắn matchedExactServer = true để tránh phạt oan server khỏe ở các tập khác.
+            var firstEmbedFallback = ""
+            for (alt in btns) {
+                if (!isDirectNativeServer(alt) && !btnName.equals("AUTO", ignoreCase = true)) continue
+                val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
+                if (altRes.linkM3u8.isNotBlank()) {
+                    if (excludedStreamUrls.contains(altRes.linkM3u8)) {
+                        continue
+                    }
+                    val out = altRes.copy(matchedExactServer = false)
+                    if (btnName.equals("AUTO", ignoreCase = true)) {
+                        setCache(cacheKey, out, STREAM_CACHE_TTL_MS)
+                    }
+                    return out
+                }
+                if (firstEmbedFallback.isBlank() && altRes.linkEmbed.isNotBlank()) {
+                    firstEmbedFallback = altRes.linkEmbed
+                }
+                SourceHealthTracker.recordHostFailure(alt.dataSrc)
             }
-            result
+            StreamResult(linkEmbed = firstEmbedFallback, linkM3u8 = "", matchedExactServer = false)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
