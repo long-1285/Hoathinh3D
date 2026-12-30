@@ -60,6 +60,7 @@ object PrefsStore {
         const val QUALITY_AUTO_DEFAULT_V55 = "hh3d_quality_auto_default_v55"
         const val QUALITY_AUTO_TM_DEFAULT_V58 = "hh3d_quality_auto_tm_default_v58"
         const val QUALITY_BEST_SOURCE_DEFAULT_V59 = "hh3d_quality_best_source_v59"
+        const val QUALITY_1080_DEFAULT_V101 = "hh3d_quality_1080_default_v101"
         const val AUTO_CLEAR_CACHE_DEFAULT_V76 = "hh3d_auto_clear_cache_default_v76"
         const val SEARCH_HISTORY = "hh3d_search_history_v1"
         const val REMOTE_SOURCE_DOMAINS = "hh3d_remote_source_domains_v1"
@@ -935,6 +936,7 @@ object PrefsStore {
                     .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                     .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                     .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                    .putString(Keys.QUALITY_1080_DEFAULT_V101, "1")
                     .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                     .apply()
                 return AppSettings().also { cachedSettings = it }
@@ -974,6 +976,7 @@ object PrefsStore {
                 val needsQualityAutoMigration = !prefs.contains(Keys.QUALITY_AUTO_DEFAULT_V55)
                 val needsAutoTmMigration = !prefs.contains(Keys.QUALITY_AUTO_TM_DEFAULT_V58)
                 val needsBestSourceMigration = !prefs.contains(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59)
+                val needs1080DefaultMigration = !prefs.contains(Keys.QUALITY_1080_DEFAULT_V101)
                 val needsAutoClearCacheMigration = !prefs.contains(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76)
                 if (needsAutoTmMigration) {
                     defaultAudio = "Thuyết Minh"
@@ -993,10 +996,12 @@ object PrefsStore {
                     defaultOutroSec = obj.optInt("defaultOutroSec", 20).coerceIn(10, 90),
                     seekStep = obj.optInt("seekStep", 10),
                     defaultAudio = defaultAudio,
-                    defaultQuality = if (needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration) {
-                        "Nguồn tốt nhất"
+                    defaultQuality = if (needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration || needs1080DefaultMigration) {
+                        "1080"
                     } else {
-                        obj.optString("defaultQuality", "Nguồn tốt nhất")
+                        com.hoathinh3d.donghua.player.PlayerUtils.normalizeQualityPreset(
+                            obj.optString("defaultQuality", "1080")
+                        )
                     },
                     aspectRatio = obj.optString("aspectRatio", "16:9"),
                     volume = obj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
@@ -1015,7 +1020,7 @@ object PrefsStore {
                     showHomeContinue = if (needsV45Migration) true else obj.optBoolean("showHomeContinue", true),
                     showHomeTrending = if (needsV45Migration) true else obj.optBoolean("showHomeTrending", true)
                 )
-                if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration || needsAutoClearCacheMigration) {
+                if (needsV45Migration || needsTwoModesMigration || needsQualityAutoMigration || needsAutoTmMigration || needsBestSourceMigration || needs1080DefaultMigration || needsAutoClearCacheMigration) {
                     prefs.edit()
                         .putString(Keys.SETTINGS, settingsToJson(loaded).toString())
                         .putString(Keys.APPEARANCE_DEFAULTS_V45, "1")
@@ -1023,6 +1028,7 @@ object PrefsStore {
                         .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                         .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                         .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                        .putString(Keys.QUALITY_1080_DEFAULT_V101, "1")
                         .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                         .apply()
                 }
@@ -1044,6 +1050,7 @@ object PrefsStore {
                 .putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                 .putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                 .putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                .putString(Keys.QUALITY_1080_DEFAULT_V101, "1")
                 .putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                 .apply()
             return updated
@@ -1228,6 +1235,7 @@ object PrefsStore {
                     ed.putString(Keys.QUALITY_AUTO_DEFAULT_V55, "1")
                     ed.putString(Keys.QUALITY_AUTO_TM_DEFAULT_V58, "1")
                     ed.putString(Keys.QUALITY_BEST_SOURCE_DEFAULT_V59, "1")
+                    ed.putString(Keys.QUALITY_1080_DEFAULT_V101, "1")
                     ed.putString(Keys.AUTO_CLEAR_CACHE_DEFAULT_V76, "1")
                 }
                 payload.optJSONObject("user")?.let { ed.putString(Keys.GOOGLE_USER, it.toString()) }

@@ -642,12 +642,13 @@ object NguonCSourceProvider : MovieSourceProvider {
         val safePage = page.coerceAtLeast(1)
         val firstApiPage = (safePage - 1) * 2 + 1
         val secondApiPage = firstApiPage + 1
-        val p1 = fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage").let {
+        val p1Task = async { fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$firstApiPage") }
+        val p2Task = async { fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$secondApiPage") }
+        val p1 = p1Task.await().let {
             if (it.items.isNotEmpty() || safePage > 1) it else getByCategoryPaged("the-loai/hoat-hinh", safePage)
         }
-        val p2 = if (p1.totalPages >= secondApiPage) {
-            fetchPaged("$BASE_URL/api/films/phim-moi-cap-nhat?page=$secondApiPage")
-        } else {
+        val p2 = if (p1.totalPages >= secondApiPage) p2Task.await() else {
+            p2Task.cancel()
             PaginatedMovies(emptyList(), safePage, p1.totalPages, p1.totalItems)
         }
         val combined = LinkedHashMap<String, MovieItem>()
@@ -780,6 +781,10 @@ object NguonCSourceProvider : MovieSourceProvider {
             sourceLabel = SOURCE_NAME,
             wpServerType = SERVER_TYPE_NGUONC
         )
+    }
+
+    fun invalidateStreamCache(playUrl: String) {
+        if (playUrl.isNotBlank()) httpHelper.removeCached("nc_stream_${playUrl.trim()}")
     }
 
     suspend fun resolveStreamResult(playUrl: String, context: Context? = null): StreamResult {

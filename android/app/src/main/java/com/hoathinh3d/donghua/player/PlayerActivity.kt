@@ -1326,8 +1326,31 @@ class PlayerActivity : AppCompatActivity() {
                     failedStreamUrls.add(currentActiveM3u8)
                     SourceHealthTracker.recordHostFailure(currentActiveM3u8)
                 }
-                buildResolvedStreamCacheKey(currentEpisodeItem()).takeIf { it.isNotBlank() }?.let { key ->
+                val failedEp = currentEpisodeItem()
+                buildResolvedStreamCacheKey(failedEp).takeIf { it.isNotBlank() }?.let { key ->
                     resolvedStreams.remove(key)
+                }
+                failedEp?.let { ep ->
+                    val targetPlayUrl = (ep.wpPageUrl ?: ep.yanPageUrl).orEmpty().ifBlank { ep.linkEmbed }
+                    val srvType = (ep.wpServerType ?: ep.yanServerType).orEmpty()
+                    when {
+                        srvType == Phim500SourceProvider.SERVER_TYPE_500PHIM ->
+                            Phim500SourceProvider.invalidateStreamCache(targetPlayUrl)
+                        srvType == NguonCSourceProvider.SERVER_TYPE_NGUONC ->
+                            NguonCSourceProvider.invalidateStreamCache(targetPlayUrl)
+                        srvType == KKPhimSourceProvider.SERVER_TYPE_KKPHIM ->
+                            KKPhimSourceProvider.invalidateStreamCache(targetPlayUrl)
+                        srvType.startsWith("now:") && !ep.wpPageUrl.isNullOrBlank() ->
+                            YanHh3dNowScraper.invalidateStreamCache(ep.wpPageUrl, srvType)
+                    }
+                }
+                // Nếu máy chủ YanHH3D Now đang chạy fallback (matchedExactServer == false) bị lỗi,
+                // thử tiếp nút dự phòng khác trong CÙNG máy chủ (VD: 1080+) trước khi nhảy sang HD 360p.
+                val failedSrvType = (failedEp?.wpServerType ?: failedEp?.yanServerType).orEmpty()
+                if (!currentStreamMatchedExactServer && failedSrvType.startsWith("now:") && autoFailoverHops < MAX_AUTO_FAILOVER_HOPS) {
+                    autoFailoverHops++
+                    loadCurrentEpisodeStream()
+                    return
                 }
                 if (!tryAutoFailover()) {
                     val targetEpNum = currentEpisodeNum()
@@ -2647,7 +2670,11 @@ class PlayerActivity : AppCompatActivity() {
             ?.replace("Nguồn tốt nhất", "Tốt nhất")
             ?.replace("Tự động (ABR)", "Auto")
             ?: PlayerUtils.quickQualityBadgeLabel(settings.defaultQuality, movie.quality)
-        val badgeText = "Trình phát Tích hợp • $activeLabel"
+        val curH = exoPlayer?.videoFormat?.height ?: 0
+        val fallbackSuffix = if (!currentStreamMatchedExactServer && !currentResolvedServerLabel.isNullOrBlank() && curH in 1..480) {
+            " (dự phòng $currentResolvedServerLabel)"
+        } else ""
+        val badgeText = "Trình phát Tích hợp • $activeLabel$fallbackSuffix"
         lastHudBadgeText = badgeText
         binding.txtPlayerBadge.text = badgeText
     }
@@ -2696,8 +2723,9 @@ class PlayerActivity : AppCompatActivity() {
             }
         } else if (opt.index < 0 || opt.height <= 0) {
             builder.setForceHighestSupportedBitrate(false)
-            if (DeviceProfileResolver.isLowRamDevice(this)) {
-                builder.setMaxVideoSize(1920, 1080).setMinVideoSize(0, 0)
+            val deviceCapH = DeviceProfileResolver.recommendedMaxVideoHeight(this, null)
+            if (deviceCapH != null) {
+                builder.setMaxVideoSize(Int.MAX_VALUE, deviceCapH).setMinVideoSize(0, 0)
             } else {
                 builder.clearVideoSizeConstraints()
             }

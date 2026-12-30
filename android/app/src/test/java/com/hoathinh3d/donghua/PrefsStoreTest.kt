@@ -77,7 +77,7 @@ class PrefsStoreTest {
         val settings = PrefsStore.getSettings()
         assertEquals("YanHH3DNow", settings.preferredSource)
         assertEquals("Thuyết Minh", settings.defaultAudio)
-        assertEquals("Nguồn tốt nhất", settings.defaultQuality)
+        assertEquals("1080", settings.defaultQuality)
         assertEquals("pearl", settings.theme)
         assertEquals("light", settings.darkMode)
         assertEquals(52, settings.glassOpacity)
@@ -440,7 +440,7 @@ class PrefsStoreTest {
         PrefsStore.clearWatchedEpisodes("tiennghich")
         assertTrue(PrefsStore.getWatchedEpisodes("tiennghich").isEmpty())
 
-        // Verify v59 migration enforces Nguồn tốt nhất + Thuyết Minh once on legacy prefs, then preserves user changes
+        // Verify v101 migration enforces 1080 + Thuyết Minh once on legacy prefs, then preserves user changes
         val legacyPrefs = InMemorySharedPrefs()
         legacyPrefs.edit().putString(
             PrefsStore.Keys.SETTINGS,
@@ -448,7 +448,7 @@ class PrefsStoreTest {
         ).apply()
         PrefsStore.initForTest(legacyPrefs)
         val migrated = PrefsStore.getSettings()
-        assertEquals("Nguồn tốt nhất", migrated.defaultQuality)
+        assertEquals("1080", migrated.defaultQuality)
         assertEquals("Thuyết Minh", migrated.defaultAudio)
 
         val userChanged = PrefsStore.saveSettings(migrated.copy(defaultAudio = "Vietsub", defaultQuality = "Auto"))

@@ -1508,9 +1508,20 @@ object MovieRepository {
                     return
                 }
                 val groupsToAdd = if (filterDirectOnly) {
-                    part.serverGroups.filter { isDirectStreamServer(it) }.ifEmpty { part.serverGroups }
+                    part.serverGroups.filter { isDirectStreamServer(it) }
                 } else {
                     part.serverGroups
+                }
+                if (groupsToAdd.isEmpty()) {
+                    mergeMutex.withLock {
+                        if (description.isBlank() && !part.description.isNullOrBlank()) description = part.description
+                        if (isDeadOrBlankPoster(poster) && !isDeadOrBlankPoster(part.poster)) {
+                            poster = part.poster.orEmpty()
+                        }
+                        part.latestEp?.let { latestEp = maxOf(latestEp, it) }
+                        part.totalEp?.let { totalEp = maxOf(totalEp, it) }
+                    }
+                    return
                 }
                 mergeMutex.withLock {
                     serverGroups.addAll(groupsToAdd)

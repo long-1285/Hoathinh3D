@@ -48,6 +48,13 @@ object YanHh3dNowScraper {
         homeHtmlCache.clear()
         cachedCsrfToken = ""
     }
+
+    fun invalidateStreamCache(watchPageUrl: String, serverKey: String) {
+        if (watchPageUrl.isBlank()) return
+        val normalizedWatchUrl = migrateLegacyDomainUrl(watchPageUrl)
+        val btnName = serverKey.removePrefix("now:")
+        cache.remove("now_stream_${normalizedWatchUrl}_$btnName")
+    }
     private const val CACHE_TTL_MS = 60L * 60L * 1000L
     private const val STREAM_CACHE_TTL_MS = 6L * 60L * 1000L
     private const val WATCH_BTNS_CACHE_TTL_MS = 15L * 60L * 1000L
@@ -904,8 +911,11 @@ object YanHh3dNowScraper {
             lbl == "nc" -> 50
             else -> 20
         }
+        // Các nút /o1/ cũ trên streamrpt (thường trỏ sf16-ads-format-sign.tiktokcdn.com dễ lỗi 404)
+        // bị hạ sau /o2/ và /embed/ (1080+ 1920x1080 ổn định).
+        val legacyO1Penalty = if (isStreamRptHost(src) && src.contains("/o1/")) 15 else 0
         val healthPenalty = SourceHealthTracker.hostFailurePenalty(btn.dataSrc) * 20
-        return base + resRank + healthPenalty
+        return base + resRank + legacyO1Penalty + healthPenalty
     }
 
     internal fun isTrailerEpisode(ep: EpisodeItem): Boolean =

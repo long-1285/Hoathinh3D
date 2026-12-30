@@ -19,6 +19,9 @@ class PlayerHelpersTest {
         assertEquals(AspectMode.STRETCH, AspectMode.COVER.next())
         assertEquals(AspectMode.RATIO_4_3, AspectMode.STRETCH.next())
         assertEquals(AspectMode.FIT, AspectMode.RATIO_4_3.next())
+        assertEquals(2160, PlayerUtils.maxHeightForQualityPreset("4K"))
+        assertEquals(1440, PlayerUtils.maxHeightForQualityPreset("2K"))
+        assertEquals(1080, PlayerUtils.maxHeightForQualityPreset("1080"))
         assertEquals(2160, PlayerUtils.maxHeightForQualityPreset("4K 60FPS"))
         assertEquals(1440, PlayerUtils.maxHeightForQualityPreset("2K HDR"))
         assertEquals(1080, PlayerUtils.maxHeightForQualityPreset("1080p Pro"))
@@ -27,6 +30,14 @@ class PlayerHelpersTest {
         assertTrue(PlayerUtils.isBestQualityPreset("Nguồn tốt nhất"))
         assertEquals("Tốt nhất", PlayerUtils.quickQualityBadgeLabel("Nguồn tốt nhất"))
         assertEquals("Auto", PlayerUtils.quickQualityBadgeLabel("Auto"))
+        assertEquals("4K", PlayerUtils.quickQualityBadgeLabel("4K"))
+        assertEquals("2K", PlayerUtils.quickQualityBadgeLabel("2K"))
+        assertEquals("1080p", PlayerUtils.quickQualityBadgeLabel("1080"))
+        assertEquals("1080", PlayerUtils.normalizeQualityPreset("1080p Pro"))
+        assertEquals("2K", PlayerUtils.normalizeQualityPreset("2K HDR"))
+        assertEquals("4K", PlayerUtils.normalizeQualityPreset("4K 60FPS"))
+        assertEquals("Auto", PlayerUtils.normalizeQualityPreset("Nguồn tốt nhất"))
+        assertEquals("1080", PlayerUtils.normalizeQualityPreset("unknown"))
     }
 
     @Test

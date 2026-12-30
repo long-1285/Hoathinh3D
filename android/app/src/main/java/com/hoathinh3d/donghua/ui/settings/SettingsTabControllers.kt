@@ -393,17 +393,17 @@ class PlayerSettingsTabController {
         box.addView(SettingsUiKit.headingText(ctx, "Cấu Hình Trình Phát Tích Hợp (Media3 ExoPlayer)", p, 15f))
 
         val qualityOptions = listOf(
-            "Nguồn tốt nhất" to "Nguồn tốt nhất (Ưu tiên nét nhất)",
-            "Auto" to "Auto (Theo mạng thực tế)",
-            "4K 60FPS" to "4K 60FPS",
-            "2K HDR" to "2K HDR",
-            "1080p Pro" to "1080p Pro"
+            "Auto" to "Auto (Chất lượng tốt nhất theo mạng thực tế)",
+            "4K" to "4K",
+            "2K" to "2K",
+            "1080" to "1080"
         )
-        val curQualityLabel = qualityOptions.firstOrNull { it.first == s.defaultQuality }?.second
-            ?: "Nguồn tốt nhất (Ưu tiên nét nhất)"
+        val normalizedQuality = PlayerUtils.normalizeQualityPreset(s.defaultQuality)
+        val curQualityLabel = qualityOptions.firstOrNull { it.first == normalizedQuality }?.second
+            ?: "1080"
         val spinners = listOf(
             SettingsUiKit.spinnerRow(ctx, "Chất lượng mặc định", qualityOptions.map { it.second }, curQualityLabel, p, tc.onSetPendingFocusTag) { pickedLabel ->
-                val wire = qualityOptions.firstOrNull { it.second == pickedLabel }?.first ?: "Nguồn tốt nhất"
+                val wire = qualityOptions.firstOrNull { it.second == pickedLabel }?.first ?: "1080"
                 h.updateSettings { it.copy(defaultQuality = wire) }
                 h.showToast("Đã đặt chất lượng mặc định: $pickedLabel")
             },

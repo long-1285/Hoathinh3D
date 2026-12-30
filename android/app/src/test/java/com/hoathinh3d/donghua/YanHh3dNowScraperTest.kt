@@ -196,6 +196,22 @@ class YanHh3dNowScraperTest {
     }
 
     @Test
+    fun serverPriorityScore_prefers1080PlusOverLegacyO1Mirrors() {
+        com.hoathinh3d.donghua.data.source.SourceHealthTracker.clear()
+        val oldEpHtml = """
+            <div id="list_sv">
+                <a class="btn btn3dsv" id="sv_LINK4" name="LINK4" data-src="https://scontent-sin2-3-xx.streamrpt2.site/o1/v/t2/f2/m366/a.m3u8">1080-</a>
+                <a class="btn btn3dsv" id="sv_LINK2" name="LINK2" data-src="https://scontent-sin2-10-xx.streamrpt2.site/play-fb-v4/play/1">HD</a>
+                <a class="btn btn3dsv" id="sv_LINK3" name="LINK3" data-src="https://scontent-sin2-4-xx.streamrpt2.site/embed/abc">1080+</a>
+                <a class="btn btn3dsv" id="sv_LINK5" name="LINK5" data-src="https://scontent-sin2-3-xx.streamrpt2.site/o1/v/t2/f2/m366/b.m3u8">4K</a>
+            </div>
+        """.trimIndent()
+        val sorted = YanHh3dNowScraper.parseWatchButtons(oldEpHtml)
+            .sortedBy { YanHh3dNowScraper.serverPriorityScore(it) }
+        assertEquals(listOf("1080+", "HD", "4K", "1080-"), sorted.map { it.label })
+    }
+
+    @Test
     fun findPngCamouflageTsOffset_detectsOffsetBeforeMpegTsSync() {
         val fakePngLen = 941
         val buf = ByteArray(2048) { 0xFF.toByte() }

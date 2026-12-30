@@ -112,6 +112,10 @@ class BaseSourceHttpClient(
         cache.put(key, value, ttlMs)
     }
 
+    fun removeCached(key: String) {
+        cache.remove(key)
+    }
+
     suspend fun getWithRetry(
         url: String,
         referer: String = defaultReferer,

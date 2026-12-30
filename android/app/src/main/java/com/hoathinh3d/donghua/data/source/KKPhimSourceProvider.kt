@@ -875,6 +875,10 @@ object KKPhimSourceProvider : MovieSourceProvider {
         )
     }
 
+    fun invalidateStreamCache(playUrl: String) {
+        if (playUrl.isNotBlank()) httpHelper.removeCached("kk_stream_${playUrl.trim()}")
+    }
+
     suspend fun resolveStreamResult(playUrl: String, context: Context? = null): StreamResult {
         val ep = Episode(name = "Tập", slug = "tap", playUrl = playUrl, isDirectStream = false)
         val vs = resolveVideoStream(ep, context) ?: return StreamResult()

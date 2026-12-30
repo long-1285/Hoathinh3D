@@ -173,6 +173,17 @@ object PlayerUtils {
         }
     }
 
+    fun normalizeQualityPreset(preset: String?): String {
+        val norm = preset?.trim()?.lowercase().orEmpty()
+        return when {
+            norm.startsWith("4k") || norm.contains("2160") -> "4K"
+            norm.startsWith("2k") || norm.contains("1440") -> "2K"
+            norm.startsWith("1080") -> "1080"
+            norm == "auto" || norm == "nguồn tốt nhất" || norm == "nguon tot nhat" || norm == "best" -> "Auto"
+            else -> "1080"
+        }
+    }
+
     fun isBestQualityPreset(preset: String?): Boolean {
         val norm = preset?.trim()?.lowercase().orEmpty()
         return norm == "nguồn tốt nhất" || norm == "nguon tot nhat" || norm == "best"
@@ -183,16 +194,20 @@ object PlayerUtils {
         return when {
             isBestQualityPreset(clean) -> "Tốt nhất"
             clean.equals("Auto", ignoreCase = true) -> "Auto"
+            clean.equals("1080", ignoreCase = true) || clean.equals("1080p", ignoreCase = true) -> "1080p"
+            clean.equals("2K", ignoreCase = true) -> "2K"
+            clean.equals("4K", ignoreCase = true) -> "4K"
             clean.isNotEmpty() -> clean.substringBefore(" ")
-            else -> fallbackMovieQuality?.trim()?.takeIf { it.isNotEmpty() }?.substringBefore(" ") ?: "Tốt nhất"
+            else -> fallbackMovieQuality?.trim()?.takeIf { it.isNotEmpty() }?.substringBefore(" ") ?: "1080p"
         }
     }
 
     fun maxHeightForQualityPreset(preset: String?): Int? {
-        return when (preset?.trim()) {
-            "4K 60FPS" -> 2160
-            "2K HDR" -> 1440
-            "1080p Pro" -> 1080
+        val norm = preset?.trim()?.lowercase().orEmpty()
+        return when {
+            norm.startsWith("4k") || norm.contains("2160") -> 2160
+            norm.startsWith("2k") || norm.contains("1440") -> 1440
+            norm.startsWith("1080") -> 1080
             else -> null
         }
     }

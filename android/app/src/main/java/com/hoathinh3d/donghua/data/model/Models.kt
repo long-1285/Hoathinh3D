@@ -167,7 +167,7 @@ data class AppSettings(
     val defaultOutroSec: Int = 20,
     val seekStep: Int = 10,
     val defaultAudio: String = "Thuyết Minh",
-    val defaultQuality: String = "Nguồn tốt nhất",
+    val defaultQuality: String = "1080",
     val aspectRatio: String = "16:9",
     val volume: Float = 1f,
     val playbackSpeed: Float = 1f,
