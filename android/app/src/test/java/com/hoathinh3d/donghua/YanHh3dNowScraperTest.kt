@@ -183,6 +183,19 @@ class YanHh3dNowScraperTest {
     }
 
     @Test
+    fun isLowResFbMp4Url_distinguishes360pSveSdFrom720pHd() {
+        val efgSd = Base64.getEncoder().encodeToString(
+            """{"vencode_tag":"xpv_progressive.FACEBOOK..C3.640.sve_sd"}""".toByteArray(Charsets.UTF_8)
+        )
+        val fb360 = "https://scontent-sin2-3.xx.fbcdn.net/o1/v/t2/f2/m412/test.mp4?efg=$efgSd&bitrate=449818&tag=sve_sd"
+        val fb720 = "https://scontent-sin2-3.xx.fbcdn.net/o1/v/t2/f2/m412/test.mp4?bitrate=1822737&tag=dash_h264-basic-gen2_720p"
+        val hls1080 = "https://scontent-sin2-4-xx.streamrpt2.site/file/abc/master.m3u8?storage=drive"
+        assertTrue(YanHh3dNowScraper.isLowResFbMp4Url(fb360))
+        assertFalse(YanHh3dNowScraper.isLowResFbMp4Url(fb720))
+        assertFalse(YanHh3dNowScraper.isLowResFbMp4Url(hls1080))
+    }
+
+    @Test
     fun findPngCamouflageTsOffset_detectsOffsetBeforeMpegTsSync() {
         val fakePngLen = 941
         val buf = ByteArray(2048) { 0xFF.toByte() }

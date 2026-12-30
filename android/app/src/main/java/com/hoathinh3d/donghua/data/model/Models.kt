@@ -207,7 +207,8 @@ data class StreamResult(
     val headers: Map<String, String> = emptyMap(),
     val subtitleUrl: String? = null,
     val storyboardUrl: String? = null,
-    val matchedExactServer: Boolean = true
+    val matchedExactServer: Boolean = true,
+    val resolvedServerLabel: String? = null
 ) : Serializable
 
 data class MovieDetailResult(

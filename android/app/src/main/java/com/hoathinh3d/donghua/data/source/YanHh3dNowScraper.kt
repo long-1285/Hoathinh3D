@@ -1227,6 +1227,29 @@ object YanHh3dNowScraper {
             ?: HtmlStreamExtractor.extractM3u8FromHtml(unescaped)
     }
 
+    internal fun isLowResFbMp4Url(url: String): Boolean {
+        if (url.isBlank()) return false
+        val low = url.lowercase()
+        if (!low.contains("fbcdn.net") && !low.contains(".mp4")) return false
+        if (low.contains("tag=sve_sd") || low.contains(".sve_sd")) return true
+        val bitrate = Regex("""[?&]bitrate=(\d+)""").find(low)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        if (bitrate != null && bitrate in 1L..749_999L) return true
+        val efgRaw = Regex("""[?&]efg=([^&#]+)""").find(url)?.groupValues?.getOrNull(1)
+        if (!efgRaw.isNullOrBlank()) {
+            val efgDecoded = runCatching {
+                val unescaped = java.net.URLDecoder.decode(efgRaw, "UTF-8")
+                String(decodeBase64Compat(unescaped), Charsets.UTF_8).lowercase()
+            }.getOrNull().orEmpty()
+            if (efgDecoded.contains("sve_sd") ||
+                Regex("""\.c3\.(?:360|480|640)\.""").containsMatchIn(efgDecoded) ||
+                Regex("""\.\.(?:c3)\.(?:360|480|640)\.""").containsMatchIn(efgDecoded)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal fun matchRequestedButton(btns: List<WatchServerBtn>, btnName: String): WatchServerBtn? {
         if (btnName.isBlank() || btnName.equals("AUTO", ignoreCase = true)) return null
         val byName = btns.firstOrNull { it.name.equals(btnName, ignoreCase = true) }
@@ -1281,9 +1304,12 @@ object YanHh3dNowScraper {
             }
 
             // Nút yêu cầu không tồn tại trên tập cũ này (hoặc AUTO):
-            // thử lần lượt các nút native lành mạnh, tuyệt đối bỏ qua URL đã thất bại
-            // và không gắn matchedExactServer = true để tránh phạt oan server khỏe ở các tập khác.
+            // 1. Thử các nút native lành mạnh (ưu tiên 4K/1080/1080+ trước, kế đến HD, rồi mới tới minus).
+            // 2. Nếu nút trả về Facebook SD (sve_sd / 360p, <= 750 kbps), giữ tạm làm phương án cuối cùng
+            //    và tiếp tục dò các nút độ phân giải cao hơn (ví dụ 1080+ 1920x1080) trước khi chấp nhận 360p.
+            // 3. Không gắn matchedExactServer = true để tránh phạt oan server khỏe ở các tập khác.
             var firstEmbedFallback = ""
+            var lowResFallback: StreamResult? = null
             for (alt in btns) {
                 if (!isDirectNativeServer(alt) && !btnName.equals("AUTO", ignoreCase = true)) continue
                 val altRes = resolveDataSrc(alt.dataSrc, normalizedWatchUrl, context = context)
@@ -1291,7 +1317,14 @@ object YanHh3dNowScraper {
                     if (excludedStreamUrls.contains(altRes.linkM3u8)) {
                         continue
                     }
-                    val out = altRes.copy(matchedExactServer = false)
+                    val out = altRes.copy(
+                        matchedExactServer = false,
+                        resolvedServerLabel = alt.label.ifBlank { alt.name }
+                    )
+                    if (isLowResFbMp4Url(altRes.linkM3u8)) {
+                        if (lowResFallback == null) lowResFallback = out
+                        continue
+                    }
                     if (btnName.equals("AUTO", ignoreCase = true)) {
                         setCache(cacheKey, out, STREAM_CACHE_TTL_MS)
                     }
@@ -1301,6 +1334,9 @@ object YanHh3dNowScraper {
                     firstEmbedFallback = altRes.linkEmbed
                 }
                 SourceHealthTracker.recordHostFailure(alt.dataSrc)
+            }
+            if (lowResFallback != null) {
+                return lowResFallback
             }
             StreamResult(linkEmbed = firstEmbedFallback, linkM3u8 = "", matchedExactServer = false)
         } catch (ce: CancellationException) {

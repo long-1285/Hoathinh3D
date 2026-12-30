@@ -212,6 +212,7 @@ class PlayerActivity : AppCompatActivity() {
     private var isUserDraggingSeekBar = false
     private var currentActiveM3u8 = ""
     private var currentStreamMatchedExactServer = true
+    private var currentResolvedServerLabel: String? = null
     private var hasCurrentSessionReachedReady = false
     private var retriedCurrentStreamOnce = false
     private var steppedDownCodecOnError = false
@@ -1808,6 +1809,7 @@ class PlayerActivity : AppCompatActivity() {
         val srv = currentServer()
         streamLoadStartedAtMs = System.currentTimeMillis()
         currentStreamMatchedExactServer = true
+        currentResolvedServerLabel = null
         val epTitle = epItem?.name?.ifBlank { "Tập $epNum" } ?: "Tập $epNum"
         binding.txtPlayerTitle.text = "${movie.title} - $epTitle"
         val hasNextEp = safeEpIdx() < totalEpisodesCount() - 1
@@ -1947,6 +1949,7 @@ class PlayerActivity : AppCompatActivity() {
                     }.getOrNull()
                     if (res != null) {
                         currentStreamMatchedExactServer = res.matchedExactServer
+                        currentResolvedServerLabel = res.resolvedServerLabel
                         if (res.linkM3u8.isNotBlank() || res.linkEmbed.isNotBlank()) {
                             if (res.matchedExactServer) {
                                 resolvedStreams[wpKey] = res
@@ -2594,7 +2597,10 @@ class PlayerActivity : AppCompatActivity() {
                 fmtH > 0 -> "${fmtH}p"
                 else -> movie.quality.ifBlank { "Auto" }
             }
-            val nextBadge = "Trình phát Tích hợp • $resLabel"
+            val fallbackSuffix = if (!currentStreamMatchedExactServer && !currentResolvedServerLabel.isNullOrBlank() && fmtH in 1..480) {
+                " (dự phòng $currentResolvedServerLabel)"
+            } else ""
+            val nextBadge = "Trình phát Tích hợp • $resLabel$fallbackSuffix"
             if (forceHudRefresh || nextBadge != lastHudBadgeText) {
                 lastHudBadgeText = nextBadge
                 binding.txtPlayerBadge.text = nextBadge

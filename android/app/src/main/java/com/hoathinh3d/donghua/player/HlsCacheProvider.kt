@@ -309,7 +309,7 @@ object HlsCacheProvider {
                 val builtReq = builder.build()
                 try {
                     val resp = chain.proceed(builtReq)
-                    if (SmartLoadErrorHandlingPolicy.shouldFailFastForHttpCode(resp.code)) {
+                    if (resp.code in setOf(403, 404, 410, 451)) {
                         SourceHealthTracker.recordHostFailure(builtReq.url.toString())
                     }
                     resp
